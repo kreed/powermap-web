@@ -1,21 +1,58 @@
 # powermap-web
 
-SvelteKit 5 + MapLibre GL JS frontend, `spreet` icon sprite pipeline, JOSM overlay generator, and Cloudflare Workers Static Assets edge router for `powermap`.
+Web frontend for **powermap**, an interactive map of worldwide OpenStreetMap electricity infrastructure (transmission and distribution lines, substations, power plants, generators, towers, poles, and transformers) backed by [`powermap-tiles`](https://github.com/kreed/powermap-tiles).
+
+<!-- TODO: add screenshot once deployed
+![powermap screenshot](docs/screenshot.png)
+-->
 
 ## Architecture
 
-- **Frontend (`src/`)**: SvelteKit 2 + Svelte 5 runes (`adapter-static`), Tailwind CSS v4, `maplibre-gl` + `svelte-maplibre-gl` (globe projection at low zooms), OpenFreeMap light/dark basemaps + configurable Esri World Imagery toggle.
-- **Shared Palette (`src/lib/style/palette.ts`)**: Single source of truth for voltage colors and zoom tiers powering both MapLibre layers (`power-layers.ts`) and the build-generated JOSM overlay (`static/josm-power-overlay.json`).
-- **Sprites (`scripts/build-sprites.sh`)**: Uses `spreet` to compile `icons/*.svg` into `@1x` and `@2x` MapLibre sprite sheets (`static/sprites/power*`).
-- **Edge Router (`worker/index.ts` + `wrangler.jsonc`)**: Cloudflare Worker with Static Assets serving the SPA for free at `/`, tiered `stale-while-revalidate` tile caching at `/tiles/power/*`, and R2 byte-range serving at `/tiles/history.pmtiles`.
+`powermap-web` is a static single-page application built with SvelteKit and MapLibre GL JS:
 
-## Commands
+- **Client-side vector rendering**: The browser fetches Mapbox Vector Tiles from [`powermap-tiles`](https://github.com/kreed/powermap-tiles) and styles them client-side with MapLibre GL JS over OpenFreeMap vector basemaps (Light/Dark) or Esri World Imagery.
+- **Shared cartography & JOSM overlay**: A single voltage/color definition drives both the interactive web map and a build-generated `/josm-power-overlay.json` (Mapbox Style v8), so mappers can load the same live overlay directly in JOSM (*Preferences → Imagery → + MVT*).
+- **Edge routing & caching (Cloudflare Worker)**: An optional Cloudflare Worker bundles the static SPA with edge caching for `/tiles/power/*` (1-hour TTL for `z0–z5` overview tiles, 60-second `stale-while-revalidate` for `z6–z14` tiles) and HTTP Range serving for `/tiles/history.pmtiles` from R2.
+
+## Local development
 
 ```bash
 npm ci
-npm run build:sprites   # Compile icons/*.svg -> static/sprites/power{,@2x}.{png,json}
-npm run dev             # Local dev server on :5173 (proxies /tiles/* -> localhost:3000)
-npm run check           # svelte-check + TypeScript
-npm run lint            # Biome lint & format check
-npm run build           # Generates static/josm-power-overlay.json + builds SPA to build/
+npm run build:sprites   # compile icons/*.svg -> static/sprites/power{,@2x}.{png,json}
+npm run dev             # dev server on http://localhost:5173
 ```
+
+By default, Vite proxies `/tiles/*` to `https://power.kreed.org` so the dev server works without running a local tile backend. To develop against a local [`powermap-tiles`](https://github.com/kreed/powermap-tiles) Martin instance:
+
+```bash
+DEV_MARTIN_URL=http://localhost:3000 npm run dev
+```
+
+Other checks:
+
+```bash
+npm run lint            # Biome lint & format check
+npm run check           # TypeScript + svelte-check
+npm run build           # generates josm-power-overlay.json + static SPA in build/
+npm run preview         # preview production build locally
+```
+
+## Deployment
+
+Copy `.env.example` to `.env` (or configure build environment variables) to customize endpoints:
+
+- `PUBLIC_TILES_URL` — tile URL template used by the browser (default: `/tiles/power/{z}/{x}/{y}`)
+- `PUBLIC_JOSM_TILES_URL` — absolute tile URL embedded in `josm-power-overlay.json`
+- `PUBLIC_IMAGERY_URL` / `PUBLIC_IMAGERY_ATTRIBUTION` — satellite raster layer
+
+The production output in `build/` can be served from any static host. To deploy with the bundled Cloudflare Worker edge cache, set `TILE_ORIGIN_URL` in `wrangler.jsonc` to your tile backend origin, then run:
+
+```bash
+npm run build:sprites
+npm run build
+npm run deploy
+```
+
+## License & Credits
+
+Licensed under the [MIT License](./LICENSE). See [CREDITS.md](./CREDITS.md) for data, basemap, and icon attributions.

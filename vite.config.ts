@@ -21,12 +21,18 @@ export default defineConfig({
 	server: {
 		port: 5173,
 		proxy: {
-			// In local dev, forward /tiles/power/* to local Martin on :3000
-			'/tiles': {
-				target: process.env.DEV_MARTIN_URL || 'http://localhost:3000',
-				changeOrigin: true,
-				rewrite: (path) => path.replace(/^\/tiles/, '')
-			}
+			// By default, proxy /tiles/* to https://power.kreed.org so local dev works out of the box.
+			// Set DEV_MARTIN_URL=http://localhost:3000 to develop against a local Martin instance.
+			'/tiles': process.env.DEV_MARTIN_URL
+				? {
+						target: process.env.DEV_MARTIN_URL,
+						changeOrigin: true,
+						rewrite: (path) => path.replace(/^\/tiles/, '')
+					}
+				: {
+						target: 'https://power.kreed.org',
+						changeOrigin: true
+					}
 		}
 	}
 });
