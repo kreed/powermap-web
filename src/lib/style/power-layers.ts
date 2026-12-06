@@ -217,7 +217,7 @@ export function generatorIconExpression(): ExpressionSpecification {
 		expr.push(fuel, `power:${fuel}_gen`);
 	}
 	expr.push('oil', 'power:diesel_gen');
-	expr.push('power:unknown_fuel');
+	expr.push('power:unknown_fuel_gen');
 	return expr as ExpressionSpecification;
 }
 
