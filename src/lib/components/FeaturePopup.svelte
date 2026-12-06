@@ -7,12 +7,12 @@ export interface InspectedFeature {
 }
 
 interface Props {
-	feature: InspectedFeature;
+	features: InspectedFeature[];
 	onClose: () => void;
 	onIsolateGrid: (gridId: string) => void;
 }
 
-let { feature, onClose, onIsolateGrid }: Props = $props();
+let { features, onClose, onIsolateGrid }: Props = $props();
 
 function osmTypePath(osmType: unknown): string {
 	if (osmType === 'N') return 'node';
@@ -31,13 +31,7 @@ function wikipediaUrl(raw: string): string {
 	return `https://${encodeURIComponent(lang)}.wikipedia.org/wiki/${encodeURIComponent(rest.join(':'))}`;
 }
 
-const p = $derived(feature.props);
-const title = $derived(p.name ? String(p.name) : prettyKind(p.kind));
-const osmUrl = $derived(
-	p.osm_id ? `https://www.openstreetmap.org/${osmTypePath(p.osm_type)}/${p.osm_id}` : null
-);
-
-const rows = $derived.by(() => {
+function featureRows(p: Record<string, unknown>): { label: string; value: string }[] {
 	const list: { label: string; value: string }[] = [];
 	if (p.kind) list.push({ label: 'Type', value: prettyKind(p.kind) });
 	if (p.substation) list.push({ label: 'Substation', value: prettyKind(p.substation) });
@@ -58,95 +52,130 @@ const rows = $derived.by(() => {
 	if (p.disused === true) list.push({ label: 'Status', value: 'Disused' });
 	if (p.grid_id) list.push({ label: 'Grid', value: String(p.grid_id) });
 	return list;
-});
+}
 </script>
 
 <div
-	class="pointer-events-auto w-72 rounded-xl border border-neutral-200 bg-white/95 p-3.5 text-xs text-neutral-800 shadow-lg backdrop-blur-md dark:border-neutral-800 dark:bg-neutral-950/95 dark:text-neutral-200 dark:shadow-2xl"
+	class="pointer-events-auto flex max-h-[75vh] w-72 flex-col rounded-xl border border-neutral-200 bg-white/95 text-xs text-neutral-800 shadow-lg backdrop-blur-md dark:border-neutral-800 dark:bg-neutral-950/95 dark:text-neutral-200 dark:shadow-2xl"
 >
-	<div class="mb-2 flex items-start justify-between gap-2">
-		<div>
-			<h3 class="text-sm font-semibold text-neutral-950 dark:text-white">{title}</h3>
-			{#if p.voltage_pretty}
-				<p class="text-[11px] text-amber-600 dark:text-amber-400">{p.voltage_pretty}</p>
-			{/if}
+	{#if features.length > 1}
+		<div
+			class="flex shrink-0 items-center justify-between border-b border-neutral-200/80 px-3.5 py-2 dark:border-neutral-800/80"
+		>
+			<span class="text-[11px] font-medium uppercase tracking-wider text-neutral-500 dark:text-neutral-400">
+				{features.length} features
+			</span>
+			<button
+				type="button"
+				onclick={onClose}
+				aria-label="Close inspector"
+				class="rounded-md p-1 text-neutral-500 hover:bg-neutral-100 hover:text-neutral-900 dark:text-neutral-400 dark:hover:bg-neutral-800 dark:hover:text-white"
+			>
+				<X class="h-3.5 w-3.5" />
+			</button>
 		</div>
-		<button
-			type="button"
-			onclick={onClose}
-			aria-label="Close inspector"
-			class="rounded-md p-1 text-neutral-500 hover:bg-neutral-100 hover:text-neutral-900 dark:text-neutral-400 dark:hover:bg-neutral-800 dark:hover:text-white"
-		>
-			<X class="h-3.5 w-3.5" />
-		</button>
-	</div>
-
-	<dl class="divide-y divide-neutral-200/80 dark:divide-neutral-800/70">
-		{#each rows as row}
-			<div class="flex justify-between gap-3 py-1">
-				<dt class="text-neutral-500 dark:text-neutral-400">{row.label}</dt>
-				<dd class="text-right font-medium text-neutral-900 dark:text-neutral-100">{row.value}</dd>
-			</div>
-		{/each}
-	</dl>
-
-	{#if p.grid_id}
-		<button
-			type="button"
-			onclick={() => onIsolateGrid(String(p.grid_id))}
-			class="mt-2.5 flex w-full items-center justify-center gap-1.5 rounded-lg border border-amber-500/40 bg-amber-500/10 px-2.5 py-1.5 font-medium text-amber-700 hover:bg-amber-500/20 dark:text-amber-300"
-		>
-			<Filter class="h-3 w-3" />
-			Isolate grid ({p.grid_id})
-		</button>
 	{/if}
 
-	<div
-		class="mt-3 flex flex-wrap gap-2 border-t border-neutral-200/80 pt-2.5 text-[11px] dark:border-neutral-800/80"
-	>
-		{#if osmUrl}
-			<a
-				href={osmUrl}
-				target="_blank"
-				rel="noopener noreferrer"
-				class="inline-flex items-center gap-1 text-amber-600 hover:underline dark:text-amber-400"
-			>
-				OSM #{p.osm_id}
-				<ExternalLink class="h-2.5 w-2.5" />
-			</a>
-		{/if}
-		{#if p.wikipedia}
-			<a
-				href={wikipediaUrl(String(p.wikipedia))}
-				target="_blank"
-				rel="noopener noreferrer"
-				class="inline-flex items-center gap-1 text-neutral-600 hover:text-neutral-950 hover:underline dark:text-neutral-400 dark:hover:text-white"
-			>
-				Wikipedia
-				<ExternalLink class="h-2.5 w-2.5" />
-			</a>
-		{/if}
-		{#if p.wikidata}
-			<a
-				href={`https://www.wikidata.org/wiki/${encodeURIComponent(String(p.wikidata))}`}
-				target="_blank"
-				rel="noopener noreferrer"
-				class="inline-flex items-center gap-1 text-neutral-600 hover:text-neutral-950 hover:underline dark:text-neutral-400 dark:hover:text-white"
-			>
-				Wikidata
-				<ExternalLink class="h-2.5 w-2.5" />
-			</a>
-		{/if}
-		{#if p.website}
-			<a
-				href={String(p.website)}
-				target="_blank"
-				rel="noopener noreferrer"
-				class="inline-flex items-center gap-1 text-neutral-600 hover:text-neutral-950 hover:underline dark:text-neutral-400 dark:hover:text-white"
-			>
-				Website
-				<ExternalLink class="h-2.5 w-2.5" />
-			</a>
-		{/if}
+	<div class="divide-y divide-neutral-200 overflow-y-auto dark:divide-neutral-800">
+		{#each features as feature, i}
+			{@const p = feature.props}
+			{@const title = p.name ? String(p.name) : prettyKind(p.kind)}
+			{@const osmUrl = p.osm_id
+				? `https://www.openstreetmap.org/${osmTypePath(p.osm_type)}/${p.osm_id}`
+				: null}
+			{@const rows = featureRows(p)}
+
+			<section class="p-3.5">
+				<div class="mb-2 flex items-start justify-between gap-2">
+					<div>
+						<h3 class="text-sm font-semibold text-neutral-950 dark:text-white">{title}</h3>
+						{#if p.voltage_pretty}
+							<p class="text-[11px] text-amber-600 dark:text-amber-400">{p.voltage_pretty}</p>
+						{/if}
+					</div>
+					{#if features.length === 1 && i === 0}
+						<button
+							type="button"
+							onclick={onClose}
+							aria-label="Close inspector"
+							class="rounded-md p-1 text-neutral-500 hover:bg-neutral-100 hover:text-neutral-900 dark:text-neutral-400 dark:hover:bg-neutral-800 dark:hover:text-white"
+						>
+							<X class="h-3.5 w-3.5" />
+						</button>
+					{/if}
+				</div>
+
+				<dl class="divide-y divide-neutral-200/80 dark:divide-neutral-800/70">
+					{#each rows as row}
+						<div class="flex justify-between gap-3 py-1">
+							<dt class="text-neutral-500 dark:text-neutral-400">{row.label}</dt>
+							<dd class="text-right font-medium text-neutral-900 dark:text-neutral-100">
+								{row.value}
+							</dd>
+						</div>
+					{/each}
+				</dl>
+
+				{#if p.grid_id}
+					<button
+						type="button"
+						onclick={() => onIsolateGrid(String(p.grid_id))}
+						class="mt-2.5 flex w-full items-center justify-center gap-1.5 rounded-lg border border-amber-500/40 bg-amber-500/10 px-2.5 py-1.5 font-medium text-amber-700 hover:bg-amber-500/20 dark:text-amber-300"
+					>
+						<Filter class="h-3 w-3" />
+						Isolate grid ({p.grid_id})
+					</button>
+				{/if}
+
+				<div
+					class="mt-3 flex flex-wrap gap-2 border-t border-neutral-200/80 pt-2.5 text-[11px] dark:border-neutral-800/80"
+				>
+					{#if osmUrl}
+						<a
+							href={osmUrl}
+							target="_blank"
+							rel="noopener noreferrer"
+							class="inline-flex items-center gap-1 text-amber-600 hover:underline dark:text-amber-400"
+						>
+							OSM #{p.osm_id}
+							<ExternalLink class="h-2.5 w-2.5" />
+						</a>
+					{/if}
+					{#if p.wikipedia}
+						<a
+							href={wikipediaUrl(String(p.wikipedia))}
+							target="_blank"
+							rel="noopener noreferrer"
+							class="inline-flex items-center gap-1 text-neutral-600 hover:text-neutral-950 hover:underline dark:text-neutral-400 dark:hover:text-white"
+						>
+							Wikipedia
+							<ExternalLink class="h-2.5 w-2.5" />
+						</a>
+					{/if}
+					{#if p.wikidata}
+						<a
+							href={`https://www.wikidata.org/wiki/${encodeURIComponent(String(p.wikidata))}`}
+							target="_blank"
+							rel="noopener noreferrer"
+							class="inline-flex items-center gap-1 text-neutral-600 hover:text-neutral-950 hover:underline dark:text-neutral-400 dark:hover:text-white"
+						>
+							Wikidata
+							<ExternalLink class="h-2.5 w-2.5" />
+						</a>
+					{/if}
+					{#if p.website}
+						<a
+							href={String(p.website)}
+							target="_blank"
+							rel="noopener noreferrer"
+							class="inline-flex items-center gap-1 text-neutral-600 hover:text-neutral-950 hover:underline dark:text-neutral-400 dark:hover:text-white"
+						>
+							Website
+							<ExternalLink class="h-2.5 w-2.5" />
+						</a>
+					{/if}
+				</div>
+			</section>
+		{/each}
 	</div>
 </div>

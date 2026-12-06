@@ -30,7 +30,7 @@ let visibility = $state<LayerVisibility>({
 	equipment: true
 });
 let highlightGridId = $state<string | null>(null);
-let selectedFeature = $state<InspectedFeature | null>(null);
+let selectedFeatures = $state<InspectedFeature[]>([]);
 
 let container: HTMLDivElement | undefined;
 let mapInstance: maplibregl.Map | undefined;
@@ -144,15 +144,27 @@ onMount(() => {
 
 		const features = map.queryRenderedFeatures(e.point, { layers: presentLayers });
 		if (!features.length) {
-			selectedFeature = null;
+			selectedFeatures = [];
 			return;
 		}
 
-		const f = features[0];
-		selectedFeature = {
-			props: (f.properties ?? {}) as Record<string, unknown>,
-			lngLat: [e.lngLat.lng, e.lngLat.lat]
-		};
+		// Deduplicate overlapping layer hits for the same OSM object (e.g. parallel line tracks
+		// or substation point + polygon), keeping the representation with richer properties.
+		const byKey = new Map<string, InspectedFeature>();
+		for (const f of features) {
+			const props = (f.properties ?? {}) as Record<string, unknown>;
+			const key = props.osm_id
+				? `${props.osm_type ?? 'W'}:${props.osm_id}`
+				: `${f.layer.id}:${props.kind ?? ''}:${props.name ?? ''}`;
+			const existing = byKey.get(key);
+			if (!existing || Object.keys(props).length > Object.keys(existing.props).length) {
+				byKey.set(key, {
+					props,
+					lngLat: [e.lngLat.lng, e.lngLat.lat]
+				});
+			}
+		}
+		selectedFeatures = Array.from(byKey.values());
 	});
 
 	if (!geoIpApplied) {
@@ -199,6 +211,7 @@ $effect(() => {
 	setVis('substation_outline', substations);
 	setVis('substation_point', substations);
 	setVis('substation_label', substations);
+	setVis('plant_fill', plants);
 	setVis('plant_outline', plants);
 	setVis('plant_label', plants);
 	setVis('generator_label', plants);
@@ -241,11 +254,11 @@ function toggleLayer(key: keyof LayerVisibility) {
 	</div>
 
 	<!-- Feature Inspector -->
-	{#if selectedFeature}
+	{#if selectedFeatures.length > 0}
 		<div class="pointer-events-none absolute right-3 bottom-8 z-10">
 			<FeaturePopup
-				feature={selectedFeature}
-				onClose={() => (selectedFeature = null)}
+				features={selectedFeatures}
+				onClose={() => (selectedFeatures = [])}
 				onIsolateGrid={(id) => (highlightGridId = id)}
 			/>
 		</div>

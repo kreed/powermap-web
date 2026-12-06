@@ -222,6 +222,12 @@ export function generatorIconExpression(): ExpressionSpecification {
 }
 
 export const CLICKABLE_LAYER_IDS = [
+	'equipment_symbols',
+	'generator_label',
+	'plant_label',
+	'substation_label',
+	'substation_point',
+	'line_label',
 	'line_1v',
 	'line_2c_1',
 	'line_2c_2',
@@ -232,12 +238,11 @@ export const CLICKABLE_LAYER_IDS = [
 	'line_cable',
 	'line_minor',
 	'line_minor_cable',
-	'line_label',
-	'substation_point',
-	'substation_label',
-	'plant_label',
-	'generator_label',
-	'equipment_symbols'
+	'generator_polygon',
+	'substation_outline',
+	'substation_fill',
+	'plant_outline',
+	'plant_fill'
 ];
 
 export interface PowerLayerOptions {
@@ -255,6 +260,19 @@ export function buildPowerLayers({
 	const labelHalo = isDarkBg ? '#09090b' : '#ffffff';
 
 	const layers: LayerSpecification[] = [
+		{
+			id: 'plant_fill',
+			type: 'fill',
+			source: 'power',
+			'source-layer': 'power-polygon',
+			minzoom: 11,
+			filter: ['==', ['get', 'kind'], 'plant'],
+			layout: { visibility: visibility.plants ? 'visible' : 'none' },
+			paint: {
+				'fill-color': '#000000',
+				'fill-opacity': 0
+			}
+		},
 		{
 			id: 'substation_fill',
 			type: 'fill',
