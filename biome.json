@@ -1,5 +1,8 @@
 {
 	"$schema": "https://biomejs.dev/schemas/2.6.10/schema.json",
+	"html": {
+		"experimentalFullSupportEnabled": true
+	},
 	"formatter": {
 		"enabled": true,
 		"indentStyle": "tab",
@@ -8,25 +11,9 @@
 	"linter": {
 		"enabled": true,
 		"rules": {
-			"recommended": true
+			"preset": "recommended"
 		}
 	},
-	"overrides": [
-		{
-			"includes": ["**/*.svelte"],
-			"linter": {
-				"rules": {
-					"correctness": {
-						"noUnusedImports": "off",
-						"noUnusedVariables": "off"
-					},
-					"style": {
-						"useConst": "off"
-					}
-				}
-			}
-		}
-	],
 	"javascript": {
 		"formatter": {
 			"quoteStyle": "single",
