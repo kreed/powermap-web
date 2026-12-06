@@ -146,7 +146,7 @@ export const VOLTAGE_TIERS: VoltageTier[] = [
 	}
 ];
 
-export const FUEL_ICONS = ['coal', 'gas', 'hydro', 'nuclear', 'solar', 'wind'] as const;
+export const FUEL_ICONS = ['battery', 'coal', 'gas', 'hydro', 'nuclear', 'solar', 'wind'] as const;
 
 export const SUBSTATION_FILL_COLORS: Record<string, { fill: string; outline: string }> = {
 	transmission: { fill: '#c73030', outline: '#c73030' },

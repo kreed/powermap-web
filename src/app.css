@@ -1,5 +1,7 @@
 @import "tailwindcss";
 
+@custom-variant dark (&:where(.dark, .dark *));
+
 html,
 body {
 	margin: 0;
@@ -9,6 +11,26 @@ body {
 	overflow: hidden;
 }
 
-.maplibregl-ctrl-attrib {
-	font-size: 11px;
+.dark .maplibregl-ctrl-group {
+	background: rgb(23 23 23 / 0.9);
+	border: 1px solid rgb(38 38 38);
+	box-shadow: 0 4px 12px rgb(0 0 0 / 0.4);
+}
+
+.dark .maplibregl-ctrl-group button + button {
+	border-top-color: rgb(38 38 38);
+}
+
+.dark .maplibregl-ctrl-group button:hover {
+	background-color: rgb(38 38 38);
+}
+
+.dark .maplibregl-ctrl-group .maplibregl-ctrl-icon {
+	filter: invert(0.9);
+}
+
+.dark .maplibregl-ctrl-scale {
+	background-color: rgb(10 10 10 / 0.75);
+	border-color: rgb(163 163 163);
+	color: rgb(229 229 229);
 }

@@ -5,5 +5,5 @@ export const config = {
 		'https://services.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
 	imageryAttribution:
 		import.meta.env.PUBLIC_IMAGERY_ATTRIBUTION ||
-		'Tiles © Esri — Source: Esri, Maxar, Earthstar Geographics, and the GIS User Community'
+		'© Esri — Source: Esri, Maxar, Earthstar Geographics, and the GIS User Community'
 };

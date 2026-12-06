@@ -1,33 +1,41 @@
 <script lang="ts">
-import { ChevronDown, ChevronUp, Layers, SlidersHorizontal } from '@lucide/svelte';
-import type { BasemapId } from '$lib/style/basemaps.js';
+import {
+	ChevronDown,
+	ChevronUp,
+	Layers,
+	Map as MapIcon,
+	Palette,
+	SlidersHorizontal
+} from '@lucide/svelte';
 import { HVDC_COLOR, VOLTAGE_TIERS } from '$lib/style/palette.js';
 import type { LayerVisibility } from '$lib/style/power-layers.js';
 
+export type ImageryMode = 'map' | 'satellite';
+
 interface Props {
-	basemap: BasemapId;
+	imagery: ImageryMode;
 	visibility: LayerVisibility;
 	highlightGridId: string | null;
-	onBasemapChange: (b: BasemapId) => void;
+	onImageryChange: (mode: ImageryMode) => void;
 	onVisibilityChange: (key: keyof LayerVisibility) => void;
 	onClearGridHighlight: () => void;
 }
 
 let {
-	basemap,
+	imagery,
 	visibility,
 	highlightGridId,
-	onBasemapChange,
+	onImageryChange,
 	onVisibilityChange,
 	onClearGridHighlight
 }: Props = $props();
 
 let open = $state(true);
+let layersOpen = $state(false);
 let legendOpen = $state(false);
 
-const basemapOptions: { id: BasemapId; label: string }[] = [
-	{ id: 'light', label: 'Light' },
-	{ id: 'dark', label: 'Dark' },
+const imageryOptions: { id: ImageryMode; label: string }[] = [
+	{ id: 'map', label: 'Streets' },
 	{ id: 'satellite', label: 'Satellite' }
 ];
 
@@ -40,74 +48,101 @@ const toggleItems: { key: keyof LayerVisibility; label: string }[] = [
 </script>
 
 <div
-	class="pointer-events-auto w-64 rounded-xl border border-neutral-800/90 bg-neutral-950/90 text-xs text-neutral-200 shadow-2xl backdrop-blur-md"
+	class="pointer-events-auto w-64 rounded-xl border border-neutral-200/90 bg-white/90 text-xs text-neutral-800 shadow-lg backdrop-blur-md dark:border-neutral-800/90 dark:bg-neutral-950/90 dark:text-neutral-200 dark:shadow-2xl"
 >
 	<button
 		type="button"
 		onclick={() => (open = !open)}
-		class="flex w-full items-center justify-between px-3 py-2.5 font-medium text-neutral-100 hover:bg-neutral-900/60"
+		class="flex w-full items-center justify-between rounded-xl px-3 py-2.5 font-medium text-neutral-900 hover:bg-neutral-100/70 dark:text-neutral-100 dark:hover:bg-neutral-900/60"
 	>
 		<span class="flex items-center gap-2">
-			<SlidersHorizontal class="h-3.5 w-3.5 text-amber-400" />
+			<SlidersHorizontal class="h-3.5 w-3.5 text-amber-500 dark:text-amber-400" />
 			Map Settings
 		</span>
 		{#if open}
-			<ChevronUp class="h-3.5 w-3.5 text-neutral-400" />
+			<ChevronUp class="h-3.5 w-3.5 text-neutral-500 dark:text-neutral-400" />
 		{:else}
-			<ChevronDown class="h-3.5 w-3.5 text-neutral-400" />
+			<ChevronDown class="h-3.5 w-3.5 text-neutral-500 dark:text-neutral-400" />
 		{/if}
 	</button>
 
 	{#if open}
-		<div class="space-y-3 border-t border-neutral-800/80 p-3">
-			<!-- Basemap switcher -->
-			<div class="space-y-1.5">
-				<div class="text-[11px] font-medium uppercase tracking-wider text-neutral-400">Basemap</div>
-				<div class="grid grid-cols-3 gap-1 rounded-lg bg-neutral-900 p-1">
-					{#each basemapOptions as opt}
+		<div class="space-y-3 border-t border-neutral-200/80 p-3 dark:border-neutral-800/80">
+			<!-- Compact Streets vs Satellite basemap selector -->
+			<div class="flex items-center justify-between gap-2">
+				<span
+					class="flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-wider text-neutral-500 dark:text-neutral-400"
+				>
+					<MapIcon class="h-3 w-3" />
+					Basemap
+				</span>
+				<fieldset
+					aria-label="Basemap"
+					class="inline-flex items-center rounded-md border border-neutral-200 p-0.5 text-[11px] dark:border-neutral-800"
+				>
+					{#each imageryOptions as opt}
 						<button
 							type="button"
-							onclick={() => onBasemapChange(opt.id)}
-							class="rounded-md px-2 py-1 text-center font-medium transition-colors {basemap ===
-							opt.id
-								? 'bg-neutral-700 text-white shadow-sm'
-								: 'text-neutral-400 hover:text-neutral-200'}"
+							onclick={() => onImageryChange(opt.id)}
+							aria-pressed={imagery === opt.id}
+							class="rounded px-2 py-0.5 font-medium transition-colors {imagery === opt.id
+								? 'bg-neutral-200/80 text-neutral-950 dark:bg-neutral-800 dark:text-neutral-100'
+								: 'text-neutral-500 hover:text-neutral-800 dark:text-neutral-400 dark:hover:text-neutral-200'}"
 						>
 							{opt.label}
 						</button>
 					{/each}
-				</div>
+				</fieldset>
 			</div>
 
-			<!-- Layer toggles -->
-			<div class="space-y-1.5">
-				<div class="text-[11px] font-medium uppercase tracking-wider text-neutral-400">Layers</div>
-				<div class="space-y-1">
-					{#each toggleItems as item}
-						<label
-							class="flex cursor-pointer items-center justify-between rounded-md px-1.5 py-1 hover:bg-neutral-900/70"
-						>
-							<span>{item.label}</span>
-							<input
-								type="checkbox"
-								checked={visibility[item.key]}
-								onchange={() => onVisibilityChange(item.key)}
-								class="h-3.5 w-3.5 rounded border-neutral-700 bg-neutral-900 accent-amber-400"
-							/>
-						</label>
-					{/each}
-				</div>
+			<!-- Collapsible layers section -->
+			<div class="border-t border-neutral-200/80 pt-2 dark:border-neutral-800/80">
+				<button
+					type="button"
+					onclick={() => (layersOpen = !layersOpen)}
+					class="flex w-full items-center justify-between text-[11px] font-medium uppercase tracking-wider text-neutral-500 hover:text-neutral-900 dark:text-neutral-400 dark:hover:text-neutral-200"
+				>
+					<span class="flex items-center gap-1.5">
+						<Layers class="h-3 w-3" />
+						Layers
+					</span>
+					{#if layersOpen}
+						<ChevronUp class="h-3 w-3" />
+					{:else}
+						<ChevronDown class="h-3 w-3" />
+					{/if}
+				</button>
+
+				{#if layersOpen}
+					<div class="mt-2 space-y-1">
+						{#each toggleItems as item}
+							<label
+								class="flex cursor-pointer items-center justify-between rounded-md px-1.5 py-1 hover:bg-neutral-100 dark:hover:bg-neutral-900/70"
+							>
+								<span>{item.label}</span>
+								<input
+									type="checkbox"
+									checked={visibility[item.key]}
+									onchange={() => onVisibilityChange(item.key)}
+									class="h-3.5 w-3.5 rounded border-neutral-300 bg-white accent-amber-500 dark:border-neutral-700 dark:bg-neutral-900 dark:accent-amber-400"
+								/>
+							</label>
+						{/each}
+					</div>
+				{/if}
 			</div>
 
 			{#if highlightGridId}
 				<div
 					class="flex items-center justify-between rounded-lg border border-amber-500/40 bg-amber-500/10 px-2.5 py-1.5"
 				>
-					<span class="truncate text-amber-200">Grid: <strong>{highlightGridId}</strong></span>
+					<span class="truncate text-amber-800 dark:text-amber-200"
+						>Grid: <strong>{highlightGridId}</strong></span
+					>
 					<button
 						type="button"
 						onclick={onClearGridHighlight}
-						class="ml-2 shrink-0 text-[11px] text-amber-300 underline hover:text-white"
+						class="ml-2 shrink-0 text-[11px] text-amber-700 underline hover:text-neutral-950 dark:text-amber-300 dark:hover:text-white"
 					>
 						Clear
 					</button>
@@ -115,14 +150,14 @@ const toggleItems: { key: keyof LayerVisibility; label: string }[] = [
 			{/if}
 
 			<!-- Collapsible voltage legend -->
-			<div class="border-t border-neutral-800/80 pt-2">
+			<div class="border-t border-neutral-200/80 pt-2 dark:border-neutral-800/80">
 				<button
 					type="button"
 					onclick={() => (legendOpen = !legendOpen)}
-					class="flex w-full items-center justify-between text-[11px] font-medium uppercase tracking-wider text-neutral-400 hover:text-neutral-200"
+					class="flex w-full items-center justify-between text-[11px] font-medium uppercase tracking-wider text-neutral-500 hover:text-neutral-900 dark:text-neutral-400 dark:hover:text-neutral-200"
 				>
 					<span class="flex items-center gap-1.5">
-						<Layers class="h-3 w-3" />
+						<Palette class="h-3 w-3" />
 						Voltage Legend
 					</span>
 					{#if legendOpen}

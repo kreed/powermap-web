@@ -2,6 +2,7 @@
 import * as maplibregl from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
+import { mode } from 'mode-watcher';
 import { onMount } from 'svelte';
 import { config } from '$lib/config.js';
 import { fetchGeoIpView, resolveInitialView, savePersistedView } from '$lib/location.js';
@@ -15,13 +16,13 @@ import {
 	POWER_LINE_LAYERS
 } from '$lib/style/power-layers.js';
 import FeaturePopup, { type InspectedFeature } from './FeaturePopup.svelte';
-import MapControls from './MapControls.svelte';
+import MapControls, { type ImageryMode } from './MapControls.svelte';
 
 if (typeof window !== 'undefined') {
 	maplibregl.setWorkerUrl(workerUrl);
 }
 
-let basemap = $state<BasemapId>('dark');
+let imagery = $state<ImageryMode>('map');
 let visibility = $state<LayerVisibility>({
 	lines: true,
 	substations: true,
@@ -33,8 +34,11 @@ let selectedFeature = $state<InspectedFeature | null>(null);
 
 let container: HTMLDivElement | undefined;
 let mapInstance: maplibregl.Map | undefined;
-let mountedBasemap: BasemapId = 'dark';
+let mountedBasemap: BasemapId | undefined;
 
+const basemap = $derived<BasemapId>(
+	imagery === 'satellite' ? 'satellite' : mode.current === 'light' ? 'light' : 'dark'
+);
 const isDarkBg = $derived(basemap === 'dark' || basemap === 'satellite');
 
 function getAbsoluteTileUrl(): string {
@@ -93,12 +97,13 @@ onMount(() => {
 	mountedBasemap = basemap;
 	const map = new maplibregl.Map({
 		container,
-		style: getBasemapStyle(basemap),
+		style: getBasemapStyle(mountedBasemap),
 		center: initial.view.center,
 		zoom: initial.view.zoom,
 		bearing: initial.view.bearing ?? 0,
 		pitch: initial.view.pitch ?? 0,
-		hash: true
+		hash: true,
+		attributionControl: false
 	});
 	mapInstance = map;
 
@@ -151,7 +156,7 @@ onMount(() => {
 	};
 });
 
-// Switch basemap style when toggled
+// Switch basemap style when theme or imagery changes
 $effect(() => {
 	const next = basemap;
 	if (!mapInstance || next === mountedBasemap) return;
@@ -210,10 +215,10 @@ function toggleLayer(key: keyof LayerVisibility) {
 	<!-- Floating Map Controls -->
 	<div class="pointer-events-none absolute top-3 left-3 z-10 flex flex-col gap-2">
 		<MapControls
-			{basemap}
+			{imagery}
 			{visibility}
 			{highlightGridId}
-			onBasemapChange={(b) => (basemap = b)}
+			onImageryChange={(m) => (imagery = m)}
 			onVisibilityChange={toggleLayer}
 			onClearGridHighlight={() => (highlightGridId = null)}
 		/>
@@ -229,4 +234,34 @@ function toggleLayer(key: keyof LayerVisibility) {
 			/>
 		</div>
 	{/if}
+
+	<!-- OSM.org-style non-collapsible bottom-right attribution -->
+	<div
+		class="absolute right-0 bottom-0 z-10 border-t border-l border-neutral-300/80 bg-white/85 px-2 py-0.5 text-[11px] leading-tight text-neutral-700 backdrop-blur-xs dark:border-neutral-800 dark:bg-neutral-950/85 dark:text-neutral-300"
+	>
+		<a
+			href="https://www.openstreetmap.org/copyright"
+			target="_blank"
+			rel="noopener noreferrer"
+			class="hover:underline">© OpenStreetMap contributors</a
+		>
+		{#if imagery === 'satellite'}
+			· © Esri
+		{:else}
+			·
+			<a
+				href="https://openfreemap.org/"
+				target="_blank"
+				rel="noopener noreferrer"
+				class="hover:underline">OpenFreeMap</a
+			>
+			·
+			<a
+				href="https://openmaptiles.org/"
+				target="_blank"
+				rel="noopener noreferrer"
+				class="hover:underline">© OpenMapTiles</a
+			>
+		{/if}
+	</div>
 </div>
