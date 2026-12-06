@@ -1,0 +1,15 @@
+{
+	"$schema": "node_modules/wrangler/config-schema.json",
+	"name": "powermap-web",
+	"main": "worker/index.ts",
+	"compatibility_date": "2026-01-01",
+	"assets": {
+		"directory": "./build",
+		"binding": "ASSETS",
+		"not_found_handling": "single-page-application",
+		"run_worker_first": ["/tiles/*"]
+	},
+	"vars": {
+		"TILE_ORIGIN_URL": "https://power-origin.kreed.org"
+	}
+}

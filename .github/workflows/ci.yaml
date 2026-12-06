@@ -1,0 +1,27 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [master, main]
+  push:
+    branches: [master, main]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build:sprites
+      - run: npm run lint
+      - run: npm run check
+      - run: npm run build
+      - name: Verify generated JOSM style JSON
+        run: jq -e '.version == 8 and (.layers | length) > 20' build/josm-power-overlay.json

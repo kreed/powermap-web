@@ -1,0 +1,166 @@
+<script lang="ts">
+import { ExternalLink, Filter, X } from '@lucide/svelte';
+
+export interface InspectedFeature {
+	props: Record<string, unknown>;
+	lngLat: [number, number];
+}
+
+interface Props {
+	feature: InspectedFeature;
+	onClose: () => void;
+	onIsolateGrid: (gridId: string) => void;
+}
+
+let { feature, onClose, onIsolateGrid }: Props = $props();
+
+function osmTypePath(osmType: unknown): string {
+	if (osmType === 'N') return 'node';
+	if (osmType === 'R') return 'relation';
+	return 'way';
+}
+
+function prettyKind(raw: unknown): string {
+	return String(raw || 'power')
+		.replace(/[_:]/g, ' ')
+		.replace(/^\w/, (c) => c.toUpperCase());
+}
+
+function wikipediaUrl(raw: string): string {
+	const [lang, ...rest] = raw.split(':');
+	return `https://${encodeURIComponent(lang)}.wikipedia.org/wiki/${encodeURIComponent(rest.join(':'))}`;
+}
+
+const p = $derived(feature.props);
+const title = $derived(p.name ? String(p.name) : prettyKind(p.kind));
+const osmUrl = $derived(
+	p.osm_id ? `https://www.openstreetmap.org/${osmTypePath(p.osm_type)}/${p.osm_id}` : null
+);
+const idEditUrl = $derived(
+	p.osm_id
+		? `https://www.openstreetmap.org/edit?editor=id&${osmTypePath(p.osm_type)}=${p.osm_id}`
+		: null
+);
+
+const rows = $derived.by(() => {
+	const list: { label: string; value: string }[] = [];
+	if (p.kind) list.push({ label: 'Type', value: prettyKind(p.kind) });
+	if (p.substation) list.push({ label: 'Substation', value: prettyKind(p.substation) });
+	if (p.voltage_pretty) list.push({ label: 'Voltage', value: String(p.voltage_pretty) });
+	if (p.is_dc === true) {
+		list.push({ label: 'Frequency', value: 'DC (0 Hz)' });
+	} else if (p.frequency) {
+		list.push({ label: 'Frequency', value: `${p.frequency} Hz` });
+	}
+	if (p.fuel) list.push({ label: 'Fuel', value: prettyKind(p.fuel) });
+	if (p.capacity_pretty) list.push({ label: 'Capacity', value: String(p.capacity_pretty) });
+	if (p.circuits) list.push({ label: 'Circuits', value: String(p.circuits) });
+	if (p.cables) list.push({ label: 'Cables', value: String(p.cables) });
+	if (p.operator) list.push({ label: 'Operator', value: String(p.operator) });
+	if (p.ref) list.push({ label: 'Ref', value: String(p.ref) });
+	if (p.location) list.push({ label: 'Location', value: prettyKind(p.location) });
+	if (p.construction === true) list.push({ label: 'Status', value: 'Under construction' });
+	if (p.disused === true) list.push({ label: 'Status', value: 'Disused' });
+	if (p.grid_id) list.push({ label: 'Grid', value: String(p.grid_id) });
+	return list;
+});
+</script>
+
+<div
+	class="pointer-events-auto w-72 rounded-xl border border-neutral-800 bg-neutral-950/95 p-3.5 text-xs text-neutral-200 shadow-2xl backdrop-blur-md"
+>
+	<div class="mb-2 flex items-start justify-between gap-2">
+		<div>
+			<h3 class="text-sm font-semibold text-white">{title}</h3>
+			{#if p.voltage_pretty}
+				<p class="text-[11px] text-amber-400">{p.voltage_pretty}</p>
+			{/if}
+		</div>
+		<button
+			type="button"
+			onclick={onClose}
+			aria-label="Close inspector"
+			class="rounded-md p-1 text-neutral-400 hover:bg-neutral-800 hover:text-white"
+		>
+			<X class="h-3.5 w-3.5" />
+		</button>
+	</div>
+
+	<dl class="divide-y divide-neutral-800/70">
+		{#each rows as row}
+			<div class="flex justify-between gap-3 py-1">
+				<dt class="text-neutral-400">{row.label}</dt>
+				<dd class="text-right font-medium text-neutral-100">{row.value}</dd>
+			</div>
+		{/each}
+	</dl>
+
+	{#if p.grid_id}
+		<button
+			type="button"
+			onclick={() => onIsolateGrid(String(p.grid_id))}
+			class="mt-2.5 flex w-full items-center justify-center gap-1.5 rounded-lg border border-amber-500/40 bg-amber-500/10 px-2.5 py-1.5 font-medium text-amber-300 hover:bg-amber-500/20"
+		>
+			<Filter class="h-3 w-3" />
+			Isolate grid ({p.grid_id})
+		</button>
+	{/if}
+
+	<div class="mt-3 flex flex-wrap gap-2 border-t border-neutral-800/80 pt-2.5 text-[11px]">
+		{#if osmUrl}
+			<a
+				href={osmUrl}
+				target="_blank"
+				rel="noopener noreferrer"
+				class="inline-flex items-center gap-1 text-amber-400 hover:underline"
+			>
+				OSM #{p.osm_id}
+				<ExternalLink class="h-2.5 w-2.5" />
+			</a>
+		{/if}
+		{#if idEditUrl}
+			<a
+				href={idEditUrl}
+				target="_blank"
+				rel="noopener noreferrer"
+				class="inline-flex items-center gap-1 text-neutral-400 hover:text-white hover:underline"
+			>
+				Edit in iD
+				<ExternalLink class="h-2.5 w-2.5" />
+			</a>
+		{/if}
+		{#if p.wikipedia}
+			<a
+				href={wikipediaUrl(String(p.wikipedia))}
+				target="_blank"
+				rel="noopener noreferrer"
+				class="inline-flex items-center gap-1 text-neutral-400 hover:text-white hover:underline"
+			>
+				Wikipedia
+				<ExternalLink class="h-2.5 w-2.5" />
+			</a>
+		{/if}
+		{#if p.wikidata}
+			<a
+				href={`https://www.wikidata.org/wiki/${encodeURIComponent(String(p.wikidata))}`}
+				target="_blank"
+				rel="noopener noreferrer"
+				class="inline-flex items-center gap-1 text-neutral-400 hover:text-white hover:underline"
+			>
+				Wikidata
+				<ExternalLink class="h-2.5 w-2.5" />
+			</a>
+		{/if}
+		{#if p.website}
+			<a
+				href={String(p.website)}
+				target="_blank"
+				rel="noopener noreferrer"
+				class="inline-flex items-center gap-1 text-neutral-400 hover:text-white hover:underline"
+			>
+				Website
+				<ExternalLink class="h-2.5 w-2.5" />
+			</a>
+		{/if}
+	</div>
+</div>
