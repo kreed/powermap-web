@@ -1,5 +1,6 @@
 <script lang="ts">
 import type * as maplibregl from 'maplibre-gl';
+import 'svelte-maplibre-gl/vite';
 import {
 	CircleLayer,
 	FillLayer,
