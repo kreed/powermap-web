@@ -206,6 +206,7 @@ export function plantIconExpression(): ExpressionSpecification {
 	for (const fuel of FUEL_ICONS) {
 		expr.push(fuel, `power:${fuel}`);
 	}
+	expr.push('oil', 'power:diesel');
 	expr.push('power:unknown_fuel');
 	return expr as ExpressionSpecification;
 }
@@ -215,6 +216,7 @@ export function generatorIconExpression(): ExpressionSpecification {
 	for (const fuel of FUEL_ICONS) {
 		expr.push(fuel, `power:${fuel}_gen`);
 	}
+	expr.push('oil', 'power:diesel_gen');
 	expr.push('power:unknown_fuel');
 	return expr as ExpressionSpecification;
 }
@@ -382,7 +384,8 @@ export function buildPowerLayers({
 				visibility: visibility.equipment ? 'visible' : 'none',
 				'icon-image': ['concat', 'power:', ['get', 'kind']],
 				'icon-size': ['interpolate', ['linear'], ['zoom'], 13, 0.5, 16, 1],
-				'icon-allow-overlap': true
+				'icon-allow-overlap': false,
+				'icon-padding': 2
 			}
 		},
 		{
@@ -478,12 +481,17 @@ export function buildPowerLayers({
 			source: 'power',
 			'source-layer': 'power-point',
 			minzoom: 10,
-			filter: ['==', ['get', 'kind'], 'generator'],
+			filter: [
+				'all',
+				['==', ['get', 'kind'], 'generator'],
+				['!=', ['coalesce', ['get', 'fuel'], ''], 'solar']
+			],
 			layout: {
 				visibility: visibility.plants ? 'visible' : 'none',
 				'icon-image': generatorIconExpression(),
 				'icon-size': ['interpolate', ['linear'], ['zoom'], 10, 0.3, 15, 0.9],
-				'icon-allow-overlap': true,
+				'icon-allow-overlap': false,
+				'icon-padding': 4,
 				'text-offset': [0, 1.8],
 				'text-size': 11,
 				'text-field': ['step', ['zoom'], '', 15, ['coalesce', ['get', 'name'], '']]
