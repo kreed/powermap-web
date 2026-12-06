@@ -36,11 +36,6 @@ const title = $derived(p.name ? String(p.name) : prettyKind(p.kind));
 const osmUrl = $derived(
 	p.osm_id ? `https://www.openstreetmap.org/${osmTypePath(p.osm_type)}/${p.osm_id}` : null
 );
-const idEditUrl = $derived(
-	p.osm_id
-		? `https://www.openstreetmap.org/edit?editor=id&${osmTypePath(p.osm_type)}=${p.osm_id}`
-		: null
-);
 
 const rows = $derived.by(() => {
 	const list: { label: string; value: string }[] = [];
@@ -117,17 +112,6 @@ const rows = $derived.by(() => {
 				class="inline-flex items-center gap-1 text-amber-600 hover:underline dark:text-amber-400"
 			>
 				OSM #{p.osm_id}
-				<ExternalLink class="h-2.5 w-2.5" />
-			</a>
-		{/if}
-		{#if idEditUrl}
-			<a
-				href={idEditUrl}
-				target="_blank"
-				rel="noopener noreferrer"
-				class="inline-flex items-center gap-1 text-neutral-600 hover:text-neutral-950 hover:underline dark:text-neutral-400 dark:hover:text-white"
-			>
-				Edit in iD
 				<ExternalLink class="h-2.5 w-2.5" />
 			</a>
 		{/if}

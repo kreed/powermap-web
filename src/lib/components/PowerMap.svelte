@@ -124,6 +124,20 @@ onMount(() => {
 		savePersistedView({ center: [c.lng, c.lat], zoom: map.getZoom() });
 	});
 
+	map.on('mousemove', (e: maplibregl.MapMouseEvent) => {
+		const presentLayers = CLICKABLE_LAYER_IDS.filter((id) => map.getLayer(id));
+		if (presentLayers.length === 0) {
+			map.getCanvas().style.cursor = '';
+			return;
+		}
+		const features = map.queryRenderedFeatures(e.point, { layers: presentLayers });
+		map.getCanvas().style.cursor = features.length ? 'pointer' : '';
+	});
+
+	map.on('mouseout', () => {
+		map.getCanvas().style.cursor = '';
+	});
+
 	map.on('click', (e: maplibregl.MapMouseEvent) => {
 		const presentLayers = CLICKABLE_LAYER_IDS.filter((id) => map.getLayer(id));
 		if (presentLayers.length === 0) return;
@@ -181,12 +195,14 @@ $effect(() => {
 	}
 	setVis('line_construction', lines);
 	setVis('line_label', lines);
+	setVis('substation_fill', substations);
+	setVis('substation_outline', substations);
 	setVis('substation_point', substations);
 	setVis('substation_label', substations);
+	setVis('plant_outline', plants);
 	setVis('plant_label', plants);
 	setVis('generator_label', plants);
 	setVis('generator_polygon', plants);
-	setVis('power_area_outline', substations || plants);
 	setVis('equipment_symbols', equipment);
 });
 

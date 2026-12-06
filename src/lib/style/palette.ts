@@ -162,12 +162,10 @@ export const SUBSTATION_FILL_COLORS: Record<string, { fill: string; outline: str
  * Builds a MapLibre `case` + `step` color expression for a given voltage property name.
  * Uses `step` so non-standard voltages (e.g. 135 kV or 500 kV) still map smoothly to their band.
  */
-export function voltageColorExpression(voltageProperty: string): unknown[] {
-	const stepExpr: unknown[] = [
-		'step',
-		['coalesce', ['get', voltageProperty], 0],
-		MISSING_VOLTAGE_COLOR
-	];
+export function voltageColorExpression(voltageProperty: string | string[]): unknown[] {
+	const props = Array.isArray(voltageProperty) ? voltageProperty : [voltageProperty];
+	const valueExpr: unknown[] = ['coalesce', ...props.map((p) => ['get', p]), 0];
+	const stepExpr: unknown[] = ['step', valueExpr, MISSING_VOLTAGE_COLOR];
 	for (const tier of VOLTAGE_TIERS) {
 		stepExpr.push(tier.minVolts, tier.color);
 	}

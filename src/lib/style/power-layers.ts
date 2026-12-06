@@ -11,9 +11,10 @@ export interface LayerVisibility {
 export interface LineLayerSpec {
 	id: string;
 	filter: FilterSpecification;
-	voltageProperty?: string;
+	voltageProperty?: string | string[];
 	dasharray?: number[];
 	width?: ExpressionSpecification | number;
+	offset?: ExpressionSpecification | number;
 	minzoom?: number;
 }
 
@@ -27,6 +28,62 @@ const DEFAULT_LINE_WIDTH: ExpressionSpecification = [
 	1.8,
 	14,
 	3.5
+];
+
+const PARALLEL_LINE_WIDTH: ExpressionSpecification = [
+	'interpolate',
+	['linear'],
+	['zoom'],
+	2,
+	1.0,
+	8,
+	1.3,
+	12,
+	1.9,
+	15,
+	2.6
+];
+
+function parallelOffset(multiplier: number): ExpressionSpecification {
+	return [
+		'interpolate',
+		['linear'],
+		['zoom'],
+		6,
+		0,
+		8,
+		0.9 * multiplier,
+		11,
+		1.5 * multiplier,
+		14,
+		2.2 * multiplier,
+		16,
+		2.8 * multiplier
+	];
+}
+
+const CIRCUIT_COUNT: ExpressionSpecification = ['to-number', ['get', 'circuits'], 1];
+
+const SINGLE_CIRCUIT_FILTER: FilterSpecification = ['<=', CIRCUIT_COUNT, 1];
+
+const TWO_TRACK_FILTER: FilterSpecification = [
+	'all',
+	['==', ['get', 'kind'], 'line'],
+	[
+		'any',
+		['==', ['coalesce', ['get', 'voltage_count'], 0], 2],
+		['all', ['<=', ['coalesce', ['get', 'voltage_count'], 0], 1], ['==', CIRCUIT_COUNT, 2]]
+	]
+];
+
+const THREE_TRACK_FILTER: FilterSpecification = [
+	'all',
+	['==', ['get', 'kind'], 'line'],
+	[
+		'any',
+		['>=', ['coalesce', ['get', 'voltage_count'], 0], 3],
+		['all', ['<=', ['coalesce', ['get', 'voltage_count'], 0], 1], ['>=', CIRCUIT_COUNT, 3]]
+	]
 ];
 
 export const POWER_LINE_LAYERS: LineLayerSpec[] = [
@@ -57,7 +114,8 @@ export const POWER_LINE_LAYERS: LineLayerSpec[] = [
 		filter: [
 			'all',
 			['==', ['get', 'kind'], 'line'],
-			['==', ['coalesce', ['get', 'voltage_count'], 0], 0]
+			['==', ['coalesce', ['get', 'voltage_count'], 0], 0],
+			SINGLE_CIRCUIT_FILTER
 		],
 		width: DEFAULT_LINE_WIDTH
 	},
@@ -66,50 +124,53 @@ export const POWER_LINE_LAYERS: LineLayerSpec[] = [
 		filter: [
 			'all',
 			['==', ['get', 'kind'], 'line'],
-			['==', ['coalesce', ['get', 'voltage_count'], 1], 1]
+			['==', ['coalesce', ['get', 'voltage_count'], 1], 1],
+			SINGLE_CIRCUIT_FILTER
 		],
 		voltageProperty: 'max_voltage',
 		width: DEFAULT_LINE_WIDTH
 	},
+	// 2-circuit / 2-voltage parallel lines
 	{
-		id: 'line_2v1',
-		filter: ['all', ['==', ['get', 'kind'], 'line'], ['==', ['get', 'voltage_count'], 2]],
-		voltageProperty: 'voltage1',
-		dasharray: [2, 2],
-		width: DEFAULT_LINE_WIDTH
+		id: 'line_2c_1',
+		filter: TWO_TRACK_FILTER,
+		voltageProperty: ['voltage1', 'max_voltage'],
+		width: PARALLEL_LINE_WIDTH,
+		offset: parallelOffset(-1)
 	},
 	{
-		id: 'line_2v2',
-		filter: ['all', ['==', ['get', 'kind'], 'line'], ['==', ['get', 'voltage_count'], 2]],
-		voltageProperty: 'voltage2',
-		dasharray: [0, 2, 2],
-		width: DEFAULT_LINE_WIDTH
+		id: 'line_2c_2',
+		filter: TWO_TRACK_FILTER,
+		voltageProperty: ['voltage2', 'voltage1', 'max_voltage'],
+		width: PARALLEL_LINE_WIDTH,
+		offset: parallelOffset(1)
+	},
+	// 3+-circuit / 3+-voltage parallel lines
+	{
+		id: 'line_3c_1',
+		filter: THREE_TRACK_FILTER,
+		voltageProperty: ['voltage1', 'max_voltage'],
+		width: PARALLEL_LINE_WIDTH,
+		offset: parallelOffset(-2)
 	},
 	{
-		id: 'line_3v1',
-		filter: ['all', ['==', ['get', 'kind'], 'line'], ['>=', ['get', 'voltage_count'], 3]],
-		voltageProperty: 'voltage1',
-		dasharray: [2, 4],
-		width: DEFAULT_LINE_WIDTH
+		id: 'line_3c_2',
+		filter: THREE_TRACK_FILTER,
+		voltageProperty: ['voltage2', 'voltage1', 'max_voltage'],
+		width: PARALLEL_LINE_WIDTH,
+		offset: 0
 	},
 	{
-		id: 'line_3v2',
-		filter: ['all', ['==', ['get', 'kind'], 'line'], ['>=', ['get', 'voltage_count'], 3]],
-		voltageProperty: 'voltage2',
-		dasharray: [0, 2, 2, 2],
-		width: DEFAULT_LINE_WIDTH
-	},
-	{
-		id: 'line_3v3',
-		filter: ['all', ['==', ['get', 'kind'], 'line'], ['>=', ['get', 'voltage_count'], 3]],
-		voltageProperty: 'voltage3',
-		dasharray: [0, 4, 2],
-		width: DEFAULT_LINE_WIDTH
+		id: 'line_3c_3',
+		filter: THREE_TRACK_FILTER,
+		voltageProperty: ['voltage3', 'voltage1', 'max_voltage'],
+		width: PARALLEL_LINE_WIDTH,
+		offset: parallelOffset(2)
 	}
 ];
 
 export function lineColorPaint(
-	voltageProperty: string | undefined,
+	voltageProperty: string | string[] | undefined,
 	highlightGridId: string | null
 ): ExpressionSpecification | string {
 	const base = voltageProperty
@@ -160,8 +221,11 @@ export function generatorIconExpression(): ExpressionSpecification {
 
 export const CLICKABLE_LAYER_IDS = [
 	'line_1v',
-	'line_2v1',
-	'line_3v1',
+	'line_2c_1',
+	'line_2c_2',
+	'line_3c_1',
+	'line_3c_2',
+	'line_3c_3',
 	'line_0v',
 	'line_cable',
 	'line_minor',
@@ -190,6 +254,19 @@ export function buildPowerLayers({
 
 	const layers: LayerSpecification[] = [
 		{
+			id: 'substation_fill',
+			type: 'fill',
+			source: 'power',
+			'source-layer': 'power-polygon',
+			minzoom: 11,
+			filter: ['==', ['get', 'kind'], 'substation'],
+			layout: { visibility: visibility.substations ? 'visible' : 'none' },
+			paint: {
+				'fill-color': voltageColorExpression('max_voltage') as ExpressionSpecification,
+				'fill-opacity': 0.22
+			}
+		},
+		{
 			id: 'generator_polygon',
 			type: 'fill',
 			source: 'power',
@@ -204,15 +281,27 @@ export function buildPowerLayers({
 			}
 		},
 		{
-			id: 'power_area_outline',
+			id: 'substation_outline',
 			type: 'line',
 			source: 'power',
 			'source-layer': 'power-polygon',
 			minzoom: 11,
-			filter: ['in', ['get', 'kind'], ['literal', ['substation', 'plant']]],
-			layout: {
-				visibility: visibility.substations || visibility.plants ? 'visible' : 'none'
-			},
+			filter: ['==', ['get', 'kind'], 'substation'],
+			layout: { visibility: visibility.substations ? 'visible' : 'none' },
+			paint: {
+				'line-color': voltageColorExpression('max_voltage') as ExpressionSpecification,
+				'line-width': ['interpolate', ['linear'], ['zoom'], 11, 1.2, 15, 2.2],
+				'line-opacity': 0.85
+			}
+		},
+		{
+			id: 'plant_outline',
+			type: 'line',
+			source: 'power',
+			'source-layer': 'power-polygon',
+			minzoom: 11,
+			filter: ['==', ['get', 'kind'], 'plant'],
+			layout: { visibility: visibility.plants ? 'visible' : 'none' },
 			paint: {
 				'line-color': isDarkBg ? '#a3a3a3' : '#525252',
 				'line-width': 1.2
@@ -237,6 +326,7 @@ export function buildPowerLayers({
 				'line-color': lineColorPaint(layer.voltageProperty, highlightGridId),
 				'line-width': layer.width ?? 2,
 				'line-opacity': lineOpacityPaint(highlightGridId),
+				...(layer.offset !== undefined ? { 'line-offset': layer.offset } : {}),
 				...(layer.dasharray ? { 'line-dasharray': layer.dasharray } : {})
 			}
 		});
