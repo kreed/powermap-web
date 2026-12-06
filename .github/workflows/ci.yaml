@@ -5,7 +5,6 @@ on:
     branches: [master, main, v2]
   push:
     branches: [master, main, v2]
-  workflow_dispatch:
 
 permissions:
   contents: read
@@ -30,18 +29,3 @@ jobs:
       - run: npm run build
       - name: Verify generated JOSM style JSON
         run: jq -e '.version == 8 and (.layers | length) > 20' build/josm-power-overlay.json
-      - name: Deploy to Cloudflare Workers
-        if: (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/v2')) || github.event_name == 'workflow_dispatch'
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-        run: |
-          set -euo pipefail
-          : "${CLOUDFLARE_API_TOKEN:?Set CLOUDFLARE_API_TOKEN repository secret}"
-          if [ -z "${CLOUDFLARE_ACCOUNT_ID:-}" ]; then
-            CLOUDFLARE_ACCOUNT_ID=$(curl -fsS \
-              -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
-              "https://api.cloudflare.com/client/v4/zones?name=ohmsm.org" | jq -er '.result[0].account.id')
-            export CLOUDFLARE_ACCOUNT_ID
-          fi
-          npm run deploy
