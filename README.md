@@ -55,4 +55,4 @@ npm run deploy
 
 ## License & Credits
 
-Licensed under the [MIT License](./LICENSE). See [CREDITS.md](./CREDITS.md) for data, basemap, and icon attributions.
+Licensed under the [MIT License](./LICENSE). See [CREDITS.md](./CREDITS.md) for icon attributions.
