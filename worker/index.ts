@@ -63,11 +63,30 @@ async function handleTileRequest(request: Request, env: Env, url: URL): Promise<
 	});
 
 	const headers = new Headers(upstreamRes.headers);
-	headers.set('Cache-Control', cacheControl);
+	headers.set('Cache-Control', upstreamRes.ok ? cacheControl : 'no-store');
 	headers.set('Access-Control-Allow-Origin', '*');
 	return new Response(upstreamRes.body, {
 		status: upstreamRes.status,
 		headers
+	});
+}
+
+function handleGeoRequest(request: Request): Response {
+	if (request.method !== 'GET' && request.method !== 'HEAD') {
+		return new Response('Method Not Allowed', { status: 405 });
+	}
+	const cf = (request as Request & { cf?: IncomingRequestCfProperties }).cf;
+	const payload = {
+		country: typeof cf?.country === 'string' ? cf.country : null,
+		latitude: cf?.latitude ?? null,
+		longitude: cf?.longitude ?? null
+	};
+	return new Response(JSON.stringify(payload), {
+		status: 200,
+		headers: corsHeaders({
+			'Content-Type': 'application/json; charset=utf-8',
+			'Cache-Control': 'no-store'
+		})
 	});
 }
 
@@ -113,6 +132,9 @@ export default {
 	async fetch(request: Request, env: Env): Promise<Response> {
 		const url = new URL(request.url);
 
+		if (url.pathname === '/api/geo') {
+			return handleGeoRequest(request);
+		}
 		if (url.pathname === '/tiles/history.pmtiles') {
 			return handleHistoryPmtiles(request, env);
 		}

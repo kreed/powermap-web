@@ -1,4 +1,4 @@
-import type { ExpressionSpecification, FilterSpecification } from 'maplibre-gl';
+import type { ExpressionSpecification, FilterSpecification, LayerSpecification } from 'maplibre-gl';
 import { FUEL_ICONS, MISSING_VOLTAGE_COLOR, voltageColorExpression } from './palette.js';
 
 export interface LayerVisibility {
@@ -173,3 +173,238 @@ export const CLICKABLE_LAYER_IDS = [
 	'generator_label',
 	'equipment_symbols'
 ];
+
+export interface PowerLayerOptions {
+	visibility: LayerVisibility;
+	isDarkBg: boolean;
+	highlightGridId: string | null;
+}
+
+export function buildPowerLayers({
+	visibility,
+	isDarkBg,
+	highlightGridId
+}: PowerLayerOptions): LayerSpecification[] {
+	const labelColor = isDarkBg ? '#f3f4f6' : '#374151';
+	const labelHalo = isDarkBg ? '#09090b' : '#ffffff';
+
+	const layers: LayerSpecification[] = [
+		{
+			id: 'generator_polygon',
+			type: 'fill',
+			source: 'power',
+			'source-layer': 'power-polygon',
+			minzoom: 13,
+			filter: ['==', ['get', 'kind'], 'generator'],
+			layout: { visibility: visibility.plants ? 'visible' : 'none' },
+			paint: {
+				'fill-color': '#818cf8',
+				'fill-opacity': 0.25,
+				'fill-outline-color': '#6366f1'
+			}
+		},
+		{
+			id: 'power_area_outline',
+			type: 'line',
+			source: 'power',
+			'source-layer': 'power-polygon',
+			minzoom: 11,
+			filter: ['in', ['get', 'kind'], ['literal', ['substation', 'plant']]],
+			layout: {
+				visibility: visibility.substations || visibility.plants ? 'visible' : 'none'
+			},
+			paint: {
+				'line-color': isDarkBg ? '#a3a3a3' : '#525252',
+				'line-width': 1.2
+			}
+		}
+	];
+
+	for (const layer of POWER_LINE_LAYERS) {
+		layers.push({
+			id: layer.id,
+			type: 'line',
+			source: 'power',
+			'source-layer': 'power-line',
+			minzoom: layer.minzoom ?? 0,
+			filter: layer.filter,
+			layout: {
+				'line-join': 'round',
+				'line-cap': 'round',
+				visibility: visibility.lines ? 'visible' : 'none'
+			},
+			paint: {
+				'line-color': lineColorPaint(layer.voltageProperty, highlightGridId),
+				'line-width': layer.width ?? 2,
+				'line-opacity': lineOpacityPaint(highlightGridId),
+				...(layer.dasharray ? { 'line-dasharray': layer.dasharray } : {})
+			}
+		});
+	}
+
+	layers.push(
+		{
+			id: 'line_construction',
+			type: 'line',
+			source: 'power',
+			'source-layer': 'power-line',
+			minzoom: 6,
+			filter: ['==', ['get', 'construction'], true],
+			layout: { visibility: visibility.lines ? 'visible' : 'none' },
+			paint: {
+				'line-color': '#ffffff',
+				'line-width': 2.5,
+				'line-opacity': 0.8,
+				'line-dasharray': [4, 4]
+			}
+		},
+		{
+			id: 'substation_point',
+			type: 'circle',
+			source: 'power',
+			'source-layer': 'power-point',
+			minzoom: 5,
+			maxzoom: 14,
+			filter: ['==', ['get', 'kind'], 'substation'],
+			layout: { visibility: visibility.substations ? 'visible' : 'none' },
+			paint: {
+				'circle-color': voltageColorExpression('max_voltage') as ExpressionSpecification,
+				'circle-stroke-color': isDarkBg ? '#09090b' : '#ffffff',
+				'circle-stroke-width': ['interpolate', ['linear'], ['zoom'], 5, 0.5, 12, 2],
+				'circle-radius': ['interpolate', ['linear'], ['zoom'], 5, 2, 12, 6]
+			}
+		},
+		{
+			id: 'equipment_symbols',
+			type: 'symbol',
+			source: 'power',
+			'source-layer': 'power-point',
+			minzoom: 13,
+			filter: [
+				'in',
+				['get', 'kind'],
+				[
+					'literal',
+					['tower', 'pole', 'portal', 'switch', 'transformer', 'compensator', 'converter']
+				]
+			],
+			layout: {
+				visibility: visibility.equipment ? 'visible' : 'none',
+				'icon-image': ['concat', 'power:', ['get', 'kind']],
+				'icon-size': ['interpolate', ['linear'], ['zoom'], 13, 0.5, 16, 1],
+				'icon-allow-overlap': true
+			}
+		},
+		{
+			id: 'line_label',
+			type: 'symbol',
+			source: 'power',
+			'source-layer': 'power-line',
+			minzoom: 10,
+			layout: {
+				visibility: visibility.lines ? 'visible' : 'none',
+				'symbol-placement': 'line',
+				'symbol-spacing': 160,
+				'text-max-angle': 30,
+				'text-size': ['interpolate', ['linear'], ['zoom'], 10, 10, 16, 14],
+				'text-field': [
+					'case',
+					['all', ['has', 'voltage_pretty'], ['has', 'cables']],
+					['concat', ['get', 'voltage_pretty'], ' (', ['get', 'cables'], ')'],
+					['coalesce', ['get', 'voltage_pretty'], '']
+				]
+			},
+			paint: {
+				'text-color': labelColor,
+				'text-halo-color': labelHalo,
+				'text-halo-width': 1.5
+			}
+		},
+		{
+			id: 'substation_label',
+			type: 'symbol',
+			source: 'power',
+			'source-layer': 'power-point',
+			minzoom: 10,
+			filter: ['==', ['get', 'kind'], 'substation'],
+			layout: {
+				visibility: visibility.substations ? 'visible' : 'none',
+				'text-size': ['interpolate', ['linear'], ['zoom'], 10, 10, 16, 14],
+				'text-offset': [0, 1.4],
+				'text-anchor': 'top',
+				'text-max-width': 8,
+				'text-field': [
+					'case',
+					['all', ['has', 'name'], ['has', 'voltage_pretty']],
+					['concat', ['get', 'name'], '\n', ['get', 'voltage_pretty']],
+					['coalesce', ['get', 'name'], ['get', 'voltage_pretty'], '']
+				]
+			},
+			paint: {
+				'text-color': labelColor,
+				'text-halo-color': labelHalo,
+				'text-halo-width': 1.5
+			}
+		},
+		{
+			id: 'plant_label',
+			type: 'symbol',
+			source: 'power',
+			'source-layer': 'power-point',
+			minzoom: 6,
+			filter: ['==', ['get', 'kind'], 'plant'],
+			layout: {
+				visibility: visibility.plants ? 'visible' : 'none',
+				'icon-image': plantIconExpression(),
+				'icon-size': ['interpolate', ['linear'], ['zoom'], 6, 0.55, 14, 1],
+				'icon-allow-overlap': true,
+				'text-anchor': 'left',
+				'text-offset': [1.1, 0],
+				'text-justify': 'left',
+				'text-max-width': 8,
+				'text-size': ['interpolate', ['linear'], ['zoom'], 8, 10, 14, 13],
+				'text-field': [
+					'step',
+					['zoom'],
+					'',
+					9,
+					[
+						'case',
+						['all', ['has', 'name'], ['has', 'capacity_pretty']],
+						['concat', ['get', 'name'], ' ', ['get', 'capacity_pretty']],
+						['coalesce', ['get', 'name'], '']
+					]
+				]
+			},
+			paint: {
+				'text-color': labelColor,
+				'text-halo-color': labelHalo,
+				'text-halo-width': 1.5
+			}
+		},
+		{
+			id: 'generator_label',
+			type: 'symbol',
+			source: 'power',
+			'source-layer': 'power-point',
+			minzoom: 10,
+			filter: ['==', ['get', 'kind'], 'generator'],
+			layout: {
+				visibility: visibility.plants ? 'visible' : 'none',
+				'icon-image': generatorIconExpression(),
+				'icon-size': ['interpolate', ['linear'], ['zoom'], 10, 0.3, 15, 0.9],
+				'icon-allow-overlap': true,
+				'text-offset': [0, 1.8],
+				'text-size': 11,
+				'text-field': ['step', ['zoom'], '', 15, ['coalesce', ['get', 'name'], '']]
+			},
+			paint: {
+				'text-color': labelColor,
+				'text-halo-color': labelHalo,
+				'text-halo-width': 1.5
+			}
+		}
+	);
+
+	return layers;
+}

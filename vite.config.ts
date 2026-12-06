@@ -20,6 +20,7 @@ export default defineConfig({
 	],
 	server: {
 		port: 5173,
+		allowedHosts: ['.ts.net'],
 		proxy: {
 			// By default, proxy /tiles/* to https://ohmsm.org so local dev works out of the box.
 			// Set DEV_TILES_URL=http://localhost:3000 to develop against a local tile server.
@@ -32,7 +33,11 @@ export default defineConfig({
 				: {
 						target: 'https://ohmsm.org',
 						changeOrigin: true
-					}
+					},
+			'/api/geo': {
+				target: 'https://ohmsm.org',
+				changeOrigin: true
+			}
 		}
 	}
 });
