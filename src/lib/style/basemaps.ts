@@ -1,12 +1,29 @@
 import type { StyleSpecification } from 'maplibre-gl';
 import { config } from '$lib/config.js';
 
-export type BasemapId = 'light' | 'dark' | 'satellite';
+export type BasemapId = 'light' | 'dark' | 'satellite' | 'none-light' | 'none-dark';
 
 export const OPENFREEMAP_STYLES: Record<'light' | 'dark', string> = {
 	light: 'https://tiles.openfreemap.org/styles/positron',
 	dark: 'https://tiles.openfreemap.org/styles/dark'
 };
+
+export function blankStyleSpec(isDark: boolean): StyleSpecification {
+	return {
+		version: 8,
+		glyphs: 'https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf',
+		sources: {},
+		layers: [
+			{
+				id: 'background',
+				type: 'background',
+				paint: {
+					'background-color': isDark ? '#09090b' : '#f8fafc'
+				}
+			}
+		]
+	};
+}
 
 export function satelliteStyleSpec(): StyleSpecification {
 	return {
@@ -34,6 +51,12 @@ export function satelliteStyleSpec(): StyleSpecification {
 export function getBasemapStyle(basemap: BasemapId): string | StyleSpecification {
 	if (basemap === 'satellite') {
 		return satelliteStyleSpec();
+	}
+	if (basemap === 'none-dark') {
+		return blankStyleSpec(true);
+	}
+	if (basemap === 'none-light') {
+		return blankStyleSpec(false);
 	}
 	return OPENFREEMAP_STYLES[basemap];
 }

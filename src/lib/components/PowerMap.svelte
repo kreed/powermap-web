@@ -37,9 +37,19 @@ let mapInstance: maplibregl.Map | undefined;
 let mountedBasemap: BasemapId | undefined;
 
 const basemap = $derived<BasemapId>(
-	imagery === 'satellite' ? 'satellite' : mode.current === 'light' ? 'light' : 'dark'
+	imagery === 'satellite'
+		? 'satellite'
+		: imagery === 'off'
+			? mode.current === 'light'
+				? 'none-light'
+				: 'none-dark'
+			: mode.current === 'light'
+				? 'light'
+				: 'dark'
 );
-const isDarkBg = $derived(basemap === 'dark' || basemap === 'satellite');
+const isDarkBg = $derived(
+	basemap === 'dark' || basemap === 'satellite' || basemap === 'none-dark'
+);
 
 function getAbsoluteTileUrl(): string {
 	if (config.tilesUrl.startsWith('http://') || config.tilesUrl.startsWith('https://')) {
@@ -276,7 +286,7 @@ function toggleLayer(key: keyof LayerVisibility) {
 		>
 		{#if imagery === 'satellite'}
 			· © Esri
-		{:else}
+		{:else if imagery === 'map'}
 			·
 			<a
 				href="https://openfreemap.org/"

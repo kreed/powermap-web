@@ -10,7 +10,7 @@ import {
 import { HVDC_COLOR, VOLTAGE_TIERS } from '$lib/style/palette.js';
 import type { LayerVisibility } from '$lib/style/power-layers.js';
 
-export type ImageryMode = 'map' | 'satellite';
+export type ImageryMode = 'map' | 'satellite' | 'off';
 
 interface Props {
 	imagery: ImageryMode;
@@ -36,7 +36,8 @@ let legendOpen = $state(false);
 
 const imageryOptions: { id: ImageryMode; label: string }[] = [
 	{ id: 'map', label: 'Streets' },
-	{ id: 'satellite', label: 'Satellite' }
+	{ id: 'satellite', label: 'Satellite' },
+	{ id: 'off', label: 'Off' }
 ];
 
 const toggleItems: { key: keyof LayerVisibility; label: string }[] = [
@@ -85,7 +86,7 @@ const toggleItems: { key: keyof LayerVisibility; label: string }[] = [
 							type="button"
 							onclick={() => onImageryChange(opt.id)}
 							aria-pressed={imagery === opt.id}
-							class="rounded px-2 py-0.5 font-medium transition-colors {imagery === opt.id
+							class="rounded px-1.5 py-0.5 font-medium transition-colors {imagery === opt.id
 								? 'bg-neutral-200/80 text-neutral-950 dark:bg-neutral-800 dark:text-neutral-100'
 								: 'text-neutral-500 hover:text-neutral-800 dark:text-neutral-400 dark:hover:text-neutral-200'}"
 						>
