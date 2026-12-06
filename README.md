@@ -22,10 +22,10 @@ npm run build:sprites   # compile icons/*.svg -> static/sprites/power{,@2x}.{png
 npm run dev             # dev server on http://localhost:5173
 ```
 
-By default, Vite proxies `/tiles/*` to `https://power.kreed.org` so the dev server works without running a local tile backend. To develop against a local [`powermap-tiles`](https://github.com/kreed/powermap-tiles) Martin instance:
+By default, Vite proxies `/tiles/*` to `https://power.kreed.org` so the dev server works without running a local tile backend. To develop against a local [`powermap-tiles`](https://github.com/kreed/powermap-tiles) instance:
 
 ```bash
-DEV_MARTIN_URL=http://localhost:3000 npm run dev
+DEV_TILES_URL=http://localhost:3000 npm run dev
 ```
 
 Other checks:
