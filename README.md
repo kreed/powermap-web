@@ -1,6 +1,6 @@
-# powermap-web
+# ΩSM (`ohmsm`) — OpenStreetMap High Voltage
 
-Web frontend for **powermap**, an interactive map of worldwide OpenStreetMap electricity infrastructure (transmission and distribution lines, substations, power plants, generators, towers, poles, and transformers) backed by [`powermap-tiles`](https://github.com/kreed/powermap-tiles).
+Web frontend for **ΩSM** (`ohmsm`, [ohmsm.org](https://ohmsm.org)), an interactive map of worldwide OpenStreetMap electricity infrastructure (transmission and distribution lines, substations, power plants, generators, towers, poles, and transformers) backed by [`powermap-tiles`](https://github.com/kreed/powermap-tiles).
 
 <!-- TODO: add screenshot once deployed
 ![powermap screenshot](docs/screenshot.png)
@@ -22,7 +22,7 @@ npm run build:sprites   # compile icons/*.svg -> static/sprites/power{,@2x}.{png
 npm run dev             # dev server on http://localhost:5173
 ```
 
-By default, Vite proxies `/tiles/*` to `https://power.kreed.org` so the dev server works without running a local tile backend. To develop against a local [`powermap-tiles`](https://github.com/kreed/powermap-tiles) instance:
+By default, Vite proxies `/tiles/*` to `https://ohmsm.org` so the dev server works without running a local tile backend. To develop against a local [`powermap-tiles`](https://github.com/kreed/powermap-tiles) instance:
 
 ```bash
 DEV_TILES_URL=http://localhost:3000 npm run dev

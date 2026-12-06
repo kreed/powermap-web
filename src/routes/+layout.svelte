@@ -13,11 +13,16 @@ let { children } = $props();
 	<header
 		class="z-20 flex h-11 shrink-0 items-center justify-between border-b border-neutral-800 bg-neutral-950/90 px-4 backdrop-blur"
 	>
-		<a href="/" class="flex items-center gap-2 font-semibold tracking-tight text-neutral-100">
-			<Zap class="h-4 w-4 text-amber-400" />
-			<span>powermap</span>
+		<a
+			href="/"
+			aria-label="ohmsm"
+			title="ohmsm — OpenStreetMap High Voltage"
+			class="flex items-center gap-2 font-semibold tracking-tight text-neutral-100"
+		>
+			<Zap class="h-4 w-4 text-amber-400" aria-hidden="true" />
+			<span aria-hidden="true">ΩSM</span>
 			<span class="hidden text-xs font-normal text-neutral-400 sm:inline">
-				OpenStreetMap power infrastructure
+				OpenStreetMap High Voltage
 			</span>
 		</a>
 

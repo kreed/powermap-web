@@ -21,7 +21,7 @@ export default defineConfig({
 	server: {
 		port: 5173,
 		proxy: {
-			// By default, proxy /tiles/* to https://power.kreed.org so local dev works out of the box.
+			// By default, proxy /tiles/* to https://ohmsm.org so local dev works out of the box.
 			// Set DEV_TILES_URL=http://localhost:3000 to develop against a local tile server.
 			'/tiles': process.env.DEV_TILES_URL
 				? {
@@ -30,7 +30,7 @@ export default defineConfig({
 						rewrite: (path) => path.replace(/^\/tiles/, '')
 					}
 				: {
-						target: 'https://power.kreed.org',
+						target: 'https://ohmsm.org',
 						changeOrigin: true
 					}
 		}

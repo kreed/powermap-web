@@ -15,8 +15,7 @@ import {
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const outPath = resolve(__dirname, '../static/josm-power-overlay.json');
 
-const tilesUrl =
-	process.env.PUBLIC_JOSM_TILES_URL || 'https://power.kreed.org/tiles/power/{z}/{x}/{y}';
+const tilesUrl = process.env.PUBLIC_JOSM_TILES_URL || 'https://ohmsm.org/tiles/power/{z}/{x}/{y}';
 
 const layers: Record<string, unknown>[] = [
 	// 1. Area fills
@@ -292,15 +291,15 @@ const layers: Record<string, unknown>[] = [
 
 const style = {
 	version: 8,
-	name: 'Powermap OSM Power Overlay',
-	id: 'powermap_josm_overlay',
+	name: 'ΩSM (ohmsm) Power Overlay',
+	id: 'ohmsm_power_overlay',
 	sources: {
 		power: {
 			type: 'vector',
 			tiles: [tilesUrl],
 			minzoom: 0,
 			maxzoom: 14,
-			attribution: '© OpenStreetMap contributors, power.kreed.org'
+			attribution: '© OpenStreetMap contributors, ohmsm.org'
 		}
 	},
 	layers

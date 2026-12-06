@@ -1,10 +1,21 @@
 <div class="h-full overflow-y-auto px-4 py-8">
 	<article class="mx-auto max-w-2xl space-y-6 text-sm leading-relaxed text-neutral-300">
 		<header class="space-y-2">
-			<h1 class="text-2xl font-bold tracking-tight text-white">powermap</h1>
+			<h1
+				class="text-2xl font-bold tracking-tight text-white"
+				aria-label="ohmsm"
+				title="ohmsm — OpenStreetMap High Voltage"
+			>
+				ΩSM
+			</h1>
+			<p class="text-xs font-medium uppercase tracking-wider text-amber-400">
+				OpenStreetMap High Voltage
+			</p>
 			<p>
-				<strong>powermap</strong> provides a worldwide, minutely-updated view of electricity
-				infrastructure mapped in
+				<strong title="ohmsm — OpenStreetMap High Voltage"
+					><span aria-hidden="true">ΩSM</span><span class="sr-only">ohmsm</span></strong
+				> (<em>ohmsm</em>) provides a worldwide,
+				minutely-updated view of electricity infrastructure mapped in
 				<a href="https://www.openstreetmap.org/" class="text-amber-400 underline hover:text-amber-300"
 					>OpenStreetMap</a
 				>.
@@ -24,7 +35,7 @@
 			</p>
 			<pre
 				class="overflow-x-auto rounded-lg border border-neutral-800 bg-neutral-900 px-3 py-2 text-xs text-amber-300"
-			>https://power.kreed.org/josm-power-overlay.json</pre>
+			>https://ohmsm.org/josm-power-overlay.json</pre>
 		</section>
 
 		<section class="space-y-2">

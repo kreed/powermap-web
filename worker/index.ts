@@ -5,7 +5,7 @@
 
 export interface Env {
 	ASSETS: Fetcher;
-	/** Origin URL of the Martin tile server (e.g. https://power-origin.kreed.org) */
+	/** Origin URL of the Martin tile server (e.g. https://origin.ohmsm.org) */
 	TILE_ORIGIN_URL: string;
 	/** Optional R2 bucket for P1b power-history.pmtiles */
 	HISTORY_BUCKET?: R2Bucket;

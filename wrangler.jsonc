@@ -10,6 +10,6 @@
 		"run_worker_first": ["/tiles/*"]
 	},
 	"vars": {
-		"TILE_ORIGIN_URL": "https://power-origin.kreed.org"
+		"TILE_ORIGIN_URL": "https://origin.ohmsm.org"
 	}
 }
