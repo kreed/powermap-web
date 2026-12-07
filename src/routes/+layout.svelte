@@ -1,6 +1,6 @@
 <script lang="ts">
 import '../app.css';
-import { Map as MapIcon, Monitor, Moon, Pencil, Sun, Zap } from '@lucide/svelte';
+import { Info, Map as MapIcon, Monitor, Moon, Pencil, Sun, Zap } from '@lucide/svelte';
 import { ModeWatcher, setMode, userPrefersMode } from 'mode-watcher';
 import { page } from '$app/state';
 
@@ -55,6 +55,16 @@ const themeOptions = [
 				>
 					<Pencil class="h-3.5 w-3.5" />
 					Edit
+				</a>
+				<a
+					href="/about"
+					class="flex items-center gap-1.5 rounded-md px-2.5 py-1 transition-colors {page.url.pathname ===
+					'/about'
+						? 'bg-neutral-200 text-neutral-950 dark:bg-neutral-800 dark:text-white'
+						: 'text-neutral-600 hover:bg-neutral-100 hover:text-neutral-900 dark:text-neutral-400 dark:hover:bg-neutral-900 dark:hover:text-neutral-200'}"
+				>
+					<Info class="h-3.5 w-3.5" />
+					About
 				</a>
 			</nav>
 
