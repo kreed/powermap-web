@@ -31,8 +31,36 @@ function wikipediaUrl(raw: string): string {
 	return `https://${encodeURIComponent(lang)}.wikipedia.org/wiki/${encodeURIComponent(rest.join(':'))}`;
 }
 
-function featureRows(p: Record<string, unknown>): { label: string; value: string }[] {
-	const list: { label: string; value: string }[] = [];
+interface FeatureRow {
+	label: string;
+	value: string;
+	links?: { label: string; href: string }[];
+}
+
+function parseRefs(raw: unknown): Record<string, string> {
+	if (!raw) return {};
+	if (typeof raw === 'object') {
+		return Object.fromEntries(
+			Object.entries(raw as Record<string, unknown>)
+				.filter(([, v]) => v !== null && v !== undefined && String(v).trim() !== '')
+				.map(([k, v]) => [k, String(v).trim()])
+		);
+	}
+	if (typeof raw === 'string') {
+		try {
+			const parsed = JSON.parse(raw) as Record<string, unknown>;
+			if (parsed && typeof parsed === 'object') {
+				return parseRefs(parsed);
+			}
+		} catch {
+			return {};
+		}
+	}
+	return {};
+}
+
+function featureRows(p: Record<string, unknown>): FeatureRow[] {
+	const list: FeatureRow[] = [];
 	if (p.kind) list.push({ label: 'Type', value: prettyKind(p.kind) });
 	if (p.substation) list.push({ label: 'Substation', value: prettyKind(p.substation) });
 	if (p.voltage_pretty) list.push({ label: 'Voltage', value: String(p.voltage_pretty) });
@@ -47,6 +75,26 @@ function featureRows(p: Record<string, unknown>): { label: string; value: string
 	if (p.cables) list.push({ label: 'Cables', value: String(p.cables) });
 	if (p.operator) list.push({ label: 'Operator', value: String(p.operator) });
 	if (p.ref) list.push({ label: 'Ref', value: String(p.ref) });
+	for (const [suffix, val] of Object.entries(parseRefs(p.refs)).sort(([a], [b]) =>
+		a.localeCompare(b)
+	)) {
+		if (suffix === 'US:EIA') {
+			const ids = val
+				.split(';')
+				.map((s) => s.trim())
+				.filter(Boolean);
+			list.push({
+				label: 'Ref (US:EIA)',
+				value: val,
+				links: ids.map((id) => ({
+					label: id,
+					href: `https://www.eia.gov/electricity/data/browser/#/plant/${encodeURIComponent(id)}`
+				}))
+			});
+		} else {
+			list.push({ label: `Ref (${suffix})`, value: val });
+		}
+	}
 	if (p.location) list.push({ label: 'Location', value: prettyKind(p.location) });
 	if (p.construction === true) list.push({ label: 'Status', value: 'Under construction' });
 	if (p.disused === true) list.push({ label: 'Status', value: 'Disused' });
@@ -110,7 +158,23 @@ function featureRows(p: Record<string, unknown>): { label: string; value: string
 						<div class="flex justify-between gap-3 py-1">
 							<dt class="text-neutral-500 dark:text-neutral-400">{row.label}</dt>
 							<dd class="text-right font-medium text-neutral-900 dark:text-neutral-100">
-								{row.value}
+								{#if row.links}
+									<span class="inline-flex flex-wrap justify-end gap-1.5">
+										{#each row.links as link}
+											<a
+												href={link.href}
+												target="_blank"
+												rel="noopener noreferrer"
+												class="inline-flex items-center gap-0.5 text-amber-600 hover:underline dark:text-amber-400"
+											>
+												{link.label}
+												<ExternalLink class="h-2.5 w-2.5" />
+											</a>
+										{/each}
+									</span>
+								{:else}
+									{row.value}
+								{/if}
 							</dd>
 						</div>
 					{/each}
