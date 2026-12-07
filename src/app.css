@@ -11,6 +11,14 @@ body {
 	overflow: hidden;
 }
 
+.maplibregl-map .maplibregl-canvas-container.maplibregl-interactive {
+	cursor: default;
+}
+
+.maplibregl-map .maplibregl-canvas-container.maplibregl-interactive:active {
+	cursor: grabbing;
+}
+
 .dark .maplibregl-ctrl-group {
 	background: rgb(23 23 23 / 0.9);
 	border: 1px solid rgb(38 38 38);
