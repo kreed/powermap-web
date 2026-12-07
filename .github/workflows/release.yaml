@@ -32,6 +32,7 @@ jobs:
         run: tar -czf powermap-web.tar.gz build worker/index.ts
       - uses: oras-project/setup-oras@v2
       - name: Push OCI artifact to GHCR
+        id: push
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -44,3 +45,23 @@ jobs:
             --annotation "org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}" \
             --annotation "org.opencontainers.image.revision=${GITHUB_SHA}" \
             powermap-web.tar.gz:application/vnd.oci.image.layer.v1.tar+gzip
+          DIGEST="$(oras resolve "ghcr.io/${{ github.repository_owner }}/powermap-web:sha-${SHORT_SHA}")"
+          echo "digest=${DIGEST}" >> "$GITHUB_OUTPUT"
+      - name: Notify downstream deployment repository
+        if: vars.DEPLOY_DISPATCH_REPO != ''
+        env:
+          GH_TOKEN: ${{ secrets.DEPLOY_DISPATCH_TOKEN }}
+          DISPATCH_REPO: ${{ vars.DEPLOY_DISPATCH_REPO }}
+          DIGEST: ${{ steps.push.outputs.digest }}
+        run: |
+          set -euo pipefail
+          if [ -z "${GH_TOKEN}" ]; then
+            echo "DEPLOY_DISPATCH_TOKEN not set; skipping downstream dispatch"
+            exit 0
+          fi
+          jq -n \
+            --arg digest "$DIGEST" \
+            --arg sha "${GITHUB_SHA::7}" \
+            '{event_type: "ohmsm-release", client_payload: {artifact: "web", digest: $digest, sha: $sha}}' | \
+            gh api --method POST "repos/${DISPATCH_REPO}/dispatches" --input -
+          echo "Dispatched ohmsm-release (web ${DIGEST}) to ${DISPATCH_REPO}"
