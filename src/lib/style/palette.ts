@@ -12,8 +12,22 @@ export interface VoltageTier {
 }
 
 export const MISSING_VOLTAGE_COLOR = '#9ca3af';
-export const UNKNOWN_VOLTAGE_COLOR = '#9ca3af';
 export const HVDC_COLOR = '#00e5ff';
+
+export const SOLAR_POLYGON_COLORS = {
+	fill: '#818cf8',
+	outline: '#6366f1'
+} as const;
+
+export const EQUIPMENT_KINDS: ReadonlyArray<{ kind: string; minzoom: number }> = [
+	{ kind: 'tower', minzoom: 13 },
+	{ kind: 'converter', minzoom: 13 },
+	{ kind: 'pole', minzoom: 14 },
+	{ kind: 'portal', minzoom: 14 },
+	{ kind: 'switch', minzoom: 14 },
+	{ kind: 'transformer', minzoom: 14 },
+	{ kind: 'compensator', minzoom: 14 }
+];
 
 export const VOLTAGE_TIERS: VoltageTier[] = [
 	{
@@ -21,7 +35,7 @@ export const VOLTAGE_TIERS: VoltageTier[] = [
 		voltages: [35000, 34500, 33000, 25000, 22000, 20000],
 		color: '#7e492d',
 		label: '20–35 kV',
-		josmMinZoom: 9,
+		josmMinZoom: 12,
 		josmWidth: 2
 	},
 	{
@@ -29,7 +43,7 @@ export const VOLTAGE_TIERS: VoltageTier[] = [
 		voltages: [60000, 55000, 50000, 46000],
 		color: '#818e38',
 		label: '46–60 kV',
-		josmMinZoom: 6,
+		josmMinZoom: 8,
 		josmWidth: 2.5
 	},
 	{
@@ -37,7 +51,7 @@ export const VOLTAGE_TIERS: VoltageTier[] = [
 		voltages: [72000, 70000, 69000, 66000, 65000, 63000],
 		color: '#4eb265',
 		label: '63–72 kV',
-		josmMinZoom: 6,
+		josmMinZoom: 8,
 		josmWidth: 2.5
 	},
 	{
@@ -156,16 +170,6 @@ export const FUEL_ICONS = [
 	'solar',
 	'wind'
 ] as const;
-
-export const SUBSTATION_FILL_COLORS: Record<string, { fill: string; outline: string }> = {
-	transmission: { fill: '#c73030', outline: '#c73030' },
-	distribution: { fill: '#6e97b8', outline: '#6e97b8' },
-	minor_distribution: { fill: '#7a7a85', outline: '#b8b8c4' },
-	converter: { fill: '#4e01b5', outline: '#8b5cf6' },
-	generation: { fill: '#2979ff', outline: '#2979ff' },
-	traction: { fill: '#a8b596', outline: '#a8b596' },
-	industrial: { fill: '#eab308', outline: '#eab308' }
-};
 
 /**
  * Builds a MapLibre `case` + `step` color expression for a given voltage property name.

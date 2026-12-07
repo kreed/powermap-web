@@ -1,5 +1,11 @@
 import type { ExpressionSpecification, FilterSpecification, LayerSpecification } from 'maplibre-gl';
-import { FUEL_ICONS, MISSING_VOLTAGE_COLOR, voltageColorExpression } from './palette.js';
+import {
+	EQUIPMENT_KINDS,
+	FUEL_ICONS,
+	MISSING_VOLTAGE_COLOR,
+	SOLAR_POLYGON_COLORS,
+	voltageColorExpression
+} from './palette.js';
 
 export interface LayerVisibility {
 	lines: boolean;
@@ -296,9 +302,9 @@ export function buildPowerLayers({
 			filter: ['==', ['get', 'kind'], 'generator'],
 			layout: { visibility: visibility.plants ? 'visible' : 'none' },
 			paint: {
-				'fill-color': '#818cf8',
+				'fill-color': SOLAR_POLYGON_COLORS.fill,
 				'fill-opacity': 0.25,
-				'fill-outline-color': '#6366f1'
+				'fill-outline-color': SOLAR_POLYGON_COLORS.outline
 			}
 		},
 		{
@@ -391,14 +397,7 @@ export function buildPowerLayers({
 			source: 'power',
 			'source-layer': 'power-point',
 			minzoom: 13,
-			filter: [
-				'in',
-				['get', 'kind'],
-				[
-					'literal',
-					['tower', 'pole', 'portal', 'switch', 'transformer', 'compensator', 'converter']
-				]
-			],
+			filter: ['in', ['get', 'kind'], ['literal', EQUIPMENT_KINDS.map((e) => e.kind)]],
 			layout: {
 				visibility: visibility.equipment ? 'visible' : 'none',
 				'icon-image': ['concat', 'power:', ['get', 'kind']],
