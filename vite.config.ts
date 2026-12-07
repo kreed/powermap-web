@@ -64,6 +64,20 @@ export default defineConfig({
 			})
 		})
 	],
+	build: {
+		rolldownOptions: {
+			output: {
+				codeSplitting: {
+					groups: [
+						{
+							name: 'maplibre',
+							test: /node_modules\/maplibre-gl\//
+						}
+					]
+				}
+			}
+		}
+	},
 	server: {
 		port: 5173,
 		allowedHosts: ['.ts.net'],
