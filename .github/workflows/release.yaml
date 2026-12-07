@@ -30,7 +30,7 @@ jobs:
         run: jq -e '.version == 8 and (.layers | length) > 20' build/josm-power-overlay.json
       - name: Package static assets and Worker entrypoint
         run: tar -czf powermap-web.tar.gz build worker/index.ts
-      - uses: oras-project/setup-oras@v1
+      - uses: oras-project/setup-oras@v2
       - name: Push OCI artifact to GHCR
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
