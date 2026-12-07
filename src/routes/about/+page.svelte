@@ -99,7 +99,7 @@
 					>.
 				</li>
 				<li>
-					Satellite imagery © Esri (Esri, Maxar, Earthstar Geographics, and the GIS User Community).
+					Imagery basemap © Esri (Esri, Maxar, Earthstar Geographics, and the GIS User Community).
 				</li>
 				<li>
 					Fuel and storage icons by Georgiana Ionescu, Oksana Latysheva, and Petr Papasov at

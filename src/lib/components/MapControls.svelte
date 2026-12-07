@@ -36,7 +36,7 @@ let legendOpen = $state(false);
 
 const imageryOptions: { id: ImageryMode; label: string }[] = [
 	{ id: 'map', label: 'Streets' },
-	{ id: 'satellite', label: 'Satellite' },
+	{ id: 'satellite', label: 'Imagery' },
 	{ id: 'off', label: 'Off' }
 ];
 
