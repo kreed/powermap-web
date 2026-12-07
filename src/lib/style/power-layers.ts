@@ -225,6 +225,7 @@ export const CLICKABLE_LAYER_IDS = [
 	'equipment_symbols',
 	'generator_label',
 	'plant_label',
+	'plant_label_minor',
 	'substation_label',
 	'substation_point',
 	'line_label',
@@ -463,7 +464,7 @@ export function buildPowerLayers({
 			source: 'power',
 			'source-layer': 'power-point',
 			minzoom: 6,
-			filter: ['==', ['get', 'kind'], 'plant'],
+			filter: ['all', ['==', ['get', 'kind'], 'plant'], ['has', 'capacity']],
 			layout: {
 				visibility: visibility.plants ? 'visible' : 'none',
 				'icon-image': plantIconExpression(),
@@ -486,6 +487,32 @@ export function buildPowerLayers({
 						['coalesce', ['get', 'name'], '']
 					]
 				]
+			},
+			paint: {
+				'text-color': labelColor,
+				'text-halo-color': labelHalo,
+				'text-halo-width': 1.5
+			}
+		},
+		{
+			id: 'plant_label_minor',
+			type: 'symbol',
+			source: 'power',
+			'source-layer': 'power-point',
+			minzoom: 12,
+			filter: ['all', ['==', ['get', 'kind'], 'plant'], ['!', ['has', 'capacity']]],
+			layout: {
+				visibility: visibility.plants ? 'visible' : 'none',
+				'icon-image': plantIconExpression(),
+				'icon-size': ['interpolate', ['linear'], ['zoom'], 12, 0.85, 14, 1],
+				'icon-allow-overlap': false,
+				'icon-padding': 2,
+				'text-anchor': 'left',
+				'text-offset': [1.1, 0],
+				'text-justify': 'left',
+				'text-max-width': 8,
+				'text-size': ['interpolate', ['linear'], ['zoom'], 12, 11, 14, 13],
+				'text-field': ['coalesce', ['get', 'name'], '']
 			},
 			paint: {
 				'text-color': labelColor,

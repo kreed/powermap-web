@@ -224,6 +224,7 @@ $effect(() => {
 	setVis('plant_fill', plants);
 	setVis('plant_outline', plants);
 	setVis('plant_label', plants);
+	setVis('plant_label_minor', plants);
 	setVis('generator_label', plants);
 	setVis('generator_polygon', plants);
 	setVis('equipment_symbols', equipment);
