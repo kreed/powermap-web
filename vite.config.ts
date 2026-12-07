@@ -1,11 +1,57 @@
+import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import adapter from '@sveltejs/adapter-static';
 import { sveltekit } from '@sveltejs/kit/vite';
 import tailwindcss from '@tailwindcss/vite';
-import { defineConfig } from 'vite';
+import { defineConfig, type Plugin } from 'vite';
+
+const require = createRequire(import.meta.url);
+
+function tag2linkRefsPlugin(): Plugin {
+	const virtualId = 'virtual:tag2link-refs';
+	const resolvedId = `\0${virtualId}`;
+	const rankScore: Record<string, number> = { preferred: 3, normal: 2, deprecated: 0 };
+
+	return {
+		name: 'tag2link-refs',
+		resolveId(id) {
+			return id === virtualId ? resolvedId : undefined;
+		},
+		load(id) {
+			if (id !== resolvedId) return undefined;
+			const raw = readFileSync(require.resolve('tag2link/index.json'), 'utf8');
+			const entries = JSON.parse(raw) as {
+				key: string;
+				url: string;
+				source?: string;
+				rank?: string;
+			}[];
+			const best = new Map<string, { url: string; score: number }>();
+			for (const entry of entries) {
+				if (!entry.key.startsWith('Key:ref:')) continue;
+				const score =
+					(rankScore[entry.rank ?? 'normal'] ?? 1) + (entry.source === 'wikidata:P1630' ? 0.5 : 0);
+				if (score < 1) continue;
+				const suffix = entry.key.slice('Key:ref:'.length);
+				const prev = best.get(suffix);
+				if (!prev || score > prev.score) {
+					best.set(suffix, { url: entry.url, score });
+				}
+			}
+			const templates = Object.fromEntries(
+				Array.from(best.entries())
+					.sort(([a], [b]) => a.localeCompare(b))
+					.map(([k, v]) => [k, v.url])
+			);
+			return `export default ${JSON.stringify(templates)};`;
+		}
+	};
+}
 
 export default defineConfig({
 	envPrefix: ['VITE_', 'PUBLIC_'],
 	plugins: [
+		tag2linkRefsPlugin(),
 		tailwindcss(),
 		sveltekit({
 			alias: {
