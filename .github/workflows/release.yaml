@@ -1,0 +1,46 @@
+name: Release
+
+on:
+  push:
+    branches: [main, v2]
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  publish-bundle:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: npm
+      - run: npm ci
+      - run: npm run build:sprites
+      - run: npm run lint
+      - run: npm run check
+      - run: npm run build
+      - name: Verify generated JOSM style JSON
+        run: jq -e '.version == 8 and (.layers | length) > 20' build/josm-power-overlay.json
+      - name: Package static assets and Worker entrypoint
+        run: tar -czf powermap-web.tar.gz build worker/index.ts
+      - uses: oras-project/setup-oras@v1
+      - name: Push OCI artifact to GHCR
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          SHORT_SHA="${GITHUB_SHA::7}"
+          echo "$GITHUB_TOKEN" | oras login ghcr.io -u "${{ github.actor }}" --password-stdin
+          oras push \
+            "ghcr.io/${{ github.repository_owner }}/powermap-web:latest,sha-${SHORT_SHA}" \
+            --artifact-type application/vnd.ohmsm.web.bundle.v1 \
+            --annotation "org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}" \
+            --annotation "org.opencontainers.image.revision=${GITHUB_SHA}" \
+            powermap-web.tar.gz:application/vnd.oci.image.layer.v1.tar+gzip
