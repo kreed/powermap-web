@@ -1,5 +1,6 @@
 <script lang="ts">
 import { ExternalLink, Filter, X } from '@lucide/svelte';
+import { resolveRefUrl } from '$lib/ref-links.js';
 
 export interface InspectedFeature {
 	props: Record<string, unknown>;
@@ -78,19 +79,19 @@ function featureRows(p: Record<string, unknown>): FeatureRow[] {
 	for (const [suffix, val] of Object.entries(parseRefs(p.refs)).sort(([a], [b]) =>
 		a.localeCompare(b)
 	)) {
-		if (suffix === 'US:EIA') {
-			const ids = val
-				.split(';')
-				.map((s) => s.trim())
-				.filter(Boolean);
-			list.push({
-				label: 'Ref (US:EIA)',
-				value: val,
-				links: ids.map((id) => ({
-					label: id,
-					href: `https://www.eia.gov/electricity/data/browser/#/plant/${encodeURIComponent(id)}`
-				}))
-			});
+		const ids = val
+			.split(';')
+			.map((s) => s.trim())
+			.filter(Boolean);
+		const links = ids
+			.map((id) => {
+				const href = resolveRefUrl(suffix, id);
+				return href ? { label: id, href } : null;
+			})
+			.filter((x): x is { label: string; href: string } => x !== null);
+
+		if (links.length > 0) {
+			list.push({ label: `Ref (${suffix})`, value: val, links });
 		} else {
 			list.push({ label: `Ref (${suffix})`, value: val });
 		}
