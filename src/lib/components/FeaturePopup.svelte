@@ -27,15 +27,69 @@ function prettyKind(raw: unknown): string {
 		.replace(/^\w/, (c) => c.toUpperCase());
 }
 
-function wikipediaUrl(raw: string): string {
-	const [lang, ...rest] = raw.split(':');
-	return `https://${encodeURIComponent(lang)}.wikipedia.org/wiki/${encodeURIComponent(rest.join(':'))}`;
+function wikipediaUrl(raw: string): string | null {
+	const [lang, ...rest] = raw.trim().split(':');
+	const page = rest.join(':').trim();
+	if (!lang || !page) return null;
+	return `https://${encodeURIComponent(lang)}.wikipedia.org/wiki/${encodeURIComponent(page)}`;
+}
+
+function wikidataUrl(qid: string): string {
+	return `https://www.wikidata.org/wiki/${encodeURIComponent(qid)}`;
+}
+
+function websiteUrl(raw: string): string | null {
+	const trimmed = raw.trim();
+	if (!trimmed) return null;
+	try {
+		const hasScheme = /^[a-z][a-z0-9+.-]*:/i.test(trimmed);
+		const url = new URL(hasScheme ? trimmed : `https://${trimmed}`);
+		return url.protocol === 'http:' || url.protocol === 'https:' ? url.href : null;
+	} catch {
+		return null;
+	}
 }
 
 interface FeatureRow {
 	label: string;
 	value: string;
-	links?: { label: string; href: string }[];
+	links?: { label: string; href?: string }[];
+}
+
+interface FeatureLink {
+	label: string;
+	href: string;
+	primary?: boolean;
+}
+
+function operatorRow(operatorRaw: unknown, wikidataRaw: unknown): FeatureRow | null {
+	const names = operatorRaw
+		? String(operatorRaw)
+				.split(';')
+				.map((s) => s.trim())
+				.filter(Boolean)
+		: [];
+	const qids = wikidataRaw
+		? String(wikidataRaw)
+				.split(';')
+				.map((s) => s.trim())
+		: [];
+	const labels = names.length > 0 ? names : qids.filter(Boolean);
+	if (labels.length === 0) return null;
+
+	const value = labels.join('; ');
+	const matchedQids = names.length > 0 ? qids : labels;
+	if (labels.length === matchedQids.length && matchedQids.some(Boolean)) {
+		return {
+			label: 'Operator',
+			value,
+			links: labels.map((label, i) => ({
+				label,
+				href: matchedQids[i] ? wikidataUrl(matchedQids[i]) : undefined
+			}))
+		};
+	}
+	return { label: 'Operator', value };
 }
 
 function parseRefs(raw: unknown): Record<string, string> {
@@ -74,7 +128,8 @@ function featureRows(p: Record<string, unknown>): FeatureRow[] {
 	if (p.capacity_pretty) list.push({ label: 'Capacity', value: String(p.capacity_pretty) });
 	if (p.circuits) list.push({ label: 'Circuits', value: String(p.circuits) });
 	if (p.cables) list.push({ label: 'Cables', value: String(p.cables) });
-	if (p.operator) list.push({ label: 'Operator', value: String(p.operator) });
+	const operator = operatorRow(p.operator, p.operator_wikidata);
+	if (operator) list.push(operator);
 	if (p.ref) list.push({ label: 'Ref', value: String(p.ref) });
 	for (const [suffix, val] of Object.entries(parseRefs(p.refs)).sort(([a], [b]) =>
 		a.localeCompare(b)
@@ -101,6 +156,29 @@ function featureRows(p: Record<string, unknown>): FeatureRow[] {
 	if (p.disused === true) list.push({ label: 'Status', value: 'Disused' });
 	if (p.grid_id) list.push({ label: 'Grid', value: String(p.grid_id) });
 	return list;
+}
+
+function featureLinks(p: Record<string, unknown>): FeatureLink[] {
+	const links: FeatureLink[] = [];
+	if (p.osm_id) {
+		links.push({
+			label: `OSM #${p.osm_id}`,
+			href: `https://www.openstreetmap.org/${osmTypePath(p.osm_type)}/${p.osm_id}`,
+			primary: true
+		});
+	}
+	if (p.wikipedia) {
+		const href = wikipediaUrl(String(p.wikipedia));
+		if (href) links.push({ label: 'Wikipedia', href });
+	}
+	if (p.wikidata) {
+		links.push({ label: 'Wikidata', href: wikidataUrl(String(p.wikidata)) });
+	}
+	if (p.website) {
+		const href = websiteUrl(String(p.website));
+		if (href) links.push({ label: 'Website', href });
+	}
+	return links;
 }
 </script>
 
@@ -129,10 +207,8 @@ function featureRows(p: Record<string, unknown>): FeatureRow[] {
 		{#each features as feature, i}
 			{@const p = feature.props}
 			{@const title = p.name ? String(p.name) : prettyKind(p.kind)}
-			{@const osmUrl = p.osm_id
-				? `https://www.openstreetmap.org/${osmTypePath(p.osm_type)}/${p.osm_id}`
-				: null}
 			{@const rows = featureRows(p)}
+			{@const links = featureLinks(p)}
 
 			<section class="p-3.5">
 				<div class="mb-2 flex items-start justify-between gap-2">
@@ -162,15 +238,19 @@ function featureRows(p: Record<string, unknown>): FeatureRow[] {
 								{#if row.links}
 									<span class="inline-flex flex-wrap justify-end gap-1.5">
 										{#each row.links as link}
-											<a
-												href={link.href}
-												target="_blank"
-												rel="noopener noreferrer"
-												class="inline-flex items-center gap-0.5 text-amber-600 hover:underline dark:text-amber-400"
-											>
-												{link.label}
-												<ExternalLink class="h-2.5 w-2.5" />
-											</a>
+											{#if link.href}
+												<a
+													href={link.href}
+													target="_blank"
+													rel="noopener noreferrer"
+													class="inline-flex items-center gap-0.5 text-amber-600 hover:underline dark:text-amber-400"
+												>
+													<span>{link.label}</span>
+													<ExternalLink class="h-2.5 w-2.5 shrink-0" />
+												</a>
+											{:else}
+												<span>{link.label}</span>
+											{/if}
 										{/each}
 									</span>
 								{:else}
@@ -192,54 +272,25 @@ function featureRows(p: Record<string, unknown>): FeatureRow[] {
 					</button>
 				{/if}
 
-				<div
-					class="mt-3 flex flex-wrap gap-2 border-t border-neutral-200/80 pt-2.5 text-[11px] dark:border-neutral-800/80"
-				>
-					{#if osmUrl}
-						<a
-							href={osmUrl}
-							target="_blank"
-							rel="noopener noreferrer"
-							class="inline-flex items-center gap-1 text-amber-600 hover:underline dark:text-amber-400"
-						>
-							OSM #{p.osm_id}
-							<ExternalLink class="h-2.5 w-2.5" />
-						</a>
-					{/if}
-					{#if p.wikipedia}
-						<a
-							href={wikipediaUrl(String(p.wikipedia))}
-							target="_blank"
-							rel="noopener noreferrer"
-							class="inline-flex items-center gap-1 text-neutral-600 hover:text-neutral-950 hover:underline dark:text-neutral-400 dark:hover:text-white"
-						>
-							Wikipedia
-							<ExternalLink class="h-2.5 w-2.5" />
-						</a>
-					{/if}
-					{#if p.wikidata}
-						<a
-							href={`https://www.wikidata.org/wiki/${encodeURIComponent(String(p.wikidata))}`}
-							target="_blank"
-							rel="noopener noreferrer"
-							class="inline-flex items-center gap-1 text-neutral-600 hover:text-neutral-950 hover:underline dark:text-neutral-400 dark:hover:text-white"
-						>
-							Wikidata
-							<ExternalLink class="h-2.5 w-2.5" />
-						</a>
-					{/if}
-					{#if p.website}
-						<a
-							href={String(p.website)}
-							target="_blank"
-							rel="noopener noreferrer"
-							class="inline-flex items-center gap-1 text-neutral-600 hover:text-neutral-950 hover:underline dark:text-neutral-400 dark:hover:text-white"
-						>
-							Website
-							<ExternalLink class="h-2.5 w-2.5" />
-						</a>
-					{/if}
-				</div>
+				{#if links.length > 0}
+					<div
+						class="mt-3 flex flex-wrap gap-2 border-t border-neutral-200/80 pt-2.5 text-[11px] dark:border-neutral-800/80"
+					>
+						{#each links as link}
+							<a
+								href={link.href}
+								target="_blank"
+								rel="noopener noreferrer"
+								class={link.primary
+									? 'inline-flex items-center gap-1 text-amber-600 hover:underline dark:text-amber-400'
+									: 'inline-flex items-center gap-1 text-neutral-600 hover:text-neutral-950 hover:underline dark:text-neutral-400 dark:hover:text-white'}
+							>
+								{link.label}
+								<ExternalLink class="h-2.5 w-2.5 shrink-0" />
+							</a>
+						{/each}
+					</div>
+				{/if}
 			</section>
 		{/each}
 	</div>
