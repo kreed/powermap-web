@@ -20,7 +20,20 @@ function corsHeaders(extra: Record<string, string> = {}): Headers {
 	return headers;
 }
 
-async function handleTileRequest(request: Request, env: Env, url: URL): Promise<Response> {
+function isRefreshRequested(request: Request, url: URL): boolean {
+	if (url.searchParams.has('fresh')) return true;
+	const cc = request.headers.get('Cache-Control')?.toLowerCase() ?? '';
+	if (cc.includes('no-cache')) return true;
+	const pragma = request.headers.get('Pragma')?.toLowerCase() ?? '';
+	return pragma.includes('no-cache');
+}
+
+async function handleTileRequest(
+	request: Request,
+	env: Env,
+	url: URL,
+	ctx: ExecutionContext
+): Promise<Response> {
 	if (request.method === 'OPTIONS') {
 		return new Response(null, { status: 204, headers: corsHeaders() });
 	}
@@ -30,8 +43,9 @@ async function handleTileRequest(request: Request, env: Env, url: URL): Promise<
 
 	const originBase = env.TILE_ORIGIN_URL.replace(/\/$/, '');
 	let upstreamPath = url.pathname.replace(/^\/tiles/, '');
-	let cacheControl = 'public, max-age=300, s-maxage=3600, stale-while-revalidate=86400';
-	let edgeTtl = 3600;
+	let cacheControl =
+		'public, max-age=1800, s-maxage=21600, stale-while-revalidate=86400, stale-if-error=604800';
+	let allowRefresh = false;
 
 	const match = TILE_PATH_RE.exec(url.pathname);
 	if (match) {
@@ -41,8 +55,25 @@ async function handleTileRequest(request: Request, env: Env, url: URL): Promise<
 		}
 		upstreamPath = `/power/${match[1]}/${match[2]}/${match[3]}`;
 		if (z >= 6) {
-			cacheControl = 'public, max-age=60, s-maxage=60, stale-while-revalidate=3600';
-			edgeTtl = 60;
+			cacheControl =
+				'public, max-age=300, s-maxage=3600, stale-while-revalidate=86400, stale-if-error=604800';
+			allowRefresh = true;
+		}
+	}
+
+	const cache = caches.default;
+	const cacheKey = new Request(`${url.origin}${url.pathname}`, { method: 'GET' });
+	const refresh = allowRefresh && isRefreshRequested(request, url);
+
+	if (!refresh) {
+		const cached = await cache.match(cacheKey);
+		if (cached) {
+			const headers = new Headers(cached.headers);
+			headers.set('X-Tile-Cache', 'HIT');
+			return new Response(request.method === 'HEAD' ? null : cached.body, {
+				status: cached.status,
+				headers
+			});
 		}
 	}
 
@@ -53,12 +84,7 @@ async function handleTileRequest(request: Request, env: Env, url: URL): Promise<
 			'Accept-Encoding': request.headers.get('Accept-Encoding') || 'gzip'
 		},
 		cf: {
-			cacheEverything: true,
-			cacheTtlByStatus: {
-				'200-204': edgeTtl,
-				'404': 30,
-				'500-599': 0
-			}
+			cacheTtl: 0
 		}
 	});
 
@@ -66,10 +92,18 @@ async function handleTileRequest(request: Request, env: Env, url: URL): Promise<
 	headers.set('Cache-Control', upstreamRes.ok ? cacheControl : 'no-store');
 	headers.set('Access-Control-Allow-Origin', '*');
 	headers.set('Vary', 'Accept-Encoding');
-	return new Response(upstreamRes.body, {
+	headers.set('X-Tile-Cache', refresh ? 'REFRESH' : 'MISS');
+
+	const response = new Response(upstreamRes.body, {
 		status: upstreamRes.status,
 		headers
 	});
+
+	if (upstreamRes.ok && request.method === 'GET') {
+		ctx.waitUntil(cache.put(cacheKey, response.clone()));
+	}
+
+	return response;
 }
 
 function handleGeoRequest(request: Request): Response {
@@ -130,7 +164,7 @@ async function handleHistoryPmtiles(request: Request, env: Env): Promise<Respons
 }
 
 export default {
-	async fetch(request: Request, env: Env): Promise<Response> {
+	async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
 		const url = new URL(request.url);
 
 		if (url.pathname === '/api/geo') {
@@ -140,7 +174,7 @@ export default {
 			return handleHistoryPmtiles(request, env);
 		}
 		if (url.pathname.startsWith('/tiles/power')) {
-			return handleTileRequest(request, env, url);
+			return handleTileRequest(request, env, url, ctx);
 		}
 
 		return env.ASSETS.fetch(request);
