@@ -53,7 +53,7 @@ function websiteUrl(raw: string): string | null {
 interface FeatureRow {
 	label: string;
 	value: string;
-	links?: { label: string; href?: string }[];
+	links?: { label: string; href: string }[];
 }
 
 interface FeatureLink {
@@ -63,33 +63,17 @@ interface FeatureLink {
 }
 
 function operatorRow(operatorRaw: unknown, wikidataRaw: unknown): FeatureRow | null {
-	const names = operatorRaw
-		? String(operatorRaw)
-				.split(';')
-				.map((s) => s.trim())
-				.filter(Boolean)
-		: [];
-	const qids = wikidataRaw
-		? String(wikidataRaw)
-				.split(';')
-				.map((s) => s.trim())
-		: [];
-	const labels = names.length > 0 ? names : qids.filter(Boolean);
-	if (labels.length === 0) return null;
-
-	const value = labels.join('; ');
-	const matchedQids = names.length > 0 ? qids : labels;
-	if (labels.length === matchedQids.length && matchedQids.some(Boolean)) {
+	const operator = operatorRaw ? String(operatorRaw).trim() : '';
+	if (!operator) return null;
+	const qid = wikidataRaw ? String(wikidataRaw).trim() : '';
+	if (qid && !operator.includes(';') && !qid.includes(';')) {
 		return {
 			label: 'Operator',
-			value,
-			links: labels.map((label, i) => ({
-				label,
-				href: matchedQids[i] ? wikidataUrl(matchedQids[i]) : undefined
-			}))
+			value: operator,
+			links: [{ label: operator, href: wikidataUrl(qid) }]
 		};
 	}
-	return { label: 'Operator', value };
+	return { label: 'Operator', value: operator };
 }
 
 function parseRefs(raw: unknown): Record<string, string> {
@@ -238,19 +222,15 @@ function featureLinks(p: Record<string, unknown>): FeatureLink[] {
 								{#if row.links}
 									<span class="inline-flex flex-wrap justify-end gap-1.5">
 										{#each row.links as link}
-											{#if link.href}
-												<a
-													href={link.href}
-													target="_blank"
-													rel="noopener noreferrer"
-													class="inline-flex items-center gap-0.5 text-amber-600 hover:underline dark:text-amber-400"
-												>
-													<span>{link.label}</span>
-													<ExternalLink class="h-2.5 w-2.5 shrink-0" />
-												</a>
-											{:else}
+											<a
+												href={link.href}
+												target="_blank"
+												rel="noopener noreferrer"
+												class="inline-flex items-center gap-0.5 text-amber-600 hover:underline dark:text-amber-400"
+											>
 												<span>{link.label}</span>
-											{/if}
+												<ExternalLink class="h-2.5 w-2.5 shrink-0" />
+											</a>
 										{/each}
 									</span>
 								{:else}
