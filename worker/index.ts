@@ -20,12 +20,56 @@ function corsHeaders(extra: Record<string, string> = {}): Headers {
 	return headers;
 }
 
+const STALE_CACHE_SECONDS = 604800; // Keep tiles in edge cache for 7d to serve stale-while-revalidate / stale-if-error
+
 function isRefreshRequested(request: Request, url: URL): boolean {
 	if (url.searchParams.has('fresh')) return true;
 	const cc = request.headers.get('Cache-Control')?.toLowerCase() ?? '';
 	if (cc.includes('no-cache')) return true;
 	const pragma = request.headers.get('Pragma')?.toLowerCase() ?? '';
 	return pragma.includes('no-cache');
+}
+
+async function fetchOriginTile(
+	upstreamUrl: string,
+	method: string,
+	acceptEncoding: string
+): Promise<Response | null> {
+	try {
+		return await fetch(upstreamUrl, {
+			method,
+			headers: { 'Accept-Encoding': acceptEncoding },
+			cf: { cacheTtl: 0 }
+		});
+	} catch {
+		return null;
+	}
+}
+
+function buildClientHeaders(
+	sourceHeaders: Headers,
+	cacheControl: string,
+	cacheStatus: string
+): Headers {
+	const headers = new Headers(sourceHeaders);
+	headers.delete('X-Cached-At');
+	headers.set('Cache-Control', cacheControl);
+	headers.set('Access-Control-Allow-Origin', '*');
+	headers.set('Vary', 'Accept-Encoding');
+	headers.set('X-Tile-Cache', cacheStatus);
+	return headers;
+}
+
+function buildCacheableResponse(upstreamRes: Response, cachedAtMs: number): Response {
+	const headers = new Headers(upstreamRes.headers);
+	headers.set('Cache-Control', `public, s-maxage=${STALE_CACHE_SECONDS}`);
+	headers.set('Access-Control-Allow-Origin', '*');
+	headers.set('Vary', 'Accept-Encoding');
+	headers.set('X-Cached-At', String(cachedAtMs));
+	return new Response(upstreamRes.body, {
+		status: upstreamRes.status,
+		headers
+	});
 }
 
 async function handleTileRequest(
@@ -43,8 +87,9 @@ async function handleTileRequest(
 
 	const originBase = env.TILE_ORIGIN_URL.replace(/\/$/, '');
 	let upstreamPath = url.pathname.replace(/^\/tiles/, '');
-	let cacheControl =
+	let clientCacheControl =
 		'public, max-age=1800, s-maxage=21600, stale-while-revalidate=86400, stale-if-error=604800';
+	let freshTtlSeconds = 21600;
 	let allowRefresh = false;
 
 	const match = TILE_PATH_RE.exec(url.pathname);
@@ -55,55 +100,79 @@ async function handleTileRequest(
 		}
 		upstreamPath = `/power/${match[1]}/${match[2]}/${match[3]}`;
 		if (z >= 6) {
-			cacheControl =
+			clientCacheControl =
 				'public, max-age=300, s-maxage=3600, stale-while-revalidate=86400, stale-if-error=604800';
+			freshTtlSeconds = 3600;
 			allowRefresh = true;
 		}
 	}
 
 	const cache = caches.default;
 	const cacheKey = new Request(`${url.origin}${url.pathname}`, { method: 'GET' });
+	const upstreamUrl = `${originBase}${upstreamPath}`;
+	const acceptEncoding = request.headers.get('Accept-Encoding') || 'gzip';
 	const refresh = allowRefresh && isRefreshRequested(request, url);
 
 	if (!refresh) {
 		const cached = await cache.match(cacheKey);
 		if (cached) {
-			const headers = new Headers(cached.headers);
-			headers.set('X-Tile-Cache', 'HIT');
+			const cachedAt = Number(cached.headers.get('X-Cached-At') ?? 0);
+			const ageSeconds = cachedAt > 0 ? (Date.now() - cachedAt) / 1000 : Number.POSITIVE_INFINITY;
+			const isFresh = ageSeconds < freshTtlSeconds;
+
+			if (!isFresh) {
+				// True edge stale-while-revalidate & stale-if-error: serve stale immediately and
+				// refresh in the background; failed/5xx origin responses leave the stale entry intact.
+				ctx.waitUntil(
+					(async () => {
+						const bgRes = await fetchOriginTile(upstreamUrl, 'GET', 'gzip');
+						if (bgRes?.ok) {
+							await cache.put(cacheKey, buildCacheableResponse(bgRes, Date.now()));
+						}
+					})()
+				);
+			}
+
 			return new Response(request.method === 'HEAD' ? null : cached.body, {
 				status: cached.status,
-				headers
+				headers: buildClientHeaders(cached.headers, clientCacheControl, isFresh ? 'HIT' : 'STALE')
 			});
 		}
 	}
 
-	const upstreamUrl = `${originBase}${upstreamPath}`;
-	const upstreamRes = await fetch(upstreamUrl, {
-		method: request.method,
-		headers: {
-			'Accept-Encoding': request.headers.get('Accept-Encoding') || 'gzip'
-		},
-		cf: {
-			cacheTtl: 0
-		}
-	});
-
-	const headers = new Headers(upstreamRes.headers);
-	headers.set('Cache-Control', upstreamRes.ok ? cacheControl : 'no-store');
-	headers.set('Access-Control-Allow-Origin', '*');
-	headers.set('Vary', 'Accept-Encoding');
-	headers.set('X-Tile-Cache', refresh ? 'REFRESH' : 'MISS');
-
-	const response = new Response(upstreamRes.body, {
-		status: upstreamRes.status,
-		headers
-	});
-
-	if (upstreamRes.ok && request.method === 'GET') {
-		ctx.waitUntil(cache.put(cacheKey, response.clone()));
+	const upstreamRes = await fetchOriginTile(upstreamUrl, request.method, acceptEncoding);
+	if (!upstreamRes) {
+		return new Response('Tile origin unavailable', {
+			status: 503,
+			headers: corsHeaders({ 'Cache-Control': 'no-store', 'X-Tile-Cache': 'ERROR' })
+		});
 	}
 
-	return response;
+	if (!upstreamRes.ok) {
+		return new Response(upstreamRes.body, {
+			status: upstreamRes.status,
+			headers: buildClientHeaders(
+				upstreamRes.headers,
+				'no-store',
+				refresh ? 'REFRESH-ERROR' : 'ERROR'
+			)
+		});
+	}
+
+	const now = Date.now();
+	if (request.method === 'GET') {
+		const cacheable = buildCacheableResponse(upstreamRes.clone(), now);
+		ctx.waitUntil(cache.put(cacheKey, cacheable));
+	}
+
+	return new Response(upstreamRes.body, {
+		status: upstreamRes.status,
+		headers: buildClientHeaders(
+			upstreamRes.headers,
+			clientCacheControl,
+			refresh ? 'REFRESH' : 'MISS'
+		)
+	});
 }
 
 function handleGeoRequest(request: Request): Response {
