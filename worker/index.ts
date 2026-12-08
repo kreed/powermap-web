@@ -65,6 +65,7 @@ async function handleTileRequest(request: Request, env: Env, url: URL): Promise<
 	const headers = new Headers(upstreamRes.headers);
 	headers.set('Cache-Control', upstreamRes.ok ? cacheControl : 'no-store');
 	headers.set('Access-Control-Allow-Origin', '*');
+	headers.set('Vary', 'Accept-Encoding');
 	return new Response(upstreamRes.body, {
 		status: upstreamRes.status,
 		headers
