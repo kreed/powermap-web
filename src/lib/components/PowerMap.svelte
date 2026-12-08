@@ -286,7 +286,13 @@ function toggleLayer(key: keyof LayerVisibility) {
 			class="hover:underline">© OpenStreetMap contributors</a
 		>
 		{#if imagery === 'satellite'}
-			· © Esri
+			·
+			<a
+				href="https://goto.arcgisonline.com/maps/World_Imagery"
+				target="_blank"
+				rel="noopener noreferrer"
+				class="hover:underline">© Esri</a
+			>
 		{:else if imagery === 'map'}
 			·
 			<a

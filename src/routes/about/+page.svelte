@@ -99,7 +99,13 @@
 					>.
 				</li>
 				<li>
-					Imagery basemap © Esri (Esri, Maxar, Earthstar Geographics, and the GIS User Community).
+					Imagery basemap ©
+					<a
+						href="https://goto.arcgisonline.com/maps/World_Imagery"
+						class="text-amber-600 underline hover:text-amber-500 dark:text-amber-400 dark:hover:text-amber-300"
+						>Esri</a
+					>
+					(Esri, Maxar, Earthstar Geographics, and the GIS User Community).
 				</li>
 				<li>
 					Fuel and storage icons by Georgiana Ionescu, Oksana Latysheva, and Petr Papasov at
