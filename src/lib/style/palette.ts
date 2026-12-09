@@ -171,7 +171,8 @@ export const FUEL_ICONS = [
  */
 export function voltageColorExpression(
 	voltageProperty: string | string[],
-	isDarkBg = false
+	isDarkBg = false,
+	dcProperty = 'is_dc'
 ): unknown[] {
 	const props = Array.isArray(voltageProperty) ? voltageProperty : [voltageProperty];
 	const valueExpr: unknown[] = ['coalesce', ...props.map((p) => ['get', p]), 0];
@@ -180,5 +181,5 @@ export function voltageColorExpression(
 		stepExpr.push(tier.minVolts, tier.color);
 	}
 	const hvdcColor = isDarkBg ? HVDC_COLORS.dark : HVDC_COLORS.light;
-	return ['case', ['==', ['get', 'is_dc'], true], hvdcColor, stepExpr];
+	return ['case', ['==', ['get', dcProperty], true], hvdcColor, stepExpr];
 }
