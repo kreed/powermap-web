@@ -1,13 +1,22 @@
 #!/usr/bin/env node
 // Generates static/josm-power-overlay.json from src/lib/style/palette.ts.
 // Uses conservative Mapbox Style v8 syntax supported by JOSM's built-in MVT renderer
-// (single binary comparator filters, flat paint values, {token} icon/text substitution).
+// (single binary comparator filters, flat paint values, {token} text substitution).
+//
+// JOSM quirks handled here:
+// - Layers.java ignores `source-layer` and assigns each layer its own `::id` MapCSS subpart
+//   stored in an unordered HashMap, so overlapping filters stack unpredictably.
+// - Single-ring MVT polygons become closed VectorWays that match `way` selectors.
+// - Therefore: lines filter on `voltage1` at z8+ (not present on polygons; `max_voltage` is
+//   only used at z0-z7 before polygons exist), substation fills/points filter on mutually
+//   exclusive `substation_voltage` (-1 HVDC, 0 untagged/<20kV, exact volts >=20kV), and
+//   polygon outlines read open-linestring boundaries from `power-polygon-outline` using
+//   disjoint `outline_kind` / `outline_voltage` properties (avoiding tile-boundary cut lines).
 
-import { copyFileSync, mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-	EQUIPMENT_KINDS,
 	HVDC_COLOR,
 	MISSING_VOLTAGE_COLOR,
 	SOLAR_POLYGON_COLORS,
@@ -18,15 +27,19 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 const staticDir = resolve(__dirname, '../static');
 const outPath = resolve(staticDir, 'josm-power-overlay.json');
 
-// JOSM's MapboxVectorStyle always prefers `@2x` sprites and ignores `pixelRatio: 2` (and
-// `icon-size`), rendering @2x icons at 2x size. Exposing a 1x-only sprite path without `@2x`
-// siblings lets JOSM fall back to crisp 1x icons matching the web map size.
-const spritesDir = resolve(staticDir, 'sprites');
-copyFileSync(resolve(spritesDir, 'power.json'), resolve(spritesDir, 'power-1x.json'));
-copyFileSync(resolve(spritesDir, 'power.png'), resolve(spritesDir, 'power-1x.png'));
-
 const tilesUrl = process.env.PUBLIC_JOSM_TILES_URL || 'https://ohmsm.org/tiles/power/{z}/{x}/{y}';
-const spriteUrl = process.env.PUBLIC_JOSM_SPRITE_URL || 'https://ohmsm.org/sprites/power-1x';
+
+const substationVoltageEntries: Array<{ suffix: string; value: number; color: string }> = [
+	{ suffix: '0', value: 0, color: MISSING_VOLTAGE_COLOR },
+	...VOLTAGE_TIERS.flatMap((tier) =>
+		tier.voltages.map((volts) => ({
+			suffix: String(volts),
+			value: volts,
+			color: tier.color
+		}))
+	),
+	{ suffix: 'hvdc', value: -1, color: HVDC_COLOR }
+];
 
 const layers: Record<string, unknown>[] = [
 	// 1. Area fills
@@ -39,8 +52,7 @@ const layers: Record<string, unknown>[] = [
 		filter: ['==', 'kind', 'plant'],
 		paint: {
 			'fill-color': '#9e7b4f',
-			'fill-opacity': 0.14,
-			'fill-outline-color': '#a3a3a3'
+			'fill-opacity': 0.14
 		}
 	},
 	{
@@ -52,27 +64,55 @@ const layers: Record<string, unknown>[] = [
 		filter: ['==', 'kind', 'generator'],
 		paint: {
 			'fill-color': SOLAR_POLYGON_COLORS.fill,
-			'fill-opacity': 0.25,
-			'fill-outline-color': SOLAR_POLYGON_COLORS.outline
+			'fill-opacity': 0.25
 		}
 	},
-	// Substation polygons (single layer: JOSM ignores source-layer and stacks ::id sublayers,
-	// so voltage-tiered fills would fill closed power-line loops and muddy translucent fills)
-	{
-		id: 'power_substation_fill',
+	// Mutually exclusive substation fills via `substation_voltage` (never stacks fallback
+	// fills and never fills closed power-line loops)
+	...substationVoltageEntries.map(({ suffix, value, color }) => ({
+		id: `power_substation_fill_${suffix}`,
 		type: 'fill',
 		source: 'power',
 		'source-layer': 'power-polygon',
 		minzoom: 11,
-		filter: ['==', 'kind', 'substation'],
+		filter: ['==', 'substation_voltage', value],
 		paint: {
-			'fill-color': '#ef4444',
-			'fill-opacity': 0.22,
-			'fill-outline-color': '#f87171'
+			'fill-color': color,
+			'fill-opacity': 0.22
+		}
+	})),
+
+	// 2. Open-linestring polygon outlines (no artificial tile-boundary closing edges)
+	{
+		id: 'power_plant_outline',
+		type: 'line',
+		source: 'power',
+		'source-layer': 'power-polygon-outline',
+		minzoom: 11,
+		filter: ['==', 'outline_kind', 'plant'],
+		layout: { 'line-cap': 'butt' },
+		paint: {
+			'line-color': '#a3a3a3',
+			'line-width': 1.2,
+			'line-opacity': 1
 		}
 	},
+	...substationVoltageEntries.map(({ suffix, value, color }) => ({
+		id: `power_substation_outline_${suffix}`,
+		type: 'line',
+		source: 'power',
+		'source-layer': 'power-polygon-outline',
+		minzoom: 11,
+		filter: ['==', 'outline_voltage', value],
+		layout: { 'line-cap': 'butt' },
+		paint: {
+			'line-color': color,
+			'line-width': 1.8,
+			'line-opacity': 1
+		}
+	})),
 
-	// 2. Base lines (missing/low voltage)
+	// 3. Base lines (missing/low voltage)
 	{
 		id: 'power_minor_line',
 		type: 'line',
@@ -119,15 +159,18 @@ const layers: Record<string, unknown>[] = [
 		paint: { 'line-color': MISSING_VOLTAGE_COLOR, 'line-width': 1.5, 'line-opacity': 0.55 }
 	},
 
-	// 3. Exact-voltage line layers (mutually exclusive so JOSM's unordered MapCSS sublayer
-	// HashMap never stacks lower voltage tiers on top of higher ones)
-	...VOLTAGE_TIERS.flatMap((tier) =>
+	// 4. Exact-voltage line layers
+	// - z0-z7 (maxzoom: 8): power-line lowzoom only has `max_voltage` and no polygons exist yet.
+	// - z8+: filter on `voltage1` (= max_voltage on power-line, absent on power-polygon) so
+	//   line rules never stroke substation polygons.
+	...VOLTAGE_TIERS.filter((tier) => tier.josmMinZoom < 8).flatMap((tier) =>
 		tier.voltages.map((volts) => ({
-			id: `power_line_${volts}`,
+			id: `power_line_low_${volts}`,
 			type: 'line',
 			source: 'power',
 			'source-layer': 'power-line',
 			minzoom: tier.josmMinZoom,
+			maxzoom: 8,
 			filter: ['==', 'max_voltage', volts],
 			layout: { 'line-cap': 'round' },
 			paint: {
@@ -137,8 +180,24 @@ const layers: Record<string, unknown>[] = [
 			}
 		}))
 	),
+	...VOLTAGE_TIERS.flatMap((tier) =>
+		tier.voltages.map((volts) => ({
+			id: `power_line_${volts}`,
+			type: 'line',
+			source: 'power',
+			'source-layer': 'power-line',
+			minzoom: Math.max(8, tier.josmMinZoom),
+			filter: ['==', 'voltage1', volts],
+			layout: { 'line-cap': 'round' },
+			paint: {
+				'line-color': tier.color,
+				'line-width': tier.josmWidth,
+				'line-opacity': 1
+			}
+		}))
+	),
 
-	// 4. HVDC, underground/cable, construction, disused, busbar/bay overlays
+	// 5. HVDC, underground/cable, construction, disused, busbar/bay overlays
 	{
 		id: 'power_line_hvdc',
 		type: 'line',
@@ -250,56 +309,23 @@ const layers: Record<string, unknown>[] = [
 		}
 	},
 
-	// 5. Substation points (z5-z12; polygons take over at z11+)
-	{
-		id: 'power_substation_pt',
+	// 6. Substation points (z5-z11; polygons take over at z11+)
+	...substationVoltageEntries.map(({ suffix, value, color }) => ({
+		id: `power_substation_pt_${suffix}`,
 		type: 'circle',
 		source: 'power',
 		'source-layer': 'power-point',
 		minzoom: 5,
 		maxzoom: 12,
-		filter: ['==', 'kind', 'substation'],
+		filter: ['==', 'substation_voltage', value],
 		paint: {
-			'circle-color': '#ef4444',
+			'circle-color': color,
 			'circle-opacity': 0.9,
 			'circle-radius': 4,
 			'circle-stroke-color': '#ffffff',
 			'circle-stroke-width': 1
 		}
-	},
-
-	// 6. Sprite icons (equipment, plants, generators)
-	// Note: JOSM's Layers.java requires a `paint` object or it discards the symbol layer entirely.
-	...EQUIPMENT_KINDS.map(({ kind, minzoom }) => ({
-		id: `power_equipment_${kind}`,
-		type: 'symbol',
-		source: 'power',
-		'source-layer': 'power-point',
-		minzoom,
-		filter: ['==', 'kind', kind],
-		layout: { 'icon-image': '{kind}' },
-		paint: { 'icon-opacity': 1 }
 	})),
-	{
-		id: 'power_plant_icon',
-		type: 'symbol',
-		source: 'power',
-		'source-layer': 'power-point',
-		minzoom: 6,
-		filter: ['==', 'kind', 'plant'],
-		layout: { 'icon-image': '{fuel}' },
-		paint: { 'icon-opacity': 1 }
-	},
-	{
-		id: 'power_generator_icon',
-		type: 'symbol',
-		source: 'power',
-		'source-layer': 'power-point',
-		minzoom: 12,
-		filter: ['==', 'kind', 'generator'],
-		layout: { 'icon-image': '{fuel}_gen' },
-		paint: { 'icon-opacity': 1 }
-	},
 
 	// 7. Labels
 	{
@@ -351,11 +377,8 @@ const layers: Record<string, unknown>[] = [
 
 const style = {
 	version: 8,
-	// JOSM saves unpacked sprite PNGs under `images/<name>/` but Layers.java looks them up under
-	// `<id>/`, so `name` and `id` MUST match for sprite icons to resolve.
 	name: 'ohmsm_power_overlay',
 	id: 'ohmsm_power_overlay',
-	sprite: spriteUrl,
 	sources: {
 		power: {
 			type: 'vector',
@@ -370,6 +393,4 @@ const style = {
 
 mkdirSync(dirname(outPath), { recursive: true });
 writeFileSync(outPath, `${JSON.stringify(style, null, 2)}\n`, 'utf8');
-console.log(
-	`Generated ${outPath} (${layers.length} layers, tiles=${tilesUrl}, sprite=${spriteUrl})`
-);
+console.log(`Generated ${outPath} (${layers.length} layers, tiles=${tilesUrl})`);

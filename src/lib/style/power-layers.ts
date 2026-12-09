@@ -247,9 +247,7 @@ export const CLICKABLE_LAYER_IDS = [
 	'line_minor',
 	'line_minor_cable',
 	'generator_polygon',
-	'substation_outline',
 	'substation_fill',
-	'plant_outline',
 	'plant_fill'
 ];
 
@@ -312,12 +310,16 @@ export function buildPowerLayers({
 			id: 'substation_outline',
 			type: 'line',
 			source: 'power',
-			'source-layer': 'power-polygon',
+			'source-layer': 'power-polygon-outline',
 			minzoom: 11,
-			filter: ['==', ['get', 'kind'], 'substation'],
+			filter: ['==', ['get', 'outline_kind'], 'substation'],
 			layout: { visibility: visibility.substations ? 'visible' : 'none' },
 			paint: {
-				'line-color': voltageColorExpression('max_voltage', isDarkBg) as ExpressionSpecification,
+				'line-color': voltageColorExpression(
+					'outline_max_voltage',
+					isDarkBg,
+					'outline_is_dc'
+				) as ExpressionSpecification,
 				'line-width': ['interpolate', ['linear'], ['zoom'], 11, 1.2, 15, 2.2],
 				'line-opacity': 0.85
 			}
@@ -326,9 +328,9 @@ export function buildPowerLayers({
 			id: 'plant_outline',
 			type: 'line',
 			source: 'power',
-			'source-layer': 'power-polygon',
+			'source-layer': 'power-polygon-outline',
 			minzoom: 11,
-			filter: ['==', ['get', 'kind'], 'plant'],
+			filter: ['==', ['get', 'outline_kind'], 'plant'],
 			layout: { visibility: visibility.plants ? 'visible' : 'none' },
 			paint: {
 				'line-color': isDarkBg ? '#a3a3a3' : '#525252',
