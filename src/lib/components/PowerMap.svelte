@@ -5,8 +5,17 @@ import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
 import { mode } from 'mode-watcher';
 import { onMount } from 'svelte';
 import { config } from '$lib/config.js';
-import { fetchGeoIpView, resolveInitialView, savePersistedView } from '$lib/location.js';
-import { type BasemapId, getBasemapStyle } from '$lib/style/basemaps.js';
+import {
+	fetchGeoIpView,
+	type MapView,
+	parseHash,
+	resolveInitialBasemap,
+	resolveInitialView,
+	savePersistedBasemap,
+	savePersistedView,
+	writeMapHash
+} from '$lib/location.js';
+import { type BasemapId, getBasemapStyle, type ImageryMode } from '$lib/style/basemaps.js';
 import {
 	buildPowerLayers,
 	CLICKABLE_LAYER_IDS,
@@ -16,13 +25,13 @@ import {
 	POWER_LINE_LAYERS
 } from '$lib/style/power-layers.js';
 import FeaturePopup, { type InspectedFeature } from './FeaturePopup.svelte';
-import MapControls, { type ImageryMode } from './MapControls.svelte';
+import MapControls from './MapControls.svelte';
 
 if (typeof window !== 'undefined') {
 	maplibregl.setWorkerUrl(workerUrl);
 }
 
-let imagery = $state<ImageryMode>('map');
+let imagery = $state<ImageryMode>(resolveInitialBasemap());
 let visibility = $state<LayerVisibility>({
 	lines: true,
 	substations: true,
@@ -37,8 +46,8 @@ let mapInstance: maplibregl.Map | undefined;
 let mountedBasemap: BasemapId | undefined;
 
 const basemap = $derived<BasemapId>(
-	imagery === 'satellite'
-		? 'satellite'
+	imagery === 'imagery'
+		? 'imagery'
 		: imagery === 'off'
 			? mode.current === 'light'
 				? 'none-light'
@@ -48,7 +57,7 @@ const basemap = $derived<BasemapId>(
 				: 'dark'
 );
 const isDarkBg = $derived(
-	basemap === 'dark' || basemap === 'satellite' || basemap === 'none-dark'
+	basemap === 'dark' || basemap === 'imagery' || basemap === 'none-dark'
 );
 
 function getAbsoluteTileUrl(): string {
@@ -97,6 +106,16 @@ function attachPowerOverlay(map: maplibregl.Map) {
 	}
 }
 
+function currentMapView(map: maplibregl.Map): MapView {
+	const c = map.getCenter();
+	return {
+		center: [c.lng, c.lat],
+		zoom: map.getZoom(),
+		bearing: map.getBearing(),
+		pitch: map.getPitch()
+	};
+}
+
 onMount(() => {
 	if (!container) return;
 
@@ -112,10 +131,31 @@ onMount(() => {
 		zoom: initial.view.zoom,
 		bearing: initial.view.bearing ?? 0,
 		pitch: initial.view.pitch ?? 0,
-		hash: true,
+		hash: false,
 		attributionControl: false
 	});
 	mapInstance = map;
+
+	if (geoIpApplied) {
+		writeMapHash(initial.view, imagery);
+	}
+
+	const onHashChange = () => {
+		const { view, basemap: fromHash } = parseHash(window.location.hash);
+		if (fromHash && fromHash !== imagery) {
+			imagery = fromHash;
+			savePersistedBasemap(fromHash);
+		}
+		if (view) {
+			map.jumpTo({
+				center: view.center,
+				zoom: view.zoom,
+				bearing: view.bearing ?? 0,
+				pitch: view.pitch ?? 0
+			});
+		}
+	};
+	window.addEventListener('hashchange', onHashChange);
 
 	map.addControl(new maplibregl.NavigationControl(), 'top-right');
 	map.addControl(new maplibregl.ScaleControl(), 'bottom-left');
@@ -130,8 +170,9 @@ onMount(() => {
 
 	map.on('moveend', () => {
 		if (!geoIpApplied && !userInteracted) return;
-		const c = map.getCenter();
-		savePersistedView({ center: [c.lng, c.lat], zoom: map.getZoom() });
+		const view = currentMapView(map);
+		writeMapHash(view, imagery);
+		savePersistedView(view);
 	});
 
 	map.on('mousemove', (e: maplibregl.MapMouseEvent) => {
@@ -187,6 +228,7 @@ onMount(() => {
 	}
 
 	return () => {
+		window.removeEventListener('hashchange', onHashChange);
 		map.remove();
 		mapInstance = undefined;
 	};
@@ -248,6 +290,14 @@ $effect(() => {
 	}
 });
 
+function handleImageryChange(next: ImageryMode) {
+	imagery = next;
+	savePersistedBasemap(next);
+	if (mapInstance) {
+		writeMapHash(currentMapView(mapInstance), next);
+	}
+}
+
 function toggleLayer(key: keyof LayerVisibility) {
 	visibility[key] = !visibility[key];
 }
@@ -263,7 +313,7 @@ function toggleLayer(key: keyof LayerVisibility) {
 			{isDarkBg}
 			{visibility}
 			{highlightGridId}
-			onImageryChange={(m) => (imagery = m)}
+			onImageryChange={handleImageryChange}
 			onVisibilityChange={toggleLayer}
 			onClearGridHighlight={() => (highlightGridId = null)}
 		/>
@@ -290,7 +340,7 @@ function toggleLayer(key: keyof LayerVisibility) {
 			rel="noopener noreferrer"
 			class="hover:underline">© OpenStreetMap contributors</a
 		>
-		{#if imagery === 'satellite'}
+		{#if imagery === 'imagery'}
 			·
 			<a
 				href="https://goto.arcgisonline.com/maps/World_Imagery"
@@ -298,7 +348,7 @@ function toggleLayer(key: keyof LayerVisibility) {
 				rel="noopener noreferrer"
 				class="hover:underline">© Esri</a
 			>
-		{:else if imagery === 'map'}
+		{:else if imagery === 'streets'}
 			·
 			<a
 				href="https://openfreemap.org/"

@@ -1,7 +1,8 @@
 import type { StyleSpecification } from 'maplibre-gl';
 import { config } from '$lib/config.js';
 
-export type BasemapId = 'light' | 'dark' | 'satellite' | 'none-light' | 'none-dark';
+export type ImageryMode = 'streets' | 'imagery' | 'off';
+export type BasemapId = 'light' | 'dark' | 'imagery' | 'none-light' | 'none-dark';
 
 export const OPENFREEMAP_STYLES: Record<'light' | 'dark', string> = {
 	light: 'https://tiles.openfreemap.org/styles/positron',
@@ -49,7 +50,7 @@ export function satelliteStyleSpec(): StyleSpecification {
 }
 
 export function getBasemapStyle(basemap: BasemapId): string | StyleSpecification {
-	if (basemap === 'satellite') {
+	if (basemap === 'imagery') {
 		return satelliteStyleSpec();
 	}
 	if (basemap === 'none-dark') {
