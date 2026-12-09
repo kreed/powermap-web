@@ -1,0 +1,629 @@
+<script lang="ts">
+import { GripVertical } from '@lucide/svelte';
+import * as maplibregl from 'maplibre-gl';
+import 'maplibre-gl/dist/maplibre-gl.css';
+import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
+import { mode } from 'mode-watcher';
+import { Protocol } from 'pmtiles';
+import { onMount, untrack } from 'svelte';
+import { config } from '$lib/config.js';
+import {
+	fetchGeoIpView,
+	type MapView,
+	parseHash,
+	resolveInitialBasemap,
+	resolveInitialView,
+	savePersistedBasemap,
+	savePersistedView,
+	writeMapHash
+} from '$lib/location.js';
+import { type BasemapId, getBasemapStyle, type ImageryMode } from '$lib/style/basemaps.js';
+import {
+	buildHistoryLayers,
+	HISTORY_MIN_TS,
+	HISTORY_SOURCE_ID,
+	updateHistoryTimestamp,
+	updateHistoryVisibility
+} from '$lib/style/history-layers.js';
+import {
+	buildPowerLayers,
+	type LayerVisibility,
+	POWER_LINE_LAYERS
+} from '$lib/style/power-layers.js';
+import HistoryBar from './HistoryBar.svelte';
+import MapControls from './MapControls.svelte';
+
+let protocolRegistered = false;
+function ensurePmtilesProtocol() {
+	if (typeof window === 'undefined' || protocolRegistered) return;
+	maplibregl.setWorkerUrl(workerUrl);
+	const pmtilesProtocol = new Protocol();
+	maplibregl.addProtocol('pmtiles', pmtilesProtocol.tile);
+	protocolRegistered = true;
+}
+
+const nowTs = Math.floor(Date.now() / 1000);
+const defaultSplitLeftTs = Math.floor(Date.UTC(2015, 0, 1) / 1000);
+
+let imagery = $state<ImageryMode>(resolveInitialBasemap());
+let splitView = $state(false);
+let archiveStatus = $state<'loading' | 'ready' | 'missing'>('loading');
+let leftTs = $state<number | null>(HISTORY_MIN_TS);
+let rightTs = $state<number | null>(null); // null = Live tiles
+let splitPercent = $state(50);
+
+let visibility = $state<LayerVisibility>({
+	lines: true,
+	substations: true,
+	plants: true,
+	equipment: true
+});
+
+let wrapperEl: HTMLDivElement | undefined;
+let container: HTMLDivElement | undefined;
+let compareContainer = $state<HTMLDivElement | undefined>(undefined);
+let mapInstance: maplibregl.Map | undefined;
+let compareMapInstance: maplibregl.Map | undefined;
+let mainStyleLoaded = false;
+let compareStyleLoaded = false;
+let mountedBasemap: BasemapId | undefined;
+let mountedCompareBasemap: BasemapId | undefined;
+
+const basemap = $derived<BasemapId>(
+	imagery === 'imagery'
+		? 'imagery'
+		: imagery === 'off'
+			? mode.current === 'light'
+				? 'none-light'
+				: 'none-dark'
+			: mode.current === 'light'
+				? 'light'
+				: 'dark'
+);
+const isDarkBg = $derived(
+	basemap === 'dark' || basemap === 'imagery' || basemap === 'none-dark'
+);
+
+// Primary (base) map shows leftTs when unsplit, or rightTs (right half) when split
+const mainTs = $derived<number | null>(splitView ? rightTs : leftTs);
+const mainIsLive = $derived(mainTs === null);
+const leftIsLive = $derived(leftTs === null);
+const anyLive = $derived(leftIsLive || (splitView && rightTs === null));
+
+function toAbsoluteUrl(path: string): string {
+	if (path.startsWith('http://') || path.startsWith('https://')) {
+		return path;
+	}
+	if (typeof window !== 'undefined') {
+		return `${window.location.origin}${path}`;
+	}
+	return path;
+}
+
+function registerPowerSprite(map: maplibregl.Map) {
+	const spriteUrl = `${window.location.origin}/sprites/power`;
+	const mapWithSprite = map as maplibregl.Map & {
+		addSprite?: (id: string, url: string) => void;
+	};
+	if (typeof mapWithSprite.addSprite === 'function') {
+		try {
+			mapWithSprite.addSprite('power', spriteUrl);
+		} catch {
+			// Sprite already registered on this style
+		}
+	}
+}
+
+function ensureLiveOverlay(map: maplibregl.Map, showLive: boolean) {
+	if (!map.getSource('power')) {
+		map.addSource('power', {
+			type: 'vector',
+			tiles: [toAbsoluteUrl(config.tilesUrl)],
+			minzoom: 0,
+			maxzoom: 14
+		});
+	}
+	const liveVis: LayerVisibility = showLive
+		? visibility
+		: { lines: false, substations: false, plants: false, equipment: false };
+	for (const layer of buildPowerLayers({
+		visibility: liveVis,
+		isDarkBg,
+		highlightGridId: null
+	})) {
+		if (!map.getLayer(layer.id)) {
+			map.addLayer(layer);
+		}
+	}
+}
+
+function attachHistoryOverlay(map: maplibregl.Map, ts: number, visible: boolean) {
+	if (archiveStatus !== 'ready') return;
+	if (!map.getSource(HISTORY_SOURCE_ID)) {
+		map.addSource(HISTORY_SOURCE_ID, {
+			type: 'vector',
+			url: `pmtiles://${toAbsoluteUrl(config.historyUrl)}`
+		});
+	}
+	const layers = buildHistoryLayers({
+		visibility,
+		isDarkBg,
+		timestamp: ts,
+		visible
+	});
+	for (const layer of layers) {
+		if (!map.getLayer(layer.id)) {
+			map.addLayer(layer);
+		}
+	}
+}
+
+function syncLiveLayerVisibility(map: maplibregl.Map, showLive: boolean, vis: LayerVisibility) {
+	if (!map.getSource('power')) return;
+	const setVis = (id: string, visible: boolean) => {
+		if (map.getLayer(id)) {
+			map.setLayoutProperty(id, 'visibility', visible ? 'visible' : 'none');
+		}
+	};
+
+	const { lines, substations, plants, equipment } = vis;
+	for (const layer of POWER_LINE_LAYERS) {
+		setVis(layer.id, showLive && lines);
+	}
+	setVis('line_construction', showLive && lines);
+	setVis('line_label', showLive && lines);
+	setVis('substation_fill', showLive && substations);
+	setVis('substation_outline', showLive && substations);
+	setVis('substation_point', showLive && substations);
+	setVis('substation_label', showLive && substations);
+	setVis('plant_fill', showLive && plants);
+	setVis('plant_outline', showLive && plants);
+	setVis('plant_label', showLive && plants);
+	setVis('plant_label_minor', showLive && plants);
+	setVis('generator_label', showLive && plants);
+	setVis('generator_polygon', showLive && plants);
+	setVis('equipment_symbols', showLive && equipment);
+}
+
+function attachMapOverlays(map: maplibregl.Map, ts: number | null) {
+	map.setProjection({ type: 'globe' });
+	registerPowerSprite(map);
+	if (ts === null) {
+		ensureLiveOverlay(map, true);
+	}
+	attachHistoryOverlay(map, ts ?? nowTs, ts !== null);
+}
+
+function syncMapModeAndVisibility(
+	map: maplibregl.Map | undefined,
+	styleLoaded: boolean,
+	isLive: boolean,
+	fallbackTs: number,
+	vis: LayerVisibility
+) {
+	if (!map || !styleLoaded) return;
+	if (isLive && !map.getSource('power')) {
+		ensureLiveOverlay(map, true);
+	}
+	if (!isLive && archiveStatus === 'ready' && !map.getSource(HISTORY_SOURCE_ID)) {
+		attachHistoryOverlay(map, fallbackTs, true);
+	}
+	syncLiveLayerVisibility(map, isLive, vis);
+	if (map.getSource(HISTORY_SOURCE_ID)) {
+		updateHistoryVisibility(map, vis, !isLive);
+	}
+}
+
+function formatBadgeDate(ts: number): string {
+	return new Date(ts * 1000).toLocaleDateString('en-US', {
+		month: 'short',
+		year: 'numeric',
+		timeZone: 'UTC'
+	});
+}
+
+function currentMapView(map: maplibregl.Map): MapView {
+	const c = map.getCenter();
+	return {
+		center: [c.lng, c.lat],
+		zoom: map.getZoom(),
+		bearing: map.getBearing(),
+		pitch: map.getPitch()
+	};
+}
+
+function handleSplitViewChange(nextSplit: boolean) {
+	if (nextSplit && !splitView) {
+		const sameDate =
+			(leftTs === null && rightTs === null) ||
+			(leftTs !== null && rightTs !== null && Math.abs(leftTs - rightTs) < 86_400 * 30);
+		if (sameDate) {
+			if (leftTs === null || leftTs > (HISTORY_MIN_TS + nowTs) / 2) {
+				rightTs = leftTs;
+				leftTs = defaultSplitLeftTs;
+			} else {
+				rightTs = null;
+			}
+		}
+	}
+	splitView = nextSplit;
+}
+
+onMount(() => {
+	if (!container) return;
+	ensurePmtilesProtocol();
+
+	void fetch(toAbsoluteUrl(config.historyUrl), { method: 'HEAD' })
+		.then((res) => {
+			archiveStatus = res.ok ? 'ready' : 'missing';
+			if (res.ok && mapInstance && mainStyleLoaded) {
+				attachHistoryOverlay(mapInstance, mainTs ?? nowTs, mainTs !== null);
+			}
+		})
+		.catch(() => {
+			archiveStatus = 'missing';
+		});
+
+	const initial = resolveInitialView();
+	let geoIpApplied = !initial.needsGeoIp;
+	let userInteracted = false;
+
+	mountedBasemap = basemap;
+	const map = new maplibregl.Map({
+		container,
+		style: getBasemapStyle(mountedBasemap),
+		center: initial.view.center,
+		zoom: initial.view.zoom,
+		bearing: initial.view.bearing ?? 0,
+		pitch: initial.view.pitch ?? 0,
+		hash: false,
+		attributionControl: false
+	});
+	mapInstance = map;
+
+	if (geoIpApplied) {
+		writeMapHash(initial.view, imagery);
+	}
+
+	const onHashChange = () => {
+		const { view, basemap: fromHash } = parseHash(window.location.hash);
+		if (fromHash && fromHash !== imagery) {
+			imagery = fromHash;
+			savePersistedBasemap(fromHash);
+		}
+		if (view) {
+			map.jumpTo({
+				center: view.center,
+				zoom: view.zoom,
+				bearing: view.bearing ?? 0,
+				pitch: view.pitch ?? 0
+			});
+		}
+	};
+	window.addEventListener('hashchange', onHashChange);
+
+	map.addControl(new maplibregl.NavigationControl(), 'top-right');
+	map.addControl(new maplibregl.ScaleControl(), 'bottom-left');
+
+	map.on('style.load', () => {
+		mainStyleLoaded = true;
+		attachMapOverlays(map, mainTs);
+	});
+
+	map.on('movestart', (e: maplibregl.MapLibreEvent & { originalEvent?: Event }) => {
+		if (e.originalEvent) {
+			userInteracted = true;
+		}
+	});
+
+	map.on('moveend', () => {
+		if (!geoIpApplied && !userInteracted) return;
+		const view = currentMapView(map);
+		writeMapHash(view, imagery);
+		savePersistedView(view);
+	});
+
+	if (!geoIpApplied) {
+		void fetchGeoIpView().then((geo) => {
+			geoIpApplied = true;
+			if (geo && !userInteracted) {
+				map.jumpTo({ center: geo.center, zoom: geo.zoom });
+			}
+		});
+	}
+
+	return () => {
+		window.removeEventListener('hashchange', onHashChange);
+		map.remove();
+		mapInstance = undefined;
+		mainStyleLoaded = false;
+	};
+});
+
+// Mount / tear down the synced Left map when toggling Split View
+$effect(() => {
+	if (!splitView || archiveStatus !== 'ready' || !compareContainer || !mapInstance) {
+		return;
+	}
+
+	const main = mapInstance;
+	const initialBasemap = untrack(() => basemap);
+	mountedCompareBasemap = initialBasemap;
+	compareStyleLoaded = false;
+	const leftMap = new maplibregl.Map({
+		container: compareContainer,
+		style: getBasemapStyle(initialBasemap),
+		center: main.getCenter(),
+		zoom: main.getZoom(),
+		bearing: main.getBearing(),
+		pitch: main.getPitch(),
+		attributionControl: false
+	});
+	compareMapInstance = leftMap;
+
+	leftMap.addControl(new maplibregl.ScaleControl(), 'bottom-left');
+	leftMap.on('style.load', () => {
+		compareStyleLoaded = true;
+		attachMapOverlays(leftMap, leftTs);
+	});
+
+	let syncing = false;
+	const syncMainToLeft = () => {
+		if (syncing) return;
+		syncing = true;
+		leftMap.jumpTo({
+			center: main.getCenter(),
+			zoom: main.getZoom(),
+			bearing: main.getBearing(),
+			pitch: main.getPitch()
+		});
+		syncing = false;
+	};
+	const syncLeftToMain = () => {
+		if (syncing) return;
+		syncing = true;
+		main.jumpTo({
+			center: leftMap.getCenter(),
+			zoom: leftMap.getZoom(),
+			bearing: leftMap.getBearing(),
+			pitch: leftMap.getPitch()
+		});
+		syncing = false;
+	};
+
+	main.on('move', syncMainToLeft);
+	leftMap.on('move', syncLeftToMain);
+
+	return () => {
+		main.off('move', syncMainToLeft);
+		leftMap.off('move', syncLeftToMain);
+		leftMap.remove();
+		compareMapInstance = undefined;
+		compareStyleLoaded = false;
+		mountedCompareBasemap = undefined;
+	};
+});
+
+// Switch basemap style when theme or imagery changes
+$effect(() => {
+	const next = basemap;
+	if (mapInstance && next !== mountedBasemap) {
+		mountedBasemap = next;
+		mainStyleLoaded = false;
+		mapInstance.setStyle(getBasemapStyle(next));
+	}
+	if (compareMapInstance && next !== mountedCompareBasemap) {
+		mountedCompareBasemap = next;
+		compareStyleLoaded = false;
+		compareMapInstance.setStyle(getBasemapStyle(next));
+	}
+});
+
+// Sync Live vs History mode and layer visibility (only runs on mode/toggle changes)
+$effect(() => {
+	const vis = { ...visibility };
+	const _status = archiveStatus;
+	void _status;
+	syncMapModeAndVisibility(
+		mapInstance,
+		mainStyleLoaded,
+		mainIsLive,
+		untrack(() => mainTs) ?? nowTs,
+		vis
+	);
+	syncMapModeAndVisibility(
+		compareMapInstance,
+		compareStyleLoaded,
+		leftIsLive,
+		untrack(() => leftTs) ?? nowTs,
+		vis
+	);
+});
+
+// 60fps GPU-only filter update for primary map
+$effect(() => {
+	const ts = mainTs;
+	if (ts === null || !mapInstance?.getSource(HISTORY_SOURCE_ID)) return;
+	updateHistoryTimestamp(mapInstance, ts);
+});
+
+// 60fps GPU-only filter update for left split map
+$effect(() => {
+	const ts = leftTs;
+	if (ts === null || !compareMapInstance?.getSource(HISTORY_SOURCE_ID)) return;
+	updateHistoryTimestamp(compareMapInstance, ts);
+});
+
+function handleImageryChange(next: ImageryMode) {
+	imagery = next;
+	savePersistedBasemap(next);
+	if (mapInstance) {
+		writeMapHash(currentMapView(mapInstance), next);
+	}
+}
+
+function toggleLayer(key: keyof LayerVisibility) {
+	visibility[key] = !visibility[key];
+}
+
+let draggingSplit = $state(false);
+
+function updateSplitFromPointer(clientX: number) {
+	if (!wrapperEl) return;
+	const rect = wrapperEl.getBoundingClientRect();
+	const pct = ((clientX - rect.left) / rect.width) * 100;
+	splitPercent = Math.max(5, Math.min(95, pct));
+}
+
+function onDividerPointerDown(e: PointerEvent) {
+	draggingSplit = true;
+	(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+	updateSplitFromPointer(e.clientX);
+}
+
+function onDividerPointerMove(e: PointerEvent) {
+	if (!draggingSplit) return;
+	updateSplitFromPointer(e.clientX);
+}
+
+function onDividerPointerUp() {
+	draggingSplit = false;
+}
+</script>
+
+<div bind:this={wrapperEl} class="relative h-full w-full overflow-hidden">
+	<!-- Primary Map (full view when unsplit, right half when split) -->
+	<div bind:this={container} class="h-full w-full"></div>
+
+	<!-- Synced Left Map Overlay (wrapper keeps absolute positioning since .maplibregl-map forces position: relative) -->
+	{#if splitView && archiveStatus === 'ready'}
+		<div
+			class="absolute inset-0 z-5 h-full w-full"
+			style="clip-path: inset(0 {100 - splitPercent}% 0 0)"
+		>
+			<div bind:this={compareContainer} class="h-full w-full"></div>
+		</div>
+
+		<!-- Draggable vertical split divider -->
+		<div
+			role="slider"
+			tabindex="0"
+			aria-label="Split view position"
+			aria-valuemin={5}
+			aria-valuemax={95}
+			aria-valuenow={Math.round(splitPercent)}
+			onpointerdown={onDividerPointerDown}
+			onpointermove={onDividerPointerMove}
+			onpointerup={onDividerPointerUp}
+			onpointercancel={onDividerPointerUp}
+			onkeydown={(e) => {
+				if (e.key === 'ArrowLeft') splitPercent = Math.max(5, splitPercent - 2);
+				if (e.key === 'ArrowRight') splitPercent = Math.min(95, splitPercent + 2);
+			}}
+			style="left: {splitPercent}%"
+			class="absolute top-0 bottom-0 z-10 w-6 -translate-x-1/2 cursor-ew-resize touch-none select-none"
+		>
+			<div class="mx-auto h-full w-0.5 bg-amber-400 shadow-[0_0_8px_rgba(0,0,0,0.6)]"></div>
+			<div
+				class="absolute top-1/2 left-1/2 flex h-9 w-6 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border border-neutral-300 bg-white/95 text-neutral-700 shadow-md dark:border-neutral-700 dark:bg-neutral-900/95 dark:text-neutral-200"
+			>
+				<GripVertical class="h-4 w-4" />
+			</div>
+			<div
+				class="pointer-events-none absolute top-3 right-5 whitespace-nowrap rounded-md border border-neutral-200/90 bg-white/90 px-2 py-0.5 font-mono text-[11px] font-semibold shadow-sm backdrop-blur-sm dark:border-neutral-800 dark:bg-neutral-950/90"
+			>
+				{#if leftTs === null}
+					<span class="inline-flex items-center gap-1.5 text-emerald-600 dark:text-emerald-400">
+						<span class="h-1.5 w-1.5 rounded-full bg-emerald-500 dark:bg-emerald-400"></span>
+						Today
+					</span>
+				{:else}
+					<span class="text-neutral-900 dark:text-neutral-100">{formatBadgeDate(leftTs)}</span>
+				{/if}
+			</div>
+			<div
+				class="pointer-events-none absolute top-3 left-5 whitespace-nowrap rounded-md border border-neutral-200/90 bg-white/90 px-2 py-0.5 font-mono text-[11px] font-semibold shadow-sm backdrop-blur-sm dark:border-neutral-800 dark:bg-neutral-950/90"
+			>
+				{#if rightTs === null}
+					<span class="inline-flex items-center gap-1.5 text-emerald-600 dark:text-emerald-400">
+						<span class="h-1.5 w-1.5 rounded-full bg-emerald-500 dark:bg-emerald-400"></span>
+						Today
+					</span>
+				{:else}
+					<span class="text-neutral-900 dark:text-neutral-100">{formatBadgeDate(rightTs)}</span>
+				{/if}
+			</div>
+		</div>
+	{/if}
+
+	<!-- Floating Map Controls -->
+	<div class="pointer-events-none absolute top-3 left-3 z-20 flex flex-col gap-2">
+		<MapControls
+			{imagery}
+			{isDarkBg}
+			{visibility}
+			highlightGridId={null}
+			showEquipmentToggle={anyLive}
+			onImageryChange={handleImageryChange}
+			onVisibilityChange={toggleLayer}
+			onClearGridHighlight={() => {}}
+		/>
+	</div>
+
+	<!-- Time-lapse & Split View Playback Bar -->
+	{#if archiveStatus === 'ready'}
+		<div class="pointer-events-none absolute bottom-7 left-1/2 z-20 -translate-x-1/2">
+			<HistoryBar
+				{splitView}
+				{leftTs}
+				{rightTs}
+				maxTs={nowTs}
+				onSplitViewChange={handleSplitViewChange}
+				onLeftTsChange={(ts) => (leftTs = ts)}
+				onRightTsChange={(ts) => (rightTs = ts)}
+			/>
+		</div>
+	{:else if archiveStatus === 'missing'}
+		<div
+			class="pointer-events-auto absolute bottom-7 left-1/2 z-20 -translate-x-1/2 rounded-xl border border-amber-500/40 bg-white/95 px-4 py-2.5 text-xs text-neutral-800 shadow-lg backdrop-blur-md dark:bg-neutral-950/95 dark:text-neutral-200"
+		>
+			Historical archive (<code class="font-mono">/tiles/history.pmtiles</code>) is not yet available.
+		</div>
+	{/if}
+
+	<!-- OSM.org-style non-collapsible bottom-right attribution -->
+	<div
+		class="absolute right-0 bottom-0 z-20 border-t border-l border-neutral-300/80 bg-white/85 px-2 py-0.5 text-[11px] leading-tight text-neutral-700 backdrop-blur-xs dark:border-neutral-800 dark:bg-neutral-950/85 dark:text-neutral-300"
+	>
+		<a
+			href="https://www.openstreetmap.org/copyright"
+			target="_blank"
+			rel="noopener noreferrer"
+			class="hover:underline">© OpenStreetMap contributors</a
+		>
+		{#if imagery === 'imagery'}
+			·
+			<a
+				href="https://goto.arcgisonline.com/maps/World_Imagery"
+				target="_blank"
+				rel="noopener noreferrer"
+				class="hover:underline">© Esri</a
+			>
+		{:else if imagery === 'streets'}
+			·
+			<a
+				href="https://openfreemap.org/"
+				target="_blank"
+				rel="noopener noreferrer"
+				class="hover:underline">OpenFreeMap</a
+			>
+			·
+			<a
+				href="https://openmaptiles.org/"
+				target="_blank"
+				rel="noopener noreferrer"
+				class="hover:underline">© OpenMapTiles</a
+			>
+		{/if}
+	</div>
+</div>
