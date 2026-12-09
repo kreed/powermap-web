@@ -177,10 +177,11 @@ export const POWER_LINE_LAYERS: LineLayerSpec[] = [
 
 export function lineColorPaint(
 	voltageProperty: string | string[] | undefined,
-	highlightGridId: string | null
+	highlightGridId: string | null,
+	isDarkBg = false
 ): ExpressionSpecification | string {
 	const base = voltageProperty
-		? (voltageColorExpression(voltageProperty) as ExpressionSpecification)
+		? (voltageColorExpression(voltageProperty, isDarkBg) as ExpressionSpecification)
 		: MISSING_VOLTAGE_COLOR;
 
 	if (!highlightGridId) {
@@ -289,7 +290,7 @@ export function buildPowerLayers({
 			filter: ['==', ['get', 'kind'], 'substation'],
 			layout: { visibility: visibility.substations ? 'visible' : 'none' },
 			paint: {
-				'fill-color': voltageColorExpression('max_voltage') as ExpressionSpecification,
+				'fill-color': voltageColorExpression('max_voltage', isDarkBg) as ExpressionSpecification,
 				'fill-opacity': 0.22
 			}
 		},
@@ -316,7 +317,7 @@ export function buildPowerLayers({
 			filter: ['==', ['get', 'kind'], 'substation'],
 			layout: { visibility: visibility.substations ? 'visible' : 'none' },
 			paint: {
-				'line-color': voltageColorExpression('max_voltage') as ExpressionSpecification,
+				'line-color': voltageColorExpression('max_voltage', isDarkBg) as ExpressionSpecification,
 				'line-width': ['interpolate', ['linear'], ['zoom'], 11, 1.2, 15, 2.2],
 				'line-opacity': 0.85
 			}
@@ -350,7 +351,7 @@ export function buildPowerLayers({
 				visibility: visibility.lines ? 'visible' : 'none'
 			},
 			paint: {
-				'line-color': lineColorPaint(layer.voltageProperty, highlightGridId),
+				'line-color': lineColorPaint(layer.voltageProperty, highlightGridId, isDarkBg),
 				'line-width': layer.width ?? 2,
 				'line-opacity': lineOpacityPaint(highlightGridId),
 				...(layer.offset !== undefined ? { 'line-offset': layer.offset } : {}),
@@ -385,7 +386,7 @@ export function buildPowerLayers({
 			filter: ['==', ['get', 'kind'], 'substation'],
 			layout: { visibility: visibility.substations ? 'visible' : 'none' },
 			paint: {
-				'circle-color': voltageColorExpression('max_voltage') as ExpressionSpecification,
+				'circle-color': voltageColorExpression('max_voltage', isDarkBg) as ExpressionSpecification,
 				'circle-stroke-color': isDarkBg ? '#09090b' : '#ffffff',
 				'circle-stroke-width': ['interpolate', ['linear'], ['zoom'], 5, 0.5, 12, 2],
 				'circle-radius': ['interpolate', ['linear'], ['zoom'], 5, 2, 12, 6]

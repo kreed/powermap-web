@@ -239,7 +239,11 @@ $effect(() => {
 	const opacity = lineOpacityPaint(gridId);
 	for (const layer of POWER_LINE_LAYERS) {
 		if (!map.getLayer(layer.id)) continue;
-		map.setPaintProperty(layer.id, 'line-color', lineColorPaint(layer.voltageProperty, gridId));
+		map.setPaintProperty(
+			layer.id,
+			'line-color',
+			lineColorPaint(layer.voltageProperty, gridId, isDarkBg)
+		);
 		map.setPaintProperty(layer.id, 'line-opacity', opacity);
 	}
 });
@@ -256,6 +260,7 @@ function toggleLayer(key: keyof LayerVisibility) {
 	<div class="pointer-events-none absolute top-3 left-3 z-10 flex flex-col gap-2">
 		<MapControls
 			{imagery}
+			{isDarkBg}
 			{visibility}
 			{highlightGridId}
 			onImageryChange={(m) => (imagery = m)}
