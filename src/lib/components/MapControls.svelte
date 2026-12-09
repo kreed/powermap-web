@@ -7,13 +7,19 @@ import {
 	Palette,
 	SlidersHorizontal
 } from '@lucide/svelte';
-import { HVDC_COLOR, VOLTAGE_TIERS } from '$lib/style/palette.js';
+import {
+	HVDC_COLORS,
+	MISSING_VOLTAGE_COLOR,
+	VOLTAGE_GROUPS,
+	VOLTAGE_TIERS
+} from '$lib/style/palette.js';
 import type { LayerVisibility } from '$lib/style/power-layers.js';
 
 export type ImageryMode = 'map' | 'satellite' | 'off';
 
 interface Props {
 	imagery: ImageryMode;
+	isDarkBg: boolean;
 	visibility: LayerVisibility;
 	highlightGridId: string | null;
 	onImageryChange: (mode: ImageryMode) => void;
@@ -23,6 +29,7 @@ interface Props {
 
 let {
 	imagery,
+	isDarkBg,
 	visibility,
 	highlightGridId,
 	onImageryChange,
@@ -46,6 +53,23 @@ const toggleItems: { key: keyof LayerVisibility; label: string }[] = [
 	{ key: 'plants', label: 'Plants & generators' },
 	{ key: 'equipment', label: 'Towers & equipment' }
 ];
+
+const legendGroups = $derived(
+	VOLTAGE_GROUPS.map((group) => {
+		const tiers = [...VOLTAGE_TIERS]
+			.reverse()
+			.filter((t) => t.group === group.id)
+			.map((t) => ({ color: t.color, label: t.label, bordered: false }));
+		const hvdcColor = isDarkBg ? HVDC_COLORS.dark : HVDC_COLORS.light;
+		const items =
+			group.id === 'transmission'
+				? [{ color: hvdcColor, label: 'HVDC', bordered: true }, ...tiers]
+				: group.id === 'distribution'
+					? [...tiers, { color: MISSING_VOLTAGE_COLOR, label: '< 20 kV / other', bordered: false }]
+					: tiers;
+		return { id: group.id, label: group.label, items };
+	})
+);
 </script>
 
 <div
@@ -169,15 +193,27 @@ const toggleItems: { key: keyof LayerVisibility; label: string }[] = [
 				</button>
 
 				{#if legendOpen}
-					<div class="mt-2 grid grid-cols-2 gap-x-2 gap-y-1 text-[11px]">
-						<div class="flex items-center gap-1.5">
-							<span class="h-2 w-3.5 rounded-sm" style="background: {HVDC_COLOR}"></span>
-							<span>HVDC</span>
-						</div>
-						{#each [...VOLTAGE_TIERS].reverse() as tier}
-							<div class="flex items-center gap-1.5">
-								<span class="h-2 w-3.5 rounded-sm" style="background: {tier.color}"></span>
-								<span class="truncate">{tier.label}</span>
+					<div class="mt-2 space-y-2.5 text-[11px]">
+						{#each legendGroups as group}
+							<div>
+								<div
+									class="mb-1 text-[10px] font-medium uppercase tracking-wider text-neutral-400 dark:text-neutral-500"
+								>
+									{group.label}
+								</div>
+								<div class="grid grid-cols-2 gap-x-2 gap-y-1">
+									{#each group.items as item}
+										<div class="flex items-center gap-1.5">
+											<span
+												class="h-2 w-3.5 shrink-0 rounded-sm {item.bordered
+													? 'border border-neutral-400/60 dark:border-neutral-600'
+													: ''}"
+												style="background: {item.color}"
+											></span>
+											<span class="truncate">{item.label}</span>
+										</div>
+									{/each}
+								</div>
 							</div>
 						{/each}
 					</div>
