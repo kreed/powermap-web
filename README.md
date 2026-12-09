@@ -2,9 +2,7 @@
 
 Web frontend for **ΩSM** (`ohmsm`, [ohmsm.org](https://ohmsm.org)), an interactive map of worldwide OpenStreetMap electricity infrastructure (transmission and distribution lines, substations, power plants, generators, towers, poles, and transformers) backed by [`powermap-tiles`](https://github.com/kreed/powermap-tiles).
 
-<!-- TODO: add screenshot once deployed
-![powermap screenshot](docs/screenshot.png)
--->
+![ΩSM interactive grid map demo](docs/demo.avif)
 
 ## Architecture
 
