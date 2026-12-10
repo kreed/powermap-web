@@ -119,8 +119,6 @@ function currentMapView(map: maplibregl.Map): MapView {
 	};
 }
 
-const POWER_TILE_ZOOM_RE = /\/tiles\/power\/(\d+)\/\d+\/\d+(?:\.pbf)?(?:\?|$)/;
-
 onMount(() => {
 	if (!container) return;
 
@@ -152,11 +150,8 @@ onMount(() => {
 		hash: false,
 		attributionControl: false,
 		transformRequest: (url, resourceType) => {
-			if (reloadFresh && resourceType === 'Tile') {
-				const match = POWER_TILE_ZOOM_RE.exec(url);
-				if (match && Number(match[1]) >= 6) {
-					return { url, cache: 'reload' };
-				}
+			if (reloadFresh && resourceType === 'Tile' && url.includes('/tiles/power/')) {
+				return { url, cache: 'reload' };
 			}
 			return undefined;
 		}
