@@ -119,8 +119,23 @@ function currentMapView(map: maplibregl.Map): MapView {
 	};
 }
 
+const POWER_TILE_ZOOM_RE = /\/tiles\/power\/(\d+)\/\d+\/\d+(?:\.pbf)?(?:\?|$)/;
+
 onMount(() => {
 	if (!container) return;
+
+	const navEntry = performance.getEntriesByType('navigation')[0] as
+		| PerformanceNavigationTiming
+		| undefined;
+	let reloadFreshTs: number | null = navEntry?.type === 'reload' ? Date.now() : null;
+	let freshTimer: ReturnType<typeof setTimeout> | undefined;
+	const clearReloadFresh = () => {
+		reloadFreshTs = null;
+		if (freshTimer !== undefined) {
+			clearTimeout(freshTimer);
+			freshTimer = undefined;
+		}
+	};
 
 	const initial = resolveInitialView();
 	let geoIpApplied = !initial.needsGeoIp;
@@ -135,7 +150,17 @@ onMount(() => {
 		bearing: initial.view.bearing ?? 0,
 		pitch: initial.view.pitch ?? 0,
 		hash: false,
-		attributionControl: false
+		attributionControl: false,
+		transformRequest: (url, resourceType) => {
+			if (reloadFreshTs !== null && resourceType === 'Tile') {
+				const match = POWER_TILE_ZOOM_RE.exec(url);
+				if (match && Number(match[1]) >= 6) {
+					const sep = url.includes('?') ? '&' : '?';
+					return { url: `${url}${sep}fresh=${reloadFreshTs}` };
+				}
+			}
+			return undefined;
+		}
 	});
 	mapInstance = map;
 
@@ -163,7 +188,13 @@ onMount(() => {
 	map.addControl(new maplibregl.NavigationControl(), 'top-right');
 	map.addControl(new maplibregl.ScaleControl(), 'bottom-left');
 
-	map.on('style.load', () => attachPowerOverlay(map));
+	map.on('style.load', () => {
+		attachPowerOverlay(map);
+		if (reloadFreshTs !== null && freshTimer === undefined) {
+			freshTimer = setTimeout(clearReloadFresh, 5_000);
+			map.once('idle', clearReloadFresh);
+		}
+	});
 
 	map.on('movestart', (e: maplibregl.MapLibreEvent & { originalEvent?: Event }) => {
 		if (e.originalEvent) {
@@ -231,6 +262,7 @@ onMount(() => {
 	}
 
 	return () => {
+		clearReloadFresh();
 		window.removeEventListener('hashchange', onHashChange);
 		map.remove();
 		mapInstance = undefined;
