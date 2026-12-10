@@ -262,7 +262,21 @@ export const CLICKABLE_LAYER_IDS = [
 	'plant_fill'
 ];
 
-const HISTORY_LINE_LAYER_IDS = new Set(['line_cable', 'line_0v', 'line_1v']);
+const HISTORY_LINE_LAYER_SPECS: ReadonlyArray<LineLayerSpec> = [
+	{
+		id: 'line_cable',
+		filter: ['==', ['get', 'kind'], 'cable'],
+		voltageProperty: 'max_voltage',
+		dasharray: [2, 2],
+		width: DEFAULT_LINE_WIDTH
+	},
+	{
+		id: 'line_1v',
+		filter: ['==', ['get', 'kind'], 'line'],
+		voltageProperty: 'max_voltage',
+		width: DEFAULT_LINE_WIDTH
+	}
+];
 
 const LINE_CONSTRUCTION_FILTER: FilterSpecification = ['==', ['get', 'construction'], true];
 const SUBSTATION_POINT_FILTER: FilterSpecification = ['==', ['get', 'kind'], 'substation'];
@@ -300,10 +314,7 @@ const LAYER_CATEGORIES: ReadonlyArray<{ id: string; category: keyof LayerVisibil
 ];
 
 const HISTORY_BASE_FILTERS: ReadonlyArray<{ id: string; filter: FilterSpecification }> = [
-	...POWER_LINE_LAYERS.filter((l) => HISTORY_LINE_LAYER_IDS.has(l.id)).map((l) => ({
-		id: l.id,
-		filter: l.filter
-	})),
+	...HISTORY_LINE_LAYER_SPECS.map((l) => ({ id: l.id, filter: l.filter })),
 	{ id: 'line_construction', filter: LINE_CONSTRUCTION_FILTER },
 	{ id: 'substation_point', filter: SUBSTATION_POINT_FILTER },
 	{ id: 'plant_label', filter: PLANT_LABEL_FILTER },
@@ -430,9 +441,7 @@ export function buildPowerLayers({
 		);
 	}
 
-	const lineSpecs = isHistory
-		? POWER_LINE_LAYERS.filter((l) => HISTORY_LINE_LAYER_IDS.has(l.id))
-		: POWER_LINE_LAYERS;
+	const lineSpecs = isHistory ? HISTORY_LINE_LAYER_SPECS : POWER_LINE_LAYERS;
 
 	for (const layer of lineSpecs) {
 		layers.push({
@@ -443,8 +452,9 @@ export function buildPowerLayers({
 			minzoom: layer.minzoom ?? 0,
 			filter: filter(layer.filter),
 			layout: {
-				'line-join': 'round',
-				'line-cap': 'round',
+				// Avoid expensive round-cap/join triangulation on history layers that re-bucket during playback.
+				'line-join': isHistory ? 'miter' : 'round',
+				'line-cap': isHistory ? 'butt' : 'round',
 				visibility: vis(visibility.lines)
 			},
 			paint: {

@@ -34,6 +34,9 @@ let protocolRegistered = false;
 function ensurePmtilesProtocol() {
 	if (typeof window === 'undefined' || protocolRegistered) return;
 	maplibregl.setWorkerUrl(workerUrl);
+	// MapLibre defaults to 1 worker on non-Safari browsers, serializing tile re-bucketing on 1 core.
+	const cores = navigator.hardwareConcurrency || 4;
+	maplibregl.setWorkerCount(Math.min(Math.max(cores - 2, 2), 6));
 	const pmtilesProtocol = new Protocol();
 	maplibregl.addProtocol('pmtiles', pmtilesProtocol.tile);
 	protocolRegistered = true;
@@ -534,19 +537,20 @@ $effect(() => {
 	);
 });
 
-const MIN_FILTER_INTERVAL_MS = 65;
-const FILTER_BACKPRESSURE_TIMEOUT_MS = 250;
+const MIN_FILTER_INTERVAL_MS = 33;
+const FILTER_BACKPRESSURE_TIMEOUT_MS = 1_000;
 
 /**
- * Coalesces rapid timestamp updates (60fps playback / slider scrubbing) so slow GPUs
- * never accumulate a MapLibre worker re-bucketing backlog while still flushing the
- * exact latest timestamp as soon as the previous frame finishes rendering.
+ * Coalesces rapid timestamp updates (60fps playback / slider scrubbing) with true
+ * worker backpressure: waits until MapLibre's worker pool finishes reloading the
+ * visible history tiles (`isSourceLoaded`) before dispatching the next timestamp.
  */
 function createFilterScheduler(getMap: () => maplibregl.Map | undefined) {
 	let inFlight = false;
 	let lastAppliedMs = 0;
 	let queuedTs: number | null = null;
 	let timer: ReturnType<typeof setTimeout> | undefined;
+	let cleanupWait: (() => void) | undefined;
 
 	const flush = () => {
 		if (timer !== undefined) {
@@ -577,14 +581,39 @@ function createFilterScheduler(getMap: () => maplibregl.Map | undefined) {
 		const finish = () => {
 			if (done) return;
 			done = true;
-			clearTimeout(safety);
+			cleanupWait?.();
+			cleanupWait = undefined;
 			inFlight = false;
 			if (queuedTs !== null) {
 				flush();
 			}
 		};
+		const onSourceData = (e: maplibregl.MapSourceDataEvent) => {
+			if (e.sourceId === HISTORY_SOURCE_ID && map.isSourceLoaded(HISTORY_SOURCE_ID)) {
+				finish();
+			}
+		};
+		const onIdle = () => {
+			if (map.isSourceLoaded(HISTORY_SOURCE_ID)) {
+				finish();
+			}
+		};
+		const onFirstRender = () => {
+			if (map.isSourceLoaded(HISTORY_SOURCE_ID)) {
+				finish();
+			} else {
+				map.on('sourcedata', onSourceData);
+				map.once('idle', onIdle);
+			}
+		};
 		const safety = setTimeout(finish, FILTER_BACKPRESSURE_TIMEOUT_MS);
-		map.once('render', finish);
+		map.once('render', onFirstRender);
+		cleanupWait = () => {
+			clearTimeout(safety);
+			map.off('render', onFirstRender);
+			map.off('sourcedata', onSourceData);
+			map.off('idle', onIdle);
+		};
 	};
 
 	return {
@@ -595,6 +624,8 @@ function createFilterScheduler(getMap: () => maplibregl.Map | undefined) {
 		cancel() {
 			queuedTs = null;
 			inFlight = false;
+			cleanupWait?.();
+			cleanupWait = undefined;
 			if (timer !== undefined) {
 				clearTimeout(timer);
 				timer = undefined;
