@@ -1,3 +1,5 @@
+import type { ImageryMode } from '$lib/style/basemaps.js';
+
 export interface MapView {
 	center: [number, number];
 	zoom: number;
@@ -6,6 +8,8 @@ export interface MapView {
 }
 
 const STORAGE_KEY = 'ohmsm:view';
+const BASEMAP_STORAGE_KEY = 'ohmsm:basemap';
+const VALID_BASEMAPS: ReadonlySet<string> = new Set<ImageryMode>(['streets', 'imagery', 'off']);
 
 /** Global fallback when URL hash, localStorage, and GeoIP are all unavailable. */
 export const FALLBACK_VIEW: MapView = {
@@ -115,14 +119,12 @@ const COUNTRY_VIEWS: Record<string, [number, number, number]> = {
 	VN: [106.5, 16.0, 5.5]
 };
 
-/** Parse a MapLibre URL hash (`#zoom/lat/lng[/bearing[/pitch]]`). */
-export function parseHashView(hash: string): MapView | null {
-	const clean = hash.replace(/^#/, '').trim();
-	if (!clean) return null;
-	const parts = clean.split('/').map(Number);
-	if (parts.length < 3 || parts.some((n) => !Number.isFinite(n))) return null;
+function parseViewParts(parts: string[]): MapView | null {
+	if (parts.length < 3) return null;
+	const nums = parts.map(Number);
+	if (nums.some((n) => !Number.isFinite(n))) return null;
 
-	const [zoom, lat, lng, bearing, pitch] = parts;
+	const [zoom, lat, lng, bearing, pitch] = nums;
 	if (zoom < 0 || zoom > 24 || lat < -90 || lat > 90 || lng < -180 || lng > 180) {
 		return null;
 	}
@@ -131,6 +133,102 @@ export function parseHashView(hash: string): MapView | null {
 	if (bearing !== undefined && Number.isFinite(bearing)) view.bearing = bearing;
 	if (pitch !== undefined && Number.isFinite(pitch)) view.pitch = pitch;
 	return view;
+}
+
+/**
+ * Parse a URL hash in either `#<basemap>/z/lat/lng[/bearing[/pitch]]` or
+ * legacy `#z/lat/lng[/bearing[/pitch]]` format.
+ */
+export function parseHash(hash: string): { view: MapView | null; basemap: ImageryMode | null } {
+	const raw = hash.replace(/^#/, '').trim();
+	if (!raw) return { view: null, basemap: null };
+
+	const parts = raw.split('/');
+	const first = parts[0]?.toLowerCase();
+	if (first && VALID_BASEMAPS.has(first)) {
+		return {
+			basemap: first as ImageryMode,
+			view: parseViewParts(parts.slice(1))
+		};
+	}
+
+	return {
+		basemap: null,
+		view: parseViewParts(parts)
+	};
+}
+
+/** Parse just the viewport from a URL hash. */
+export function parseHashView(hash: string): MapView | null {
+	return parseHash(hash).view;
+}
+
+/** Parse just the basemap mode from a URL hash. */
+export function parseHashBasemap(hash: string): ImageryMode | null {
+	return parseHash(hash).basemap;
+}
+
+/** Format `#<basemap>/z/lat/lng[/bearing[/pitch]]` with zoom-scaled coordinate precision. */
+export function formatMapHash(view: MapView, basemap: ImageryMode): string {
+	const zoom = Math.round(view.zoom * 100) / 100;
+	const precision = Math.max(
+		0,
+		Math.ceil((zoom * Math.LN2 + Math.log(512 / 360 / 0.5)) / Math.LN10)
+	);
+	const m = 10 ** precision;
+	const lng = Math.round(view.center[0] * m) / m;
+	const lat = Math.round(view.center[1] * m) / m;
+	const bearing = view.bearing ? Math.round(view.bearing * 10) / 10 : 0;
+	const pitch = view.pitch ? Math.round(view.pitch) : 0;
+
+	let out = `#${basemap}/${zoom}/${lat}/${lng}`;
+	if (bearing || pitch) out += `/${bearing}`;
+	if (pitch) out += `/${pitch}`;
+	return out;
+}
+
+/** Replace the URL hash with `#<basemap>/z/lat/lng` without adding a history entry. */
+export function writeMapHash(view: MapView, basemap: ImageryMode): void {
+	if (typeof window === 'undefined') return;
+	const nextHash = formatMapHash(view, basemap);
+	if (nextHash === window.location.hash) return;
+	const nextUrl = window.location.href.replace(/(#.*)?$/, nextHash);
+	window.history.replaceState(window.history.state, '', nextUrl);
+}
+
+/** Load the last persisted basemap mode from localStorage. */
+export function loadPersistedBasemap(): ImageryMode | null {
+	if (typeof window === 'undefined') return null;
+	try {
+		const raw = window.localStorage.getItem(BASEMAP_STORAGE_KEY)?.trim().toLowerCase();
+		if (raw && VALID_BASEMAPS.has(raw)) {
+			return raw as ImageryMode;
+		}
+		return null;
+	} catch {
+		return null;
+	}
+}
+
+/** Persist the selected basemap mode to localStorage. */
+export function savePersistedBasemap(mode: ImageryMode): void {
+	if (typeof window === 'undefined') return;
+	try {
+		window.localStorage.setItem(BASEMAP_STORAGE_KEY, mode);
+	} catch {
+		// Ignore storage quota or private-mode errors
+	}
+}
+
+/**
+ * Resolve initial basemap using precedence:
+ * 1. URL hash (`#<basemap>/z/lat/lng`)
+ * 2. Persisted preference (`localStorage`)
+ * 3. Default `'streets'`
+ */
+export function resolveInitialBasemap(): ImageryMode {
+	if (typeof window === 'undefined') return 'streets';
+	return parseHashBasemap(window.location.hash) ?? loadPersistedBasemap() ?? 'streets';
 }
 
 /** Load the last persisted map viewport from localStorage. */

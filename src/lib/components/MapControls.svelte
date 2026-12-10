@@ -7,6 +7,7 @@ import {
 	Palette,
 	SlidersHorizontal
 } from '@lucide/svelte';
+import type { ImageryMode } from '$lib/style/basemaps.js';
 import {
 	HVDC_COLORS,
 	MISSING_VOLTAGE_COLOR,
@@ -15,7 +16,7 @@ import {
 } from '$lib/style/palette.js';
 import type { LayerVisibility } from '$lib/style/power-layers.js';
 
-export type ImageryMode = 'map' | 'satellite' | 'off';
+export type { ImageryMode };
 
 interface Props {
 	imagery: ImageryMode;
@@ -42,8 +43,8 @@ let layersOpen = $state(false);
 let legendOpen = $state(false);
 
 const imageryOptions: { id: ImageryMode; label: string }[] = [
-	{ id: 'map', label: 'Streets' },
-	{ id: 'satellite', label: 'Imagery' },
+	{ id: 'streets', label: 'Streets' },
+	{ id: 'imagery', label: 'Imagery' },
 	{ id: 'off', label: 'Off' }
 ];
 
