@@ -127,10 +127,10 @@ onMount(() => {
 	const navEntry = performance.getEntriesByType('navigation')[0] as
 		| PerformanceNavigationTiming
 		| undefined;
-	let reloadFreshTs: number | null = navEntry?.type === 'reload' ? Date.now() : null;
+	let reloadFresh = navEntry?.type === 'reload';
 	let freshTimer: ReturnType<typeof setTimeout> | undefined;
 	const clearReloadFresh = () => {
-		reloadFreshTs = null;
+		reloadFresh = false;
 		if (freshTimer !== undefined) {
 			clearTimeout(freshTimer);
 			freshTimer = undefined;
@@ -152,11 +152,10 @@ onMount(() => {
 		hash: false,
 		attributionControl: false,
 		transformRequest: (url, resourceType) => {
-			if (reloadFreshTs !== null && resourceType === 'Tile') {
+			if (reloadFresh && resourceType === 'Tile') {
 				const match = POWER_TILE_ZOOM_RE.exec(url);
 				if (match && Number(match[1]) >= 6) {
-					const sep = url.includes('?') ? '&' : '?';
-					return { url: `${url}${sep}fresh=${reloadFreshTs}` };
+					return { url, cache: 'reload' };
 				}
 			}
 			return undefined;
@@ -190,7 +189,7 @@ onMount(() => {
 
 	map.on('style.load', () => {
 		attachPowerOverlay(map);
-		if (reloadFreshTs !== null && freshTimer === undefined) {
+		if (reloadFresh && freshTimer === undefined) {
 			freshTimer = setTimeout(clearReloadFresh, 5_000);
 			map.once('idle', clearReloadFresh);
 		}
