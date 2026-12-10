@@ -204,6 +204,22 @@ async function handleHistoryPmtiles(request: Request, env: Env): Promise<Respons
 			headers: corsHeaders({ 'Access-Control-Allow-Headers': 'Range' })
 		});
 	}
+	if (request.method === 'HEAD') {
+		const head = await env.HISTORY_BUCKET.head('power-history.pmtiles');
+		if (!head) {
+			return new Response(null, { status: 404, headers: corsHeaders() });
+		}
+		return new Response(null, {
+			status: 200,
+			headers: corsHeaders({
+				'Accept-Ranges': 'bytes',
+				'Content-Type': 'application/vnd.pmtiles',
+				'Content-Length': String(head.size),
+				'Cache-Control': 'public, max-age=3600, s-maxage=86400',
+				ETag: head.httpEtag
+			})
+		});
+	}
 
 	const rangeHeader = request.headers.get('Range');
 	const obj = await env.HISTORY_BUCKET.get('power-history.pmtiles', {

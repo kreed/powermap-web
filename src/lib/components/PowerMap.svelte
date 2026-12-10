@@ -246,7 +246,7 @@ $effect(() => {
 $effect(() => {
 	const map = mapInstance;
 	const { lines, substations, plants, equipment } = visibility;
-	if (!map?.isStyleLoaded()) return;
+	if (!map?.getSource('power')) return;
 
 	const setVis = (id: string, visible: boolean) => {
 		if (map.getLayer(id)) {
@@ -276,7 +276,7 @@ $effect(() => {
 $effect(() => {
 	const map = mapInstance;
 	const gridId = highlightGridId;
-	if (!map?.isStyleLoaded()) return;
+	if (!map?.getSource('power')) return;
 
 	const opacity = lineOpacityPaint(gridId);
 	for (const layer of POWER_LINE_LAYERS) {
