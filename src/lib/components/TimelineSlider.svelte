@@ -1,5 +1,5 @@
 <script lang="ts">
-import { HISTORY_MIN_TS } from '$lib/style/history-layers.js';
+import { HISTORY_MIN_TS } from '$lib/style/power-layers.js';
 
 interface Props {
 	timestamp: number | null; // null = Today (current production tiles)

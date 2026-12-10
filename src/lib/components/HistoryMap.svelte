@@ -19,16 +19,13 @@ import {
 } from '$lib/location.js';
 import { type BasemapId, getBasemapStyle, type ImageryMode } from '$lib/style/basemaps.js';
 import {
-	buildHistoryLayers,
+	buildPowerLayers,
+	HISTORY_LAYER_PREFIX,
 	HISTORY_MIN_TS,
 	HISTORY_SOURCE_ID,
-	updateHistoryTimestamp,
-	updateHistoryVisibility
-} from '$lib/style/history-layers.js';
-import {
-	buildPowerLayers,
 	type LayerVisibility,
-	POWER_LINE_LAYERS
+	updatePowerLayerVisibility,
+	updatePowerTimeFilter
 } from '$lib/style/power-layers.js';
 import HistoryBar from './HistoryBar.svelte';
 import MapControls from './MapControls.svelte';
@@ -37,6 +34,9 @@ let protocolRegistered = false;
 function ensurePmtilesProtocol() {
 	if (typeof window === 'undefined' || protocolRegistered) return;
 	maplibregl.setWorkerUrl(workerUrl);
+	// MapLibre defaults to 1 worker on non-Safari browsers, serializing tile re-bucketing on 1 core.
+	const cores = navigator.hardwareConcurrency || 4;
+	maplibregl.setWorkerCount(Math.min(Math.max(cores - 2, 2), 6));
 	const pmtilesProtocol = new Protocol();
 	maplibregl.addProtocol('pmtiles', pmtilesProtocol.tile);
 	protocolRegistered = true;
@@ -123,13 +123,11 @@ function ensureLiveOverlay(map: maplibregl.Map, showLive: boolean) {
 			maxzoom: 14
 		});
 	}
-	const liveVis: LayerVisibility = showLive
-		? visibility
-		: { lines: false, substations: false, plants: false, equipment: false };
 	for (const layer of buildPowerLayers({
-		visibility: liveVis,
+		visibility,
 		isDarkBg,
-		highlightGridId: null
+		highlightGridId: null,
+		visible: showLive
 	})) {
 		if (!map.getLayer(layer.id)) {
 			map.addLayer(layer);
@@ -145,10 +143,13 @@ function attachHistoryOverlay(map: maplibregl.Map, ts: number, visible: boolean)
 			url: `pmtiles://${toAbsoluteUrl(config.historyUrl)}`
 		});
 	}
-	const layers = buildHistoryLayers({
+	const layers = buildPowerLayers({
 		visibility,
 		isDarkBg,
-		timestamp: ts,
+		highlightGridId: null,
+		source: HISTORY_SOURCE_ID,
+		idPrefix: HISTORY_LAYER_PREFIX,
+		timeFilter: ts,
 		visible
 	});
 	for (const layer of layers) {
@@ -156,33 +157,6 @@ function attachHistoryOverlay(map: maplibregl.Map, ts: number, visible: boolean)
 			map.addLayer(layer);
 		}
 	}
-}
-
-function syncLiveLayerVisibility(map: maplibregl.Map, showLive: boolean, vis: LayerVisibility) {
-	if (!map.getSource('power')) return;
-	const setVis = (id: string, visible: boolean) => {
-		if (map.getLayer(id)) {
-			map.setLayoutProperty(id, 'visibility', visible ? 'visible' : 'none');
-		}
-	};
-
-	const { lines, substations, plants, equipment } = vis;
-	for (const layer of POWER_LINE_LAYERS) {
-		setVis(layer.id, showLive && lines);
-	}
-	setVis('line_construction', showLive && lines);
-	setVis('line_label', showLive && lines);
-	setVis('substation_fill', showLive && substations);
-	setVis('substation_outline', showLive && substations);
-	setVis('substation_point', showLive && substations);
-	setVis('substation_label', showLive && substations);
-	setVis('plant_fill', showLive && plants);
-	setVis('plant_outline', showLive && plants);
-	setVis('plant_label', showLive && plants);
-	setVis('plant_label_minor', showLive && plants);
-	setVis('generator_label', showLive && plants);
-	setVis('generator_polygon', showLive && plants);
-	setVis('equipment_symbols', showLive && equipment);
 }
 
 function attachMapOverlays(map: maplibregl.Map, ts: number | null) {
@@ -194,25 +168,142 @@ function attachMapOverlays(map: maplibregl.Map, ts: number | null) {
 	attachHistoryOverlay(map, ts ?? nowTs, ts !== null);
 }
 
-function syncMapModeAndVisibility(
-	map: maplibregl.Map | undefined,
-	styleLoaded: boolean,
-	isLive: boolean,
-	fallbackTs: number,
-	vis: LayerVisibility
-) {
-	if (!map || !styleLoaded) return;
-	if (isLive && !map.getSource('power')) {
-		ensureLiveOverlay(map, true);
-	}
-	if (!isLive && archiveStatus === 'ready' && !map.getSource(HISTORY_SOURCE_ID)) {
-		attachHistoryOverlay(map, fallbackTs, true);
-	}
-	syncLiveLayerVisibility(map, isLive, vis);
-	if (map.getSource(HISTORY_SOURCE_ID)) {
-		updateHistoryVisibility(map, vis, !isLive);
-	}
+const MODE_HANDOFF_TIMEOUT_MS = 2_000;
+
+/**
+ * Coordinates flicker-free switching between the historical PMTiles source and the live
+ * tile source: keeps the outgoing overlay visible until the incoming source finishes
+ * loading viewport tiles, eliminating the blank flash when entering/leaving Today.
+ */
+function createModeHandoff() {
+	let activeMode: 'live' | 'history' | null = null;
+	let cleanup: (() => void) | undefined;
+
+	const cancel = () => {
+		cleanup?.();
+		cleanup = undefined;
+	};
+
+	const reset = (mode: 'live' | 'history') => {
+		cancel();
+		activeMode = mode;
+	};
+
+	const sync = (
+		map: maplibregl.Map | undefined,
+		styleLoaded: boolean,
+		isLive: boolean,
+		fallbackTs: number,
+		vis: LayerVisibility
+	) => {
+		if (!map || !styleLoaded) return;
+
+		const nextMode: 'live' | 'history' = isLive ? 'live' : 'history';
+		const modeChanged = activeMode !== null && activeMode !== nextMode;
+		activeMode = nextMode;
+
+		if (isLive) {
+			if (!map.getSource('power')) {
+				ensureLiveOverlay(map, true);
+			}
+			updatePowerLayerVisibility(map, vis, { visible: true });
+		} else if (archiveStatus === 'ready') {
+			if (!map.getSource(HISTORY_SOURCE_ID)) {
+				attachHistoryOverlay(map, fallbackTs, true);
+			} else if (modeChanged) {
+				updatePowerTimeFilter(map, fallbackTs);
+			}
+			updatePowerLayerVisibility(map, vis, {
+				idPrefix: HISTORY_LAYER_PREFIX,
+				visible: true
+			});
+		}
+
+		const outgoingSourceId = isLive ? HISTORY_SOURCE_ID : 'power';
+		const incomingSourceId = isLive ? 'power' : HISTORY_SOURCE_ID;
+		const hideOutgoing = () => {
+			if (!map.getSource(outgoingSourceId)) return;
+			if (isLive) {
+				updatePowerLayerVisibility(map, vis, {
+					idPrefix: HISTORY_LAYER_PREFIX,
+					visible: false
+				});
+			} else {
+				updatePowerLayerVisibility(map, vis, { visible: false });
+			}
+		};
+
+		if (!map.getSource(outgoingSourceId)) {
+			cancel();
+			return;
+		}
+		if (!modeChanged && !cleanup) {
+			hideOutgoing();
+			return;
+		}
+		if (!modeChanged && cleanup) {
+			// Reflect layer category toggles immediately on the outgoing overlay while waiting.
+			if (isLive) {
+				updatePowerLayerVisibility(map, vis, {
+					idPrefix: HISTORY_LAYER_PREFIX,
+					visible: true
+				});
+			} else {
+				updatePowerLayerVisibility(map, vis, { visible: true });
+			}
+			return;
+		}
+
+		cancel();
+		if (!map.getSource(incomingSourceId)) {
+			hideOutgoing();
+			return;
+		}
+
+		let finished = false;
+		const finish = () => {
+			if (finished) return;
+			finished = true;
+			cancel();
+			if (activeMode === nextMode) {
+				hideOutgoing();
+			}
+		};
+
+		const onSourceData = (e: maplibregl.MapSourceDataEvent) => {
+			if (e.sourceId === incomingSourceId && map.isSourceLoaded(incomingSourceId)) {
+				finish();
+			}
+		};
+		const onIdle = () => {
+			if (map.isSourceLoaded(incomingSourceId)) {
+				finish();
+			}
+		};
+		const onFirstRender = () => {
+			if (map.isSourceLoaded(incomingSourceId)) {
+				finish();
+			} else {
+				map.on('sourcedata', onSourceData);
+				map.once('idle', onIdle);
+			}
+		};
+		const safety = setTimeout(finish, MODE_HANDOFF_TIMEOUT_MS);
+		map.once('render', onFirstRender);
+
+		cleanup = () => {
+			clearTimeout(safety);
+			map.off('render', onFirstRender);
+			map.off('sourcedata', onSourceData);
+			map.off('idle', onIdle);
+		};
+	};
+
+	return { sync, reset, cancel };
 }
+
+const mainModeHandoff = createModeHandoff();
+const compareModeHandoff = createModeHandoff();
 
 function formatBadgeDate(ts: number): string {
 	return new Date(ts * 1000).toLocaleDateString('en-US', {
@@ -307,6 +398,7 @@ onMount(() => {
 
 	map.on('style.load', () => {
 		mainStyleLoaded = true;
+		mainModeHandoff.reset(mainTs === null ? 'live' : 'history');
 		attachMapOverlays(map, mainTs);
 	});
 
@@ -333,6 +425,8 @@ onMount(() => {
 	}
 
 	return () => {
+		mainModeHandoff.cancel();
+		mainFilterScheduler.cancel();
 		window.removeEventListener('hashchange', onHashChange);
 		map.remove();
 		mapInstance = undefined;
@@ -364,6 +458,7 @@ $effect(() => {
 	leftMap.addControl(new maplibregl.ScaleControl(), 'bottom-left');
 	leftMap.on('style.load', () => {
 		compareStyleLoaded = true;
+		compareModeHandoff.reset(leftTs === null ? 'live' : 'history');
 		attachMapOverlays(leftMap, leftTs);
 	});
 
@@ -395,6 +490,8 @@ $effect(() => {
 	leftMap.on('move', syncLeftToMain);
 
 	return () => {
+		compareModeHandoff.cancel();
+		compareFilterScheduler.cancel();
 		main.off('move', syncMainToLeft);
 		leftMap.off('move', syncLeftToMain);
 		leftMap.remove();
@@ -424,14 +521,14 @@ $effect(() => {
 	const vis = { ...visibility };
 	const _status = archiveStatus;
 	void _status;
-	syncMapModeAndVisibility(
+	mainModeHandoff.sync(
 		mapInstance,
 		mainStyleLoaded,
 		mainIsLive,
 		untrack(() => mainTs) ?? nowTs,
 		vis
 	);
-	syncMapModeAndVisibility(
+	compareModeHandoff.sync(
 		compareMapInstance,
 		compareStyleLoaded,
 		leftIsLive,
@@ -440,18 +537,126 @@ $effect(() => {
 	);
 });
 
-// 60fps GPU-only filter update for primary map
+const MIN_FILTER_INTERVAL_MS = 33;
+const FILTER_BACKPRESSURE_TIMEOUT_MS = 1_000;
+
+/**
+ * Coalesces rapid timestamp updates (60fps playback / slider scrubbing) with true
+ * worker backpressure: waits until MapLibre's worker pool finishes reloading the
+ * visible history tiles (`isSourceLoaded`) before dispatching the next timestamp.
+ */
+function createFilterScheduler(getMap: () => maplibregl.Map | undefined) {
+	let inFlight = false;
+	let lastAppliedMs = 0;
+	let queuedTs: number | null = null;
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	let cleanupWait: (() => void) | undefined;
+
+	const flush = () => {
+		if (timer !== undefined) {
+			clearTimeout(timer);
+			timer = undefined;
+		}
+		if (inFlight || queuedTs === null) return;
+
+		const map = getMap();
+		if (!map?.getSource(HISTORY_SOURCE_ID)) {
+			queuedTs = null;
+			return;
+		}
+
+		const waitMs = MIN_FILTER_INTERVAL_MS - (performance.now() - lastAppliedMs);
+		if (waitMs > 0) {
+			timer = setTimeout(flush, waitMs);
+			return;
+		}
+
+		const ts = queuedTs;
+		queuedTs = null;
+		inFlight = true;
+		lastAppliedMs = performance.now();
+		updatePowerTimeFilter(map, ts);
+
+		let done = false;
+		const finish = () => {
+			if (done) return;
+			done = true;
+			cleanupWait?.();
+			cleanupWait = undefined;
+			inFlight = false;
+			if (queuedTs !== null) {
+				flush();
+			}
+		};
+		const onSourceData = (e: maplibregl.MapSourceDataEvent) => {
+			if (e.sourceId === HISTORY_SOURCE_ID && map.isSourceLoaded(HISTORY_SOURCE_ID)) {
+				finish();
+			}
+		};
+		const onIdle = () => {
+			if (map.isSourceLoaded(HISTORY_SOURCE_ID)) {
+				finish();
+			}
+		};
+		const onFirstRender = () => {
+			if (map.isSourceLoaded(HISTORY_SOURCE_ID)) {
+				finish();
+			} else {
+				map.on('sourcedata', onSourceData);
+				map.once('idle', onIdle);
+			}
+		};
+		const safety = setTimeout(finish, FILTER_BACKPRESSURE_TIMEOUT_MS);
+		map.once('render', onFirstRender);
+		cleanupWait = () => {
+			clearTimeout(safety);
+			map.off('render', onFirstRender);
+			map.off('sourcedata', onSourceData);
+			map.off('idle', onIdle);
+		};
+	};
+
+	return {
+		schedule(ts: number) {
+			queuedTs = ts;
+			flush();
+		},
+		cancel() {
+			queuedTs = null;
+			inFlight = false;
+			cleanupWait?.();
+			cleanupWait = undefined;
+			if (timer !== undefined) {
+				clearTimeout(timer);
+				timer = undefined;
+			}
+		}
+	};
+}
+
+const mainFilterScheduler = createFilterScheduler(() => mapInstance);
+const compareFilterScheduler = createFilterScheduler(() => compareMapInstance);
+
+// Coalesced filter update for primary map
 $effect(() => {
 	const ts = mainTs;
-	if (ts === null || !mapInstance?.getSource(HISTORY_SOURCE_ID)) return;
-	updateHistoryTimestamp(mapInstance, ts);
+	if (ts === null) {
+		mainFilterScheduler.cancel();
+		return;
+	}
+	if (!mapInstance?.getSource(HISTORY_SOURCE_ID)) return;
+	mainFilterScheduler.schedule(ts);
 });
 
-// 60fps GPU-only filter update for left split map
+// Coalesced filter update for left split map
 $effect(() => {
 	const ts = leftTs;
-	if (ts === null || !compareMapInstance?.getSource(HISTORY_SOURCE_ID)) return;
-	updateHistoryTimestamp(compareMapInstance, ts);
+	if (ts === null) {
+		compareFilterScheduler.cancel();
+		return;
+	}
+	if (!compareMapInstance?.getSource(HISTORY_SOURCE_ID)) return;
+	compareFilterScheduler.schedule(ts);
 });
 
 function handleImageryChange(next: ImageryMode) {

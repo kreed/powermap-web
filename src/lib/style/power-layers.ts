@@ -1,4 +1,9 @@
-import type { ExpressionSpecification, FilterSpecification, LayerSpecification } from 'maplibre-gl';
+import type {
+	ExpressionSpecification,
+	FilterSpecification,
+	LayerSpecification,
+	Map as MapLibreMap
+} from 'maplibre-gl';
 import {
 	EQUIPMENT_KINDS,
 	FUEL_ICONS,
@@ -6,6 +11,12 @@ import {
 	SOLAR_POLYGON_COLORS,
 	voltageColorExpression
 } from './palette.js';
+
+/** Archive lower bound: 2012-01-01T00:00:00Z */
+export const HISTORY_MIN_TS = 1_325_376_000;
+
+export const HISTORY_SOURCE_ID = 'power-history';
+export const HISTORY_LAYER_PREFIX = 'history_';
 
 export interface LayerVisibility {
 	lines: boolean;
@@ -251,106 +262,200 @@ export const CLICKABLE_LAYER_IDS = [
 	'plant_fill'
 ];
 
+const HISTORY_LINE_LAYER_SPECS: ReadonlyArray<LineLayerSpec> = [
+	{
+		id: 'line_cable',
+		filter: ['==', ['get', 'kind'], 'cable'],
+		voltageProperty: 'max_voltage',
+		dasharray: [2, 2],
+		width: DEFAULT_LINE_WIDTH
+	},
+	{
+		id: 'line_1v',
+		filter: ['==', ['get', 'kind'], 'line'],
+		voltageProperty: 'max_voltage',
+		width: DEFAULT_LINE_WIDTH
+	}
+];
+
+const LINE_CONSTRUCTION_FILTER: FilterSpecification = ['==', ['get', 'construction'], true];
+const SUBSTATION_POINT_FILTER: FilterSpecification = ['==', ['get', 'kind'], 'substation'];
+const PLANT_LABEL_FILTER: FilterSpecification = [
+	'all',
+	['==', ['get', 'kind'], 'plant'],
+	['has', 'capacity']
+];
+const PLANT_LABEL_MINOR_FILTER: FilterSpecification = [
+	'all',
+	['==', ['get', 'kind'], 'plant'],
+	['!', ['has', 'capacity']]
+];
+const GENERATOR_LABEL_FILTER: FilterSpecification = [
+	'all',
+	['==', ['get', 'kind'], 'generator'],
+	['!=', ['coalesce', ['get', 'fuel'], ''], 'solar']
+];
+
+const LAYER_CATEGORIES: ReadonlyArray<{ id: string; category: keyof LayerVisibility }> = [
+	{ id: 'plant_fill', category: 'plants' },
+	{ id: 'substation_fill', category: 'substations' },
+	{ id: 'generator_polygon', category: 'plants' },
+	{ id: 'substation_outline', category: 'substations' },
+	{ id: 'plant_outline', category: 'plants' },
+	...POWER_LINE_LAYERS.map((l) => ({ id: l.id, category: 'lines' as const })),
+	{ id: 'line_construction', category: 'lines' },
+	{ id: 'substation_point', category: 'substations' },
+	{ id: 'equipment_symbols', category: 'equipment' },
+	{ id: 'line_label', category: 'lines' },
+	{ id: 'substation_label', category: 'substations' },
+	{ id: 'plant_label', category: 'plants' },
+	{ id: 'plant_label_minor', category: 'plants' },
+	{ id: 'generator_label', category: 'plants' }
+];
+
+const HISTORY_BASE_FILTERS: ReadonlyArray<{ id: string; filter: FilterSpecification }> = [
+	...HISTORY_LINE_LAYER_SPECS.map((l) => ({ id: l.id, filter: l.filter })),
+	{ id: 'line_construction', filter: LINE_CONSTRUCTION_FILTER },
+	{ id: 'substation_point', filter: SUBSTATION_POINT_FILTER },
+	{ id: 'plant_label', filter: PLANT_LABEL_FILTER },
+	{ id: 'plant_label_minor', filter: PLANT_LABEL_MINOR_FILTER },
+	{ id: 'generator_label', filter: GENERATOR_LABEL_FILTER }
+];
+
+function withTimeFilter(
+	baseFilter: FilterSpecification,
+	timeFilter: number | undefined
+): FilterSpecification {
+	if (timeFilter === undefined) return baseFilter;
+	return [
+		'all',
+		['<=', ['get', 'vf'], timeFilter],
+		['>', ['get', 'vt'], timeFilter],
+		baseFilter as ExpressionSpecification
+	];
+}
+
 export interface PowerLayerOptions {
 	visibility: LayerVisibility;
 	isDarkBg: boolean;
 	highlightGridId: string | null;
+	source?: string;
+	idPrefix?: string;
+	/** When set, restricts layers to the z0-z10 historical schema and wraps filters with `vf <= ts < vt`. */
+	timeFilter?: number;
+	/** Master toggle combined with `visibility` (defaults to true). */
+	visible?: boolean;
 }
 
 export function buildPowerLayers({
 	visibility,
 	isDarkBg,
-	highlightGridId
+	highlightGridId,
+	source = 'power',
+	idPrefix = '',
+	timeFilter,
+	visible = true
 }: PowerLayerOptions): LayerSpecification[] {
+	const isHistory = timeFilter !== undefined;
+	const id = (base: string) => `${idPrefix}${base}`;
+	const vis = (enabled: boolean): 'visible' | 'none' => (visible && enabled ? 'visible' : 'none');
+	const filter = (base: FilterSpecification) => withTimeFilter(base, timeFilter);
 	const labelColor = isDarkBg ? '#f3f4f6' : '#374151';
 	const labelHalo = isDarkBg ? '#09090b' : '#ffffff';
 
-	const layers: LayerSpecification[] = [
-		{
-			id: 'plant_fill',
-			type: 'fill',
-			source: 'power',
-			'source-layer': 'power-polygon',
-			minzoom: 11,
-			filter: ['==', ['get', 'kind'], 'plant'],
-			layout: { visibility: visibility.plants ? 'visible' : 'none' },
-			paint: {
-				'fill-color': '#000000',
-				'fill-opacity': 0
-			}
-		},
-		{
-			id: 'substation_fill',
-			type: 'fill',
-			source: 'power',
-			'source-layer': 'power-polygon',
-			minzoom: 11,
-			filter: ['==', ['get', 'kind'], 'substation'],
-			layout: { visibility: visibility.substations ? 'visible' : 'none' },
-			paint: {
-				'fill-color': voltageColorExpression('max_voltage', isDarkBg) as ExpressionSpecification,
-				'fill-opacity': 0.22
-			}
-		},
-		{
-			id: 'generator_polygon',
-			type: 'fill',
-			source: 'power',
-			'source-layer': 'power-polygon',
-			minzoom: 13,
-			filter: ['==', ['get', 'kind'], 'generator'],
-			layout: { visibility: visibility.plants ? 'visible' : 'none' },
-			paint: {
-				'fill-color': SOLAR_POLYGON_COLORS.fill,
-				'fill-opacity': 0.25,
-				'fill-outline-color': SOLAR_POLYGON_COLORS.outline
-			}
-		},
-		{
-			id: 'substation_outline',
-			type: 'line',
-			source: 'power',
-			'source-layer': 'power-polygon-outline',
-			minzoom: 11,
-			filter: ['==', ['get', 'outline_kind'], 'substation'],
-			layout: { visibility: visibility.substations ? 'visible' : 'none' },
-			paint: {
-				'line-color': voltageColorExpression(
-					'outline_max_voltage',
-					isDarkBg,
-					'outline_is_dc'
-				) as ExpressionSpecification,
-				'line-width': ['interpolate', ['linear'], ['zoom'], 11, 1.2, 15, 2.2],
-				'line-opacity': 0.85
-			}
-		},
-		{
-			id: 'plant_outline',
-			type: 'line',
-			source: 'power',
-			'source-layer': 'power-polygon-outline',
-			minzoom: 11,
-			filter: ['==', ['get', 'outline_kind'], 'plant'],
-			layout: { visibility: visibility.plants ? 'visible' : 'none' },
-			paint: {
-				'line-color': isDarkBg ? '#a3a3a3' : '#525252',
-				'line-width': 1.2
-			}
-		}
-	];
+	const layers: LayerSpecification[] = [];
 
-	for (const layer of POWER_LINE_LAYERS) {
+	if (!isHistory) {
+		layers.push(
+			{
+				id: id('plant_fill'),
+				type: 'fill',
+				source,
+				'source-layer': 'power-polygon',
+				minzoom: 11,
+				filter: ['==', ['get', 'kind'], 'plant'],
+				layout: { visibility: vis(visibility.plants) },
+				paint: {
+					'fill-color': '#000000',
+					'fill-opacity': 0
+				}
+			},
+			{
+				id: id('substation_fill'),
+				type: 'fill',
+				source,
+				'source-layer': 'power-polygon',
+				minzoom: 11,
+				filter: ['==', ['get', 'kind'], 'substation'],
+				layout: { visibility: vis(visibility.substations) },
+				paint: {
+					'fill-color': voltageColorExpression('max_voltage', isDarkBg) as ExpressionSpecification,
+					'fill-opacity': 0.22
+				}
+			},
+			{
+				id: id('generator_polygon'),
+				type: 'fill',
+				source,
+				'source-layer': 'power-polygon',
+				minzoom: 13,
+				filter: ['==', ['get', 'kind'], 'generator'],
+				layout: { visibility: vis(visibility.plants) },
+				paint: {
+					'fill-color': SOLAR_POLYGON_COLORS.fill,
+					'fill-opacity': 0.25,
+					'fill-outline-color': SOLAR_POLYGON_COLORS.outline
+				}
+			},
+			{
+				id: id('substation_outline'),
+				type: 'line',
+				source,
+				'source-layer': 'power-polygon-outline',
+				minzoom: 11,
+				filter: ['==', ['get', 'outline_kind'], 'substation'],
+				layout: { visibility: vis(visibility.substations) },
+				paint: {
+					'line-color': voltageColorExpression(
+						'outline_max_voltage',
+						isDarkBg,
+						'outline_is_dc'
+					) as ExpressionSpecification,
+					'line-width': ['interpolate', ['linear'], ['zoom'], 11, 1.2, 15, 2.2],
+					'line-opacity': 0.85
+				}
+			},
+			{
+				id: id('plant_outline'),
+				type: 'line',
+				source,
+				'source-layer': 'power-polygon-outline',
+				minzoom: 11,
+				filter: ['==', ['get', 'outline_kind'], 'plant'],
+				layout: { visibility: vis(visibility.plants) },
+				paint: {
+					'line-color': isDarkBg ? '#a3a3a3' : '#525252',
+					'line-width': 1.2
+				}
+			}
+		);
+	}
+
+	const lineSpecs = isHistory ? HISTORY_LINE_LAYER_SPECS : POWER_LINE_LAYERS;
+
+	for (const layer of lineSpecs) {
 		layers.push({
-			id: layer.id,
+			id: id(layer.id),
 			type: 'line',
-			source: 'power',
+			source,
 			'source-layer': 'power-line',
 			minzoom: layer.minzoom ?? 0,
-			filter: layer.filter,
+			filter: filter(layer.filter),
 			layout: {
-				'line-join': 'round',
-				'line-cap': 'round',
-				visibility: visibility.lines ? 'visible' : 'none'
+				// Avoid expensive round-cap/join triangulation on history layers that re-bucket during playback.
+				'line-join': isHistory ? 'miter' : 'round',
+				'line-cap': isHistory ? 'butt' : 'round',
+				visibility: vis(visibility.lines)
 			},
 			paint: {
 				'line-color': lineColorPaint(layer.voltageProperty, highlightGridId, isDarkBg),
@@ -364,13 +469,13 @@ export function buildPowerLayers({
 
 	layers.push(
 		{
-			id: 'line_construction',
+			id: id('line_construction'),
 			type: 'line',
-			source: 'power',
+			source,
 			'source-layer': 'power-line',
 			minzoom: 6,
-			filter: ['==', ['get', 'construction'], true],
-			layout: { visibility: visibility.lines ? 'visible' : 'none' },
+			filter: filter(LINE_CONSTRUCTION_FILTER),
+			layout: { visibility: vis(visibility.lines) },
 			paint: {
 				'line-color': '#ffffff',
 				'line-width': 2.5,
@@ -379,177 +484,236 @@ export function buildPowerLayers({
 			}
 		},
 		{
-			id: 'substation_point',
+			id: id('substation_point'),
 			type: 'circle',
-			source: 'power',
+			source,
 			'source-layer': 'power-point',
 			minzoom: 5,
-			maxzoom: 14,
-			filter: ['==', ['get', 'kind'], 'substation'],
-			layout: { visibility: visibility.substations ? 'visible' : 'none' },
+			...(isHistory ? {} : { maxzoom: 14 }),
+			filter: filter(SUBSTATION_POINT_FILTER),
+			layout: { visibility: vis(visibility.substations) },
 			paint: {
 				'circle-color': voltageColorExpression('max_voltage', isDarkBg) as ExpressionSpecification,
 				'circle-stroke-color': isDarkBg ? '#09090b' : '#ffffff',
 				'circle-stroke-width': ['interpolate', ['linear'], ['zoom'], 5, 0.5, 12, 2],
 				'circle-radius': ['interpolate', ['linear'], ['zoom'], 5, 2, 12, 6]
 			}
-		},
-		{
-			id: 'equipment_symbols',
-			type: 'symbol',
-			source: 'power',
-			'source-layer': 'power-point',
-			minzoom: 13,
-			filter: ['in', ['get', 'kind'], ['literal', EQUIPMENT_KINDS.map((e) => e.kind)]],
-			layout: {
-				visibility: visibility.equipment ? 'visible' : 'none',
-				'icon-image': ['concat', 'power:', ['get', 'kind']],
-				'icon-size': ['interpolate', ['linear'], ['zoom'], 13, 0.5, 16, 1],
-				'icon-allow-overlap': false,
-				'icon-padding': 2
-			}
-		},
-		{
-			id: 'line_label',
-			type: 'symbol',
-			source: 'power',
-			'source-layer': 'power-line',
-			minzoom: 10,
-			layout: {
-				visibility: visibility.lines ? 'visible' : 'none',
-				'symbol-placement': 'line',
-				'symbol-spacing': 160,
-				'text-max-angle': 30,
-				'text-size': ['interpolate', ['linear'], ['zoom'], 10, 10, 16, 14],
-				'text-field': [
-					'case',
-					['all', ['has', 'voltage_pretty'], ['has', 'cables']],
-					['concat', ['get', 'voltage_pretty'], ' (', ['get', 'cables'], ')'],
-					['coalesce', ['get', 'voltage_pretty'], '']
-				]
+		}
+	);
+
+	if (!isHistory) {
+		layers.push(
+			{
+				id: id('equipment_symbols'),
+				type: 'symbol',
+				source,
+				'source-layer': 'power-point',
+				minzoom: 13,
+				filter: ['in', ['get', 'kind'], ['literal', EQUIPMENT_KINDS.map((e) => e.kind)]],
+				layout: {
+					visibility: vis(visibility.equipment),
+					'icon-image': ['concat', 'power:', ['get', 'kind']],
+					'icon-size': ['interpolate', ['linear'], ['zoom'], 13, 0.5, 16, 1],
+					'icon-allow-overlap': false,
+					'icon-padding': 2
+				}
 			},
-			paint: {
-				'text-color': labelColor,
-				'text-halo-color': labelHalo,
-				'text-halo-width': 1.5
-			}
-		},
-		{
-			id: 'substation_label',
-			type: 'symbol',
-			source: 'power',
-			'source-layer': 'power-point',
-			minzoom: 10,
-			filter: ['==', ['get', 'kind'], 'substation'],
-			layout: {
-				visibility: visibility.substations ? 'visible' : 'none',
-				'text-size': ['interpolate', ['linear'], ['zoom'], 10, 10, 16, 14],
-				'text-offset': [0, 1.4],
-				'text-anchor': 'top',
-				'text-max-width': 8,
-				'text-field': [
-					'case',
-					['all', ['has', 'name'], ['has', 'voltage_pretty']],
-					['concat', ['get', 'name'], '\n', ['get', 'voltage_pretty']],
-					['coalesce', ['get', 'name'], ['get', 'voltage_pretty'], '']
-				]
+			{
+				id: id('line_label'),
+				type: 'symbol',
+				source,
+				'source-layer': 'power-line',
+				minzoom: 10,
+				layout: {
+					visibility: vis(visibility.lines),
+					'symbol-placement': 'line',
+					'symbol-spacing': 160,
+					'text-max-angle': 30,
+					'text-size': ['interpolate', ['linear'], ['zoom'], 10, 10, 16, 14],
+					'text-field': [
+						'case',
+						['all', ['has', 'voltage_pretty'], ['has', 'cables']],
+						['concat', ['get', 'voltage_pretty'], ' (', ['get', 'cables'], ')'],
+						['coalesce', ['get', 'voltage_pretty'], '']
+					]
+				},
+				paint: {
+					'text-color': labelColor,
+					'text-halo-color': labelHalo,
+					'text-halo-width': 1.5
+				}
 			},
-			paint: {
-				'text-color': labelColor,
-				'text-halo-color': labelHalo,
-				'text-halo-width': 1.5
+			{
+				id: id('substation_label'),
+				type: 'symbol',
+				source,
+				'source-layer': 'power-point',
+				minzoom: 10,
+				filter: SUBSTATION_POINT_FILTER,
+				layout: {
+					visibility: vis(visibility.substations),
+					'text-size': ['interpolate', ['linear'], ['zoom'], 10, 10, 16, 14],
+					'text-offset': [0, 1.4],
+					'text-anchor': 'top',
+					'text-max-width': 8,
+					'text-field': [
+						'case',
+						['all', ['has', 'name'], ['has', 'voltage_pretty']],
+						['concat', ['get', 'name'], '\n', ['get', 'voltage_pretty']],
+						['coalesce', ['get', 'name'], ['get', 'voltage_pretty'], '']
+					]
+				},
+				paint: {
+					'text-color': labelColor,
+					'text-halo-color': labelHalo,
+					'text-halo-width': 1.5
+				}
 			}
-		},
+		);
+	}
+
+	layers.push(
 		{
-			id: 'plant_label',
+			id: id('plant_label'),
 			type: 'symbol',
-			source: 'power',
+			source,
 			'source-layer': 'power-point',
 			minzoom: 6,
-			filter: ['all', ['==', ['get', 'kind'], 'plant'], ['has', 'capacity']],
+			filter: filter(PLANT_LABEL_FILTER),
 			layout: {
-				visibility: visibility.plants ? 'visible' : 'none',
+				visibility: vis(visibility.plants),
 				'icon-image': plantIconExpression(),
 				'icon-size': ['interpolate', ['linear'], ['zoom'], 6, 0.55, 14, 1],
 				'icon-allow-overlap': true,
-				'text-anchor': 'left',
-				'text-offset': [1.1, 0],
-				'text-justify': 'left',
-				'text-max-width': 8,
-				'text-size': ['interpolate', ['linear'], ['zoom'], 8, 10, 14, 13],
-				'text-field': [
-					'step',
-					['zoom'],
-					'',
-					9,
-					[
-						'case',
-						['all', ['has', 'name'], ['has', 'capacity_pretty']],
-						['concat', ['get', 'name'], ' ', ['get', 'capacity_pretty']],
-						['coalesce', ['get', 'name'], '']
-					]
-				]
+				...(isHistory
+					? {}
+					: {
+							'text-anchor': 'left',
+							'text-offset': [1.1, 0],
+							'text-justify': 'left',
+							'text-max-width': 8,
+							'text-size': ['interpolate', ['linear'], ['zoom'], 8, 10, 14, 13],
+							'text-field': [
+								'step',
+								['zoom'],
+								'',
+								9,
+								[
+									'case',
+									['all', ['has', 'name'], ['has', 'capacity_pretty']],
+									['concat', ['get', 'name'], ' ', ['get', 'capacity_pretty']],
+									['coalesce', ['get', 'name'], '']
+								]
+							]
+						})
 			},
-			paint: {
-				'text-color': labelColor,
-				'text-halo-color': labelHalo,
-				'text-halo-width': 1.5
-			}
+			...(isHistory
+				? {}
+				: {
+						paint: {
+							'text-color': labelColor,
+							'text-halo-color': labelHalo,
+							'text-halo-width': 1.5
+						}
+					})
 		},
 		{
-			id: 'plant_label_minor',
+			id: id('plant_label_minor'),
 			type: 'symbol',
-			source: 'power',
+			source,
 			'source-layer': 'power-point',
 			minzoom: 12,
-			filter: ['all', ['==', ['get', 'kind'], 'plant'], ['!', ['has', 'capacity']]],
+			filter: filter(PLANT_LABEL_MINOR_FILTER),
 			layout: {
-				visibility: visibility.plants ? 'visible' : 'none',
+				visibility: vis(visibility.plants),
 				'icon-image': plantIconExpression(),
 				'icon-size': ['interpolate', ['linear'], ['zoom'], 12, 0.85, 14, 1],
 				'icon-allow-overlap': false,
 				'icon-padding': 2,
-				'text-anchor': 'left',
-				'text-offset': [1.1, 0],
-				'text-justify': 'left',
-				'text-max-width': 8,
-				'text-size': ['interpolate', ['linear'], ['zoom'], 12, 11, 14, 13],
-				'text-field': ['coalesce', ['get', 'name'], '']
+				...(isHistory
+					? {}
+					: {
+							'text-anchor': 'left',
+							'text-offset': [1.1, 0],
+							'text-justify': 'left',
+							'text-max-width': 8,
+							'text-size': ['interpolate', ['linear'], ['zoom'], 12, 11, 14, 13],
+							'text-field': ['coalesce', ['get', 'name'], '']
+						})
 			},
-			paint: {
-				'text-color': labelColor,
-				'text-halo-color': labelHalo,
-				'text-halo-width': 1.5
-			}
+			...(isHistory
+				? {}
+				: {
+						paint: {
+							'text-color': labelColor,
+							'text-halo-color': labelHalo,
+							'text-halo-width': 1.5
+						}
+					})
 		},
 		{
-			id: 'generator_label',
+			id: id('generator_label'),
 			type: 'symbol',
-			source: 'power',
+			source,
 			'source-layer': 'power-point',
 			minzoom: 10,
-			filter: [
-				'all',
-				['==', ['get', 'kind'], 'generator'],
-				['!=', ['coalesce', ['get', 'fuel'], ''], 'solar']
-			],
+			filter: filter(GENERATOR_LABEL_FILTER),
 			layout: {
-				visibility: visibility.plants ? 'visible' : 'none',
+				visibility: vis(visibility.plants),
 				'icon-image': generatorIconExpression(),
 				'icon-size': ['interpolate', ['linear'], ['zoom'], 10, 0.3, 15, 0.9],
 				'icon-allow-overlap': false,
 				'icon-padding': 4,
-				'text-offset': [0, 1.8],
-				'text-size': 11,
-				'text-field': ['step', ['zoom'], '', 15, ['coalesce', ['get', 'name'], '']]
+				...(isHistory
+					? {}
+					: {
+							'text-offset': [0, 1.8],
+							'text-size': 11,
+							'text-field': ['step', ['zoom'], '', 15, ['coalesce', ['get', 'name'], '']]
+						})
 			},
-			paint: {
-				'text-color': labelColor,
-				'text-halo-color': labelHalo,
-				'text-halo-width': 1.5
-			}
+			...(isHistory
+				? {}
+				: {
+						paint: {
+							'text-color': labelColor,
+							'text-halo-color': labelHalo,
+							'text-halo-width': 1.5
+						}
+					})
 		}
 	);
 
 	return layers;
+}
+
+export function updatePowerLayerVisibility(
+	map: MapLibreMap,
+	visibility: LayerVisibility,
+	options?: { idPrefix?: string; visible?: boolean }
+): void {
+	const prefix = options?.idPrefix ?? '';
+	const master = options?.visible ?? true;
+	for (const { id, category } of LAYER_CATEGORIES) {
+		const layerId = `${prefix}${id}`;
+		if (!map.getLayer(layerId)) continue;
+		map.setLayoutProperty(
+			layerId,
+			'visibility',
+			master && visibility[category] ? 'visible' : 'none'
+		);
+	}
+}
+
+export function updatePowerTimeFilter(
+	map: MapLibreMap,
+	timestamp: number,
+	idPrefix = HISTORY_LAYER_PREFIX
+): void {
+	for (const { id, filter } of HISTORY_BASE_FILTERS) {
+		const layerId = `${idPrefix}${id}`;
+		if (map.getLayer(layerId)) {
+			map.setFilter(layerId, withTimeFilter(filter, timestamp));
+		}
+	}
 }
