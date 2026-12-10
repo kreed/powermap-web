@@ -46,18 +46,16 @@ const themeOptions = [
 					<MapIcon class="h-3.5 w-3.5" />
 					Map
 				</a>
-				{#if import.meta.env.DEV}
-					<a
-						href="/history"
-						class="flex items-center gap-1.5 rounded-md px-2.5 py-1 transition-colors {page.url.pathname ===
-						'/history'
-							? 'bg-neutral-200 text-neutral-950 dark:bg-neutral-800 dark:text-white'
-							: 'text-neutral-600 hover:bg-neutral-100 hover:text-neutral-900 dark:text-neutral-400 dark:hover:bg-neutral-900 dark:hover:text-neutral-200'}"
-					>
-						<History class="h-3.5 w-3.5" />
-						History
-					</a>
-				{/if}
+				<a
+					href="/history"
+					class="flex items-center gap-1.5 rounded-md px-2.5 py-1 transition-colors {page.url.pathname ===
+					'/history'
+						? 'bg-neutral-200 text-neutral-950 dark:bg-neutral-800 dark:text-white'
+						: 'text-neutral-600 hover:bg-neutral-100 hover:text-neutral-900 dark:text-neutral-400 dark:hover:bg-neutral-900 dark:hover:text-neutral-200'}"
+				>
+					<History class="h-3.5 w-3.5" />
+					History
+				</a>
 				<a
 					href="/edit"
 					class="flex items-center gap-1.5 rounded-md px-2.5 py-1 transition-colors {page.url.pathname ===
