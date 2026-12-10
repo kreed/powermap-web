@@ -18,10 +18,9 @@
 					href="https://www.openstreetmap.org/"
 					class="text-amber-600 underline hover:text-amber-500 dark:text-amber-400 dark:hover:text-amber-300"
 					>OpenStreetMap</a
-				>, an open map anyone can edit. Changes saved to OpenStreetMap appear here within ~1–2
-				minutes at zoom 6+ (and ~15 minutes at world/continental zoom). If you don't see a recent
-				edit right away, force-refresh your browser (<kbd>Ctrl+Shift+R</kbd> /
-				<kbd>Cmd+Shift+R</kbd>) to clear cached tiles.
+				>, an open map anyone can edit. Changes saved to OpenStreetMap are imported within ~1–2
+				minutes. Reload the page to fetch fresh tiles at zoom 6+; lower world/continental zoom
+				levels remain cached for up to several hours.
 			</p>
 		</header>
 
