@@ -165,30 +165,142 @@ function attachMapOverlays(map: maplibregl.Map, ts: number | null) {
 	attachHistoryOverlay(map, ts ?? nowTs, ts !== null);
 }
 
-function syncMapModeAndVisibility(
-	map: maplibregl.Map | undefined,
-	styleLoaded: boolean,
-	isLive: boolean,
-	fallbackTs: number,
-	vis: LayerVisibility
-) {
-	if (!map || !styleLoaded) return;
-	if (isLive && !map.getSource('power')) {
-		ensureLiveOverlay(map, true);
-	}
-	if (!isLive && archiveStatus === 'ready' && !map.getSource(HISTORY_SOURCE_ID)) {
-		attachHistoryOverlay(map, fallbackTs, true);
-	}
-	if (map.getSource('power')) {
-		updatePowerLayerVisibility(map, vis, { visible: isLive });
-	}
-	if (map.getSource(HISTORY_SOURCE_ID)) {
-		updatePowerLayerVisibility(map, vis, {
-			idPrefix: HISTORY_LAYER_PREFIX,
-			visible: !isLive
-		});
-	}
+const MODE_HANDOFF_TIMEOUT_MS = 2_000;
+
+/**
+ * Coordinates flicker-free switching between the historical PMTiles source and the live
+ * tile source: keeps the outgoing overlay visible until the incoming source finishes
+ * loading viewport tiles, eliminating the blank flash when entering/leaving Today.
+ */
+function createModeHandoff() {
+	let activeMode: 'live' | 'history' | null = null;
+	let cleanup: (() => void) | undefined;
+
+	const cancel = () => {
+		cleanup?.();
+		cleanup = undefined;
+	};
+
+	const reset = (mode: 'live' | 'history') => {
+		cancel();
+		activeMode = mode;
+	};
+
+	const sync = (
+		map: maplibregl.Map | undefined,
+		styleLoaded: boolean,
+		isLive: boolean,
+		fallbackTs: number,
+		vis: LayerVisibility
+	) => {
+		if (!map || !styleLoaded) return;
+
+		const nextMode: 'live' | 'history' = isLive ? 'live' : 'history';
+		const modeChanged = activeMode !== null && activeMode !== nextMode;
+		activeMode = nextMode;
+
+		if (isLive) {
+			if (!map.getSource('power')) {
+				ensureLiveOverlay(map, true);
+			}
+			updatePowerLayerVisibility(map, vis, { visible: true });
+		} else if (archiveStatus === 'ready') {
+			if (!map.getSource(HISTORY_SOURCE_ID)) {
+				attachHistoryOverlay(map, fallbackTs, true);
+			} else if (modeChanged) {
+				updatePowerTimeFilter(map, fallbackTs);
+			}
+			updatePowerLayerVisibility(map, vis, {
+				idPrefix: HISTORY_LAYER_PREFIX,
+				visible: true
+			});
+		}
+
+		const outgoingSourceId = isLive ? HISTORY_SOURCE_ID : 'power';
+		const incomingSourceId = isLive ? 'power' : HISTORY_SOURCE_ID;
+		const hideOutgoing = () => {
+			if (!map.getSource(outgoingSourceId)) return;
+			if (isLive) {
+				updatePowerLayerVisibility(map, vis, {
+					idPrefix: HISTORY_LAYER_PREFIX,
+					visible: false
+				});
+			} else {
+				updatePowerLayerVisibility(map, vis, { visible: false });
+			}
+		};
+
+		if (!map.getSource(outgoingSourceId)) {
+			cancel();
+			return;
+		}
+		if (!modeChanged && !cleanup) {
+			hideOutgoing();
+			return;
+		}
+		if (!modeChanged && cleanup) {
+			// Reflect layer category toggles immediately on the outgoing overlay while waiting.
+			if (isLive) {
+				updatePowerLayerVisibility(map, vis, {
+					idPrefix: HISTORY_LAYER_PREFIX,
+					visible: true
+				});
+			} else {
+				updatePowerLayerVisibility(map, vis, { visible: true });
+			}
+			return;
+		}
+
+		cancel();
+		if (!map.getSource(incomingSourceId)) {
+			hideOutgoing();
+			return;
+		}
+
+		let finished = false;
+		const finish = () => {
+			if (finished) return;
+			finished = true;
+			cancel();
+			if (activeMode === nextMode) {
+				hideOutgoing();
+			}
+		};
+
+		const onSourceData = (e: maplibregl.MapSourceDataEvent) => {
+			if (e.sourceId === incomingSourceId && map.isSourceLoaded(incomingSourceId)) {
+				finish();
+			}
+		};
+		const onIdle = () => {
+			if (map.isSourceLoaded(incomingSourceId)) {
+				finish();
+			}
+		};
+		const onFirstRender = () => {
+			if (map.isSourceLoaded(incomingSourceId)) {
+				finish();
+			} else {
+				map.on('sourcedata', onSourceData);
+				map.once('idle', onIdle);
+			}
+		};
+		const safety = setTimeout(finish, MODE_HANDOFF_TIMEOUT_MS);
+		map.once('render', onFirstRender);
+
+		cleanup = () => {
+			clearTimeout(safety);
+			map.off('render', onFirstRender);
+			map.off('sourcedata', onSourceData);
+			map.off('idle', onIdle);
+		};
+	};
+
+	return { sync, reset, cancel };
 }
+
+const mainModeHandoff = createModeHandoff();
+const compareModeHandoff = createModeHandoff();
 
 function formatBadgeDate(ts: number): string {
 	return new Date(ts * 1000).toLocaleDateString('en-US', {
@@ -283,6 +395,7 @@ onMount(() => {
 
 	map.on('style.load', () => {
 		mainStyleLoaded = true;
+		mainModeHandoff.reset(mainTs === null ? 'live' : 'history');
 		attachMapOverlays(map, mainTs);
 	});
 
@@ -309,6 +422,7 @@ onMount(() => {
 	}
 
 	return () => {
+		mainModeHandoff.cancel();
 		mainFilterScheduler.cancel();
 		window.removeEventListener('hashchange', onHashChange);
 		map.remove();
@@ -341,6 +455,7 @@ $effect(() => {
 	leftMap.addControl(new maplibregl.ScaleControl(), 'bottom-left');
 	leftMap.on('style.load', () => {
 		compareStyleLoaded = true;
+		compareModeHandoff.reset(leftTs === null ? 'live' : 'history');
 		attachMapOverlays(leftMap, leftTs);
 	});
 
@@ -372,6 +487,7 @@ $effect(() => {
 	leftMap.on('move', syncLeftToMain);
 
 	return () => {
+		compareModeHandoff.cancel();
 		compareFilterScheduler.cancel();
 		main.off('move', syncMainToLeft);
 		leftMap.off('move', syncLeftToMain);
@@ -402,14 +518,14 @@ $effect(() => {
 	const vis = { ...visibility };
 	const _status = archiveStatus;
 	void _status;
-	syncMapModeAndVisibility(
+	mainModeHandoff.sync(
 		mapInstance,
 		mainStyleLoaded,
 		mainIsLive,
 		untrack(() => mainTs) ?? nowTs,
 		vis
 	);
-	syncMapModeAndVisibility(
+	compareModeHandoff.sync(
 		compareMapInstance,
 		compareStyleLoaded,
 		leftIsLive,
