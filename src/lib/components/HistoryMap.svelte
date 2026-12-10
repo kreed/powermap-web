@@ -23,9 +23,9 @@ import {
 	HISTORY_LAYER_PREFIX,
 	HISTORY_MIN_TS,
 	HISTORY_SOURCE_ID,
-	HISTORY_TS_STATE_KEY,
 	type LayerVisibility,
-	updatePowerLayerVisibility
+	updatePowerLayerVisibility,
+	updatePowerTimeFilter
 } from '$lib/style/power-layers.js';
 import HistoryBar from './HistoryBar.svelte';
 import MapControls from './MapControls.svelte';
@@ -134,7 +134,6 @@ function ensureLiveOverlay(map: maplibregl.Map, showLive: boolean) {
 
 function attachHistoryOverlay(map: maplibregl.Map, ts: number, visible: boolean) {
 	if (archiveStatus !== 'ready') return;
-	map.setGlobalStateProperty(HISTORY_TS_STATE_KEY, ts);
 	if (!map.getSource(HISTORY_SOURCE_ID)) {
 		map.addSource(HISTORY_SOURCE_ID, {
 			type: 'vector',
@@ -147,7 +146,7 @@ function attachHistoryOverlay(map: maplibregl.Map, ts: number, visible: boolean)
 		highlightGridId: null,
 		source: HISTORY_SOURCE_ID,
 		idPrefix: HISTORY_LAYER_PREFIX,
-		history: true,
+		timeFilter: ts,
 		visible
 	});
 	for (const layer of layers) {
@@ -209,7 +208,7 @@ function createModeHandoff() {
 			if (!map.getSource(HISTORY_SOURCE_ID)) {
 				attachHistoryOverlay(map, fallbackTs, true);
 			} else if (modeChanged) {
-				map.setGlobalStateProperty(HISTORY_TS_STATE_KEY, fallbackTs);
+				updatePowerTimeFilter(map, fallbackTs);
 			}
 			updatePowerLayerVisibility(map, vis, {
 				idPrefix: HISTORY_LAYER_PREFIX,
@@ -572,7 +571,7 @@ function createFilterScheduler(getMap: () => maplibregl.Map | undefined) {
 		queuedTs = null;
 		inFlight = true;
 		lastAppliedMs = performance.now();
-		map.setGlobalStateProperty(HISTORY_TS_STATE_KEY, ts);
+		updatePowerTimeFilter(map, ts);
 
 		let done = false;
 		const finish = () => {
