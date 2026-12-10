@@ -333,6 +333,7 @@ onMount(() => {
 	}
 
 	return () => {
+		mainFilterScheduler.cancel();
 		window.removeEventListener('hashchange', onHashChange);
 		map.remove();
 		mapInstance = undefined;
@@ -395,6 +396,7 @@ $effect(() => {
 	leftMap.on('move', syncLeftToMain);
 
 	return () => {
+		compareFilterScheduler.cancel();
 		main.off('move', syncMainToLeft);
 		leftMap.off('move', syncLeftToMain);
 		leftMap.remove();
@@ -440,18 +442,98 @@ $effect(() => {
 	);
 });
 
-// 60fps GPU-only filter update for primary map
+const MIN_FILTER_INTERVAL_MS = 65;
+const FILTER_BACKPRESSURE_TIMEOUT_MS = 250;
+
+/**
+ * Coalesces rapid timestamp updates (60fps playback / slider scrubbing) so slow GPUs
+ * never accumulate a MapLibre worker re-bucketing backlog while still flushing the
+ * exact latest timestamp as soon as the previous frame finishes rendering.
+ */
+function createFilterScheduler(getMap: () => maplibregl.Map | undefined) {
+	let inFlight = false;
+	let lastAppliedMs = 0;
+	let queuedTs: number | null = null;
+	let timer: ReturnType<typeof setTimeout> | undefined;
+
+	const flush = () => {
+		if (timer !== undefined) {
+			clearTimeout(timer);
+			timer = undefined;
+		}
+		if (inFlight || queuedTs === null) return;
+
+		const map = getMap();
+		if (!map?.getSource(HISTORY_SOURCE_ID)) {
+			queuedTs = null;
+			return;
+		}
+
+		const waitMs = MIN_FILTER_INTERVAL_MS - (performance.now() - lastAppliedMs);
+		if (waitMs > 0) {
+			timer = setTimeout(flush, waitMs);
+			return;
+		}
+
+		const ts = queuedTs;
+		queuedTs = null;
+		inFlight = true;
+		lastAppliedMs = performance.now();
+		updateHistoryTimestamp(map, ts);
+
+		let done = false;
+		const finish = () => {
+			if (done) return;
+			done = true;
+			clearTimeout(safety);
+			inFlight = false;
+			if (queuedTs !== null) {
+				flush();
+			}
+		};
+		const safety = setTimeout(finish, FILTER_BACKPRESSURE_TIMEOUT_MS);
+		map.once('render', finish);
+	};
+
+	return {
+		schedule(ts: number) {
+			queuedTs = ts;
+			flush();
+		},
+		cancel() {
+			queuedTs = null;
+			inFlight = false;
+			if (timer !== undefined) {
+				clearTimeout(timer);
+				timer = undefined;
+			}
+		}
+	};
+}
+
+const mainFilterScheduler = createFilterScheduler(() => mapInstance);
+const compareFilterScheduler = createFilterScheduler(() => compareMapInstance);
+
+// Coalesced filter update for primary map
 $effect(() => {
 	const ts = mainTs;
-	if (ts === null || !mapInstance?.getSource(HISTORY_SOURCE_ID)) return;
-	updateHistoryTimestamp(mapInstance, ts);
+	if (ts === null) {
+		mainFilterScheduler.cancel();
+		return;
+	}
+	if (!mapInstance?.getSource(HISTORY_SOURCE_ID)) return;
+	mainFilterScheduler.schedule(ts);
 });
 
-// 60fps GPU-only filter update for left split map
+// Coalesced filter update for left split map
 $effect(() => {
 	const ts = leftTs;
-	if (ts === null || !compareMapInstance?.getSource(HISTORY_SOURCE_ID)) return;
-	updateHistoryTimestamp(compareMapInstance, ts);
+	if (ts === null) {
+		compareFilterScheduler.cancel();
+		return;
+	}
+	if (!compareMapInstance?.getSource(HISTORY_SOURCE_ID)) return;
+	compareFilterScheduler.schedule(ts);
 });
 
 function handleImageryChange(next: ImageryMode) {
