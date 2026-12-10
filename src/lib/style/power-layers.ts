@@ -17,6 +17,7 @@ export const HISTORY_MIN_TS = 1_325_376_000;
 
 export const HISTORY_SOURCE_ID = 'power-history';
 export const HISTORY_LAYER_PREFIX = 'history_';
+export const HISTORY_TS_STATE_KEY = 'ts';
 
 export interface LayerVisibility {
 	lines: boolean;
@@ -264,22 +265,10 @@ export const CLICKABLE_LAYER_IDS = [
 
 const HISTORY_LINE_LAYER_IDS = new Set(['line_cable', 'line_0v', 'line_1v']);
 
-const LINE_CONSTRUCTION_FILTER: FilterSpecification = ['==', ['get', 'construction'], true];
-const SUBSTATION_POINT_FILTER: FilterSpecification = ['==', ['get', 'kind'], 'substation'];
-const PLANT_LABEL_FILTER: FilterSpecification = [
-	'all',
-	['==', ['get', 'kind'], 'plant'],
-	['has', 'capacity']
-];
-const PLANT_LABEL_MINOR_FILTER: FilterSpecification = [
-	'all',
-	['==', ['get', 'kind'], 'plant'],
-	['!', ['has', 'capacity']]
-];
-const GENERATOR_LABEL_FILTER: FilterSpecification = [
-	'all',
-	['==', ['get', 'kind'], 'generator'],
-	['!=', ['coalesce', ['get', 'fuel'], ''], 'solar']
+const HISTORY_TS_EXPR: ExpressionSpecification = [
+	'to-number',
+	['global-state', HISTORY_TS_STATE_KEY],
+	HISTORY_MIN_TS
 ];
 
 const LAYER_CATEGORIES: ReadonlyArray<{ id: string; category: keyof LayerVisibility }> = [
@@ -299,27 +288,12 @@ const LAYER_CATEGORIES: ReadonlyArray<{ id: string; category: keyof LayerVisibil
 	{ id: 'generator_label', category: 'plants' }
 ];
 
-const HISTORY_BASE_FILTERS: ReadonlyArray<{ id: string; filter: FilterSpecification }> = [
-	...POWER_LINE_LAYERS.filter((l) => HISTORY_LINE_LAYER_IDS.has(l.id)).map((l) => ({
-		id: l.id,
-		filter: l.filter
-	})),
-	{ id: 'line_construction', filter: LINE_CONSTRUCTION_FILTER },
-	{ id: 'substation_point', filter: SUBSTATION_POINT_FILTER },
-	{ id: 'plant_label', filter: PLANT_LABEL_FILTER },
-	{ id: 'plant_label_minor', filter: PLANT_LABEL_MINOR_FILTER },
-	{ id: 'generator_label', filter: GENERATOR_LABEL_FILTER }
-];
-
-function withTimeFilter(
-	baseFilter: FilterSpecification,
-	timeFilter: number | undefined
-): FilterSpecification {
-	if (timeFilter === undefined) return baseFilter;
+function withTimeFilter(baseFilter: FilterSpecification, history: boolean): FilterSpecification {
+	if (!history) return baseFilter;
 	return [
 		'all',
-		['<=', ['get', 'vf'], timeFilter],
-		['>', ['get', 'vt'], timeFilter],
+		['<=', ['get', 'vf'], HISTORY_TS_EXPR],
+		['>', ['get', 'vt'], HISTORY_TS_EXPR],
 		baseFilter as ExpressionSpecification
 	];
 }
@@ -330,8 +304,8 @@ export interface PowerLayerOptions {
 	highlightGridId: string | null;
 	source?: string;
 	idPrefix?: string;
-	/** When set, restricts layers to the z0-z10 historical schema and wraps filters with `vf <= ts < vt`. */
-	timeFilter?: number;
+	/** When true, restricts layers to the z0-z10 historical schema and filters by `['global-state', 'ts']`. */
+	history?: boolean;
 	/** Master toggle combined with `visibility` (defaults to true). */
 	visible?: boolean;
 }
@@ -342,13 +316,13 @@ export function buildPowerLayers({
 	highlightGridId,
 	source = 'power',
 	idPrefix = '',
-	timeFilter,
+	history = false,
 	visible = true
 }: PowerLayerOptions): LayerSpecification[] {
-	const isHistory = timeFilter !== undefined;
+	const isHistory = history;
 	const id = (base: string) => `${idPrefix}${base}`;
 	const vis = (enabled: boolean): 'visible' | 'none' => (visible && enabled ? 'visible' : 'none');
-	const filter = (base: FilterSpecification) => withTimeFilter(base, timeFilter);
+	const filter = (base: FilterSpecification) => withTimeFilter(base, isHistory);
 	const labelColor = isDarkBg ? '#f3f4f6' : '#374151';
 	const labelHalo = isDarkBg ? '#09090b' : '#ffffff';
 
@@ -464,7 +438,7 @@ export function buildPowerLayers({
 			source,
 			'source-layer': 'power-line',
 			minzoom: 6,
-			filter: filter(LINE_CONSTRUCTION_FILTER),
+			filter: filter(['==', ['get', 'construction'], true]),
 			layout: { visibility: vis(visibility.lines) },
 			paint: {
 				'line-color': '#ffffff',
@@ -480,7 +454,7 @@ export function buildPowerLayers({
 			'source-layer': 'power-point',
 			minzoom: 5,
 			...(isHistory ? {} : { maxzoom: 14 }),
-			filter: filter(SUBSTATION_POINT_FILTER),
+			filter: filter(['==', ['get', 'kind'], 'substation']),
 			layout: { visibility: vis(visibility.substations) },
 			paint: {
 				'circle-color': voltageColorExpression('max_voltage', isDarkBg) as ExpressionSpecification,
@@ -539,7 +513,7 @@ export function buildPowerLayers({
 				source,
 				'source-layer': 'power-point',
 				minzoom: 10,
-				filter: SUBSTATION_POINT_FILTER,
+				filter: ['==', ['get', 'kind'], 'substation'],
 				layout: {
 					visibility: vis(visibility.substations),
 					'text-size': ['interpolate', ['linear'], ['zoom'], 10, 10, 16, 14],
@@ -569,7 +543,7 @@ export function buildPowerLayers({
 			source,
 			'source-layer': 'power-point',
 			minzoom: 6,
-			filter: filter(PLANT_LABEL_FILTER),
+			filter: filter(['all', ['==', ['get', 'kind'], 'plant'], ['has', 'capacity']]),
 			layout: {
 				visibility: vis(visibility.plants),
 				'icon-image': plantIconExpression(),
@@ -613,7 +587,7 @@ export function buildPowerLayers({
 			source,
 			'source-layer': 'power-point',
 			minzoom: 12,
-			filter: filter(PLANT_LABEL_MINOR_FILTER),
+			filter: filter(['all', ['==', ['get', 'kind'], 'plant'], ['!', ['has', 'capacity']]]),
 			layout: {
 				visibility: vis(visibility.plants),
 				'icon-image': plantIconExpression(),
@@ -647,7 +621,11 @@ export function buildPowerLayers({
 			source,
 			'source-layer': 'power-point',
 			minzoom: 10,
-			filter: filter(GENERATOR_LABEL_FILTER),
+			filter: filter([
+				'all',
+				['==', ['get', 'kind'], 'generator'],
+				['!=', ['coalesce', ['get', 'fuel'], ''], 'solar']
+			]),
 			layout: {
 				visibility: vis(visibility.plants),
 				'icon-image': generatorIconExpression(),
@@ -692,18 +670,5 @@ export function updatePowerLayerVisibility(
 			'visibility',
 			master && visibility[category] ? 'visible' : 'none'
 		);
-	}
-}
-
-export function updatePowerTimeFilter(
-	map: MapLibreMap,
-	timestamp: number,
-	idPrefix = HISTORY_LAYER_PREFIX
-): void {
-	for (const { id, filter } of HISTORY_BASE_FILTERS) {
-		const layerId = `${idPrefix}${id}`;
-		if (map.getLayer(layerId)) {
-			map.setFilter(layerId, withTimeFilter(filter, timestamp));
-		}
 	}
 }
