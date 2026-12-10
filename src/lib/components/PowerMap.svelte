@@ -22,7 +22,8 @@ import {
 	type LayerVisibility,
 	lineColorPaint,
 	lineOpacityPaint,
-	POWER_LINE_LAYERS
+	POWER_LINE_LAYERS,
+	updatePowerLayerVisibility
 } from '$lib/style/power-layers.js';
 import FeaturePopup, { type InspectedFeature } from './FeaturePopup.svelte';
 import MapControls from './MapControls.svelte';
@@ -245,31 +246,9 @@ $effect(() => {
 // Sync layer visibility toggles in-place
 $effect(() => {
 	const map = mapInstance;
-	const { lines, substations, plants, equipment } = visibility;
+	const vis = { ...visibility };
 	if (!map?.getSource('power')) return;
-
-	const setVis = (id: string, visible: boolean) => {
-		if (map.getLayer(id)) {
-			map.setLayoutProperty(id, 'visibility', visible ? 'visible' : 'none');
-		}
-	};
-
-	for (const layer of POWER_LINE_LAYERS) {
-		setVis(layer.id, lines);
-	}
-	setVis('line_construction', lines);
-	setVis('line_label', lines);
-	setVis('substation_fill', substations);
-	setVis('substation_outline', substations);
-	setVis('substation_point', substations);
-	setVis('substation_label', substations);
-	setVis('plant_fill', plants);
-	setVis('plant_outline', plants);
-	setVis('plant_label', plants);
-	setVis('plant_label_minor', plants);
-	setVis('generator_label', plants);
-	setVis('generator_polygon', plants);
-	setVis('equipment_symbols', equipment);
+	updatePowerLayerVisibility(map, vis);
 });
 
 // Sync grid highlight paint in-place

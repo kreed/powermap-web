@@ -1,7 +1,7 @@
 <script lang="ts">
 import { Columns2, Pause, Play } from '@lucide/svelte';
 import { slide } from 'svelte/transition';
-import { HISTORY_MIN_TS } from '$lib/style/history-layers.js';
+import { HISTORY_MIN_TS } from '$lib/style/power-layers.js';
 import TimelineSlider from './TimelineSlider.svelte';
 
 interface Props {

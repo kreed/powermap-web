@@ -19,16 +19,13 @@ import {
 } from '$lib/location.js';
 import { type BasemapId, getBasemapStyle, type ImageryMode } from '$lib/style/basemaps.js';
 import {
-	buildHistoryLayers,
+	buildPowerLayers,
+	HISTORY_LAYER_PREFIX,
 	HISTORY_MIN_TS,
 	HISTORY_SOURCE_ID,
-	updateHistoryTimestamp,
-	updateHistoryVisibility
-} from '$lib/style/history-layers.js';
-import {
-	buildPowerLayers,
 	type LayerVisibility,
-	POWER_LINE_LAYERS
+	updatePowerLayerVisibility,
+	updatePowerTimeFilter
 } from '$lib/style/power-layers.js';
 import HistoryBar from './HistoryBar.svelte';
 import MapControls from './MapControls.svelte';
@@ -123,13 +120,11 @@ function ensureLiveOverlay(map: maplibregl.Map, showLive: boolean) {
 			maxzoom: 14
 		});
 	}
-	const liveVis: LayerVisibility = showLive
-		? visibility
-		: { lines: false, substations: false, plants: false, equipment: false };
 	for (const layer of buildPowerLayers({
-		visibility: liveVis,
+		visibility,
 		isDarkBg,
-		highlightGridId: null
+		highlightGridId: null,
+		visible: showLive
 	})) {
 		if (!map.getLayer(layer.id)) {
 			map.addLayer(layer);
@@ -145,10 +140,13 @@ function attachHistoryOverlay(map: maplibregl.Map, ts: number, visible: boolean)
 			url: `pmtiles://${toAbsoluteUrl(config.historyUrl)}`
 		});
 	}
-	const layers = buildHistoryLayers({
+	const layers = buildPowerLayers({
 		visibility,
 		isDarkBg,
-		timestamp: ts,
+		highlightGridId: null,
+		source: HISTORY_SOURCE_ID,
+		idPrefix: HISTORY_LAYER_PREFIX,
+		timeFilter: ts,
 		visible
 	});
 	for (const layer of layers) {
@@ -156,33 +154,6 @@ function attachHistoryOverlay(map: maplibregl.Map, ts: number, visible: boolean)
 			map.addLayer(layer);
 		}
 	}
-}
-
-function syncLiveLayerVisibility(map: maplibregl.Map, showLive: boolean, vis: LayerVisibility) {
-	if (!map.getSource('power')) return;
-	const setVis = (id: string, visible: boolean) => {
-		if (map.getLayer(id)) {
-			map.setLayoutProperty(id, 'visibility', visible ? 'visible' : 'none');
-		}
-	};
-
-	const { lines, substations, plants, equipment } = vis;
-	for (const layer of POWER_LINE_LAYERS) {
-		setVis(layer.id, showLive && lines);
-	}
-	setVis('line_construction', showLive && lines);
-	setVis('line_label', showLive && lines);
-	setVis('substation_fill', showLive && substations);
-	setVis('substation_outline', showLive && substations);
-	setVis('substation_point', showLive && substations);
-	setVis('substation_label', showLive && substations);
-	setVis('plant_fill', showLive && plants);
-	setVis('plant_outline', showLive && plants);
-	setVis('plant_label', showLive && plants);
-	setVis('plant_label_minor', showLive && plants);
-	setVis('generator_label', showLive && plants);
-	setVis('generator_polygon', showLive && plants);
-	setVis('equipment_symbols', showLive && equipment);
 }
 
 function attachMapOverlays(map: maplibregl.Map, ts: number | null) {
@@ -208,9 +179,14 @@ function syncMapModeAndVisibility(
 	if (!isLive && archiveStatus === 'ready' && !map.getSource(HISTORY_SOURCE_ID)) {
 		attachHistoryOverlay(map, fallbackTs, true);
 	}
-	syncLiveLayerVisibility(map, isLive, vis);
+	if (map.getSource('power')) {
+		updatePowerLayerVisibility(map, vis, { visible: isLive });
+	}
 	if (map.getSource(HISTORY_SOURCE_ID)) {
-		updateHistoryVisibility(map, vis, !isLive);
+		updatePowerLayerVisibility(map, vis, {
+			idPrefix: HISTORY_LAYER_PREFIX,
+			visible: !isLive
+		});
 	}
 }
 
@@ -479,7 +455,7 @@ function createFilterScheduler(getMap: () => maplibregl.Map | undefined) {
 		queuedTs = null;
 		inFlight = true;
 		lastAppliedMs = performance.now();
-		updateHistoryTimestamp(map, ts);
+		updatePowerTimeFilter(map, ts);
 
 		let done = false;
 		const finish = () => {
