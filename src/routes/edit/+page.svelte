@@ -59,7 +59,7 @@
 				Vespucci, or QGIS using the TMS URL below (max zoom 18):
 			</p>
 			<pre
-				class="overflow-x-auto rounded-lg border border-neutral-200 bg-neutral-100 px-3 py-2 text-xs text-amber-700 dark:border-neutral-800 dark:bg-neutral-900 dark:text-amber-300"
+				class="overflow-x-auto rounded-lg border border-neutral-200 bg-neutral-100 px-3 py-2 text-[11px] text-amber-700 sm:text-xs dark:border-neutral-800 dark:bg-neutral-900 dark:text-amber-300"
 			>https://ohmsm.org/tiles/raster/&#123;z&#125;/&#123;x&#125;/&#123;y&#125;@2x.png</pre>
 			<p class="text-xs text-neutral-500 dark:text-neutral-400">
 				Standard 256px tiles are also available without <code>@2x</code>. In JOSM, right-click the

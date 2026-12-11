@@ -42,3 +42,9 @@ body {
 	border-color: rgb(163 163 163);
 	color: rgb(229 229 229);
 }
+
+@media (max-width: 639px) {
+	.maplibregl-ctrl-scale {
+		display: none;
+	}
+}

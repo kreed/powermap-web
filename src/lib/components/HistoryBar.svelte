@@ -193,45 +193,67 @@ $effect(() => {
 {/snippet}
 
 <div
-	class="pointer-events-auto w-[min(94vw,40rem)] rounded-xl border border-neutral-200/90 bg-white/90 px-3.5 py-2.5 text-xs text-neutral-800 shadow-lg backdrop-blur-md dark:border-neutral-800/90 dark:bg-neutral-950/90 dark:text-neutral-200 dark:shadow-2xl"
+	class="pointer-events-auto w-[min(94vw,40rem)] rounded-xl border border-neutral-200/90 bg-white/90 px-3 py-2 text-xs text-neutral-800 shadow-lg backdrop-blur-md sm:px-3.5 sm:py-2.5 dark:border-neutral-800/90 dark:bg-neutral-950/90 dark:text-neutral-200 dark:shadow-2xl"
 >
-	<div class="flex items-center gap-2.5">
-		<!-- Playback controls stay vertically centered in both single and split modes -->
-		<div class="flex w-[4.5rem] shrink-0 items-center gap-1.5">
+	<div class="flex flex-col gap-2 sm:flex-row sm:items-center sm:gap-2.5">
+		<div
+			class="order-2 flex items-center justify-between border-t border-neutral-200/70 pt-2 sm:contents dark:border-neutral-800/70"
+		>
+			<!-- Playback controls stay vertically centered in both single and split modes -->
+			<div class="flex w-[4.5rem] shrink-0 items-center gap-1.5 sm:order-1">
+				<button
+					type="button"
+					onclick={togglePlay}
+					aria-label={playing
+						? splitView
+							? 'Pause left map time-lapse'
+							: 'Pause time-lapse'
+						: splitView
+							? 'Play left map time-lapse'
+							: 'Play time-lapse'}
+					title={playing
+						? 'Pause time-lapse'
+						: splitView
+							? 'Play left map time-lapse'
+							: 'Play time-lapse'}
+					class="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-amber-500 text-neutral-950 shadow-xs transition-colors hover:bg-amber-400"
+				>
+					{#if playing}
+						<Pause class="h-3.5 w-3.5 fill-current" />
+					{:else}
+						<Play class="h-3.5 w-3.5 translate-x-[1px] fill-current" />
+					{/if}
+				</button>
+				<button
+					type="button"
+					onclick={cycleSpeed}
+					title="Playback speed"
+					class="h-7 flex-1 rounded-md border border-neutral-200 px-1 text-center font-mono text-[11px] font-medium text-neutral-600 hover:bg-neutral-100 dark:border-neutral-800 dark:text-neutral-300 dark:hover:bg-neutral-900"
+				>
+					{speed}×
+				</button>
+			</div>
+
+			<div
+				class="hidden w-px shrink-0 self-stretch bg-neutral-200/80 sm:order-3 sm:block dark:bg-neutral-800/80"
+			></div>
+
 			<button
 				type="button"
-				onclick={togglePlay}
-				aria-label={playing
-					? splitView
-						? 'Pause left map time-lapse'
-						: 'Pause time-lapse'
-					: splitView
-						? 'Play left map time-lapse'
-						: 'Play time-lapse'}
-				title={playing
-					? 'Pause time-lapse'
-					: splitView
-						? 'Play left map time-lapse'
-						: 'Play time-lapse'}
-				class="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-amber-500 text-neutral-950 shadow-xs transition-colors hover:bg-amber-400"
+				onclick={handleToggleSplit}
+				aria-pressed={splitView}
+				aria-label={splitView ? 'Exit split view' : 'Split view'}
+				title={splitView ? 'Exit split view' : 'Split view'}
+				class="flex h-7 shrink-0 items-center gap-1.5 rounded-lg border px-2 font-medium transition-colors sm:order-4 {splitView
+					? 'border-amber-500/50 bg-amber-500/15 text-amber-800 hover:bg-amber-500/25 dark:border-amber-400/40 dark:bg-amber-400/15 dark:text-amber-300 dark:hover:bg-amber-400/25'
+					: 'border-neutral-200 text-neutral-600 hover:bg-neutral-100 hover:text-neutral-900 dark:border-neutral-800 dark:text-neutral-300 dark:hover:bg-neutral-900 dark:hover:text-neutral-100'}"
 			>
-				{#if playing}
-					<Pause class="h-3.5 w-3.5 fill-current" />
-				{:else}
-					<Play class="h-3.5 w-3.5 translate-x-[1px] fill-current" />
-				{/if}
-			</button>
-			<button
-				type="button"
-				onclick={cycleSpeed}
-				title="Playback speed"
-				class="h-7 flex-1 rounded-md border border-neutral-200 px-1 text-center font-mono text-[11px] font-medium text-neutral-600 hover:bg-neutral-100 dark:border-neutral-800 dark:text-neutral-300 dark:hover:bg-neutral-900"
-			>
-				{speed}×
+				<Columns2 class="h-3.5 w-3.5" />
+				<span>Split</span>
 			</button>
 		</div>
 
-		<div class="flex min-w-0 flex-1 flex-col">
+		<div class="order-1 flex min-w-0 flex-1 flex-col sm:order-2">
 			<!-- Primary / Left pane slider + attached date pill (always playable) -->
 			<div class="flex items-center gap-2">
 				<div class="flex h-5 min-w-0 flex-1 items-center">
@@ -276,11 +298,13 @@ $effect(() => {
 				<div
 					class="flex min-w-0 flex-1 items-center justify-between text-[10px] leading-none text-neutral-500 dark:text-neutral-400"
 				>
-					{#each yearMarkers as mark}
+					{#each yearMarkers as mark, i}
 						<button
 							type="button"
 							onclick={() => handleMarkerClick(mark.ts)}
-							class="hover:text-neutral-900 dark:hover:text-neutral-100"
+							class="hover:text-neutral-900 dark:hover:text-neutral-100 {i % 2 === 1
+								? 'hidden sm:inline'
+								: ''}"
 						>
 							{mark.label}
 						</button>
@@ -298,21 +322,5 @@ $effect(() => {
 				<div class="w-[5.5rem] shrink-0"></div>
 			</div>
 		</div>
-
-		<div class="w-px shrink-0 self-stretch bg-neutral-200/80 dark:bg-neutral-800/80"></div>
-
-		<button
-			type="button"
-			onclick={handleToggleSplit}
-			aria-pressed={splitView}
-			aria-label={splitView ? 'Exit split view' : 'Split view'}
-			title={splitView ? 'Exit split view' : 'Split view'}
-			class="flex h-7 shrink-0 items-center gap-1.5 rounded-lg border px-2 font-medium transition-colors {splitView
-				? 'border-amber-500/50 bg-amber-500/15 text-amber-800 hover:bg-amber-500/25 dark:border-amber-400/40 dark:bg-amber-400/15 dark:text-amber-300 dark:hover:bg-amber-400/25'
-				: 'border-neutral-200 text-neutral-600 hover:bg-neutral-100 hover:text-neutral-900 dark:border-neutral-800 dark:text-neutral-300 dark:hover:bg-neutral-900 dark:hover:text-neutral-100'}"
-		>
-			<Columns2 class="h-3.5 w-3.5" />
-			<span class="hidden sm:inline">Split</span>
-		</button>
 	</div>
 </div>

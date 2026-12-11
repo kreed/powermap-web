@@ -30,8 +30,7 @@ import MapControls from './MapControls.svelte';
 
 if (typeof window !== 'undefined') {
 	maplibregl.setWorkerUrl(workerUrl);
-	const cores = navigator.hardwareConcurrency || 4;
-	maplibregl.setWorkerCount(Math.min(Math.max(cores - 2, 2), 6));
+	maplibregl.setWorkerCount(2);
 }
 
 let imagery = $state<ImageryMode>(resolveInitialBasemap());
