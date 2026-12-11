@@ -4,9 +4,6 @@
 //
 // Usage:
 //   npm run build:style
-//   node --experimental-strip-types scripts/build-overlay-style.ts \
-//     --tiles-url /power/{z}/{x}/{y} \
-//     --out ../powermap-tiles/charts/powermap/files/styles/power.json
 
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { registerHooks } from 'node:module';
