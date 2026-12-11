@@ -6,8 +6,10 @@
 
 export interface Env {
 	ASSETS: Fetcher;
-	/** Origin URL of the Martin tile server (e.g. https://origin.ohmsm.org) */
-	TILE_ORIGIN_URL: string;
+	/** Optional Cloudflare Workers VPC Service binding to private Martin tile server */
+	TILE_ORIGIN?: Fetcher;
+	/** Fallback origin URL of the Martin tile server when TILE_ORIGIN VPC binding is not configured */
+	TILE_ORIGIN_URL?: string;
 	/** Optional R2 bucket for P1b power-history.pmtiles */
 	HISTORY_BUCKET?: R2Bucket;
 }
@@ -33,12 +35,23 @@ function isRefreshRequested(request: Request, url: URL): boolean {
 }
 
 async function fetchOriginTile(
-	upstreamUrl: string,
+	env: Env,
+	upstreamPath: string,
 	method: string,
 	acceptEncoding: string
 ): Promise<Response | null> {
 	try {
-		return await fetch(upstreamUrl, {
+		if (env.TILE_ORIGIN) {
+			return await env.TILE_ORIGIN.fetch(`http://ohmsm-martin${upstreamPath}`, {
+				method,
+				headers: { 'Accept-Encoding': acceptEncoding }
+			});
+		}
+		if (!env.TILE_ORIGIN_URL) {
+			return null;
+		}
+		const originBase = env.TILE_ORIGIN_URL.replace(/\/$/, '');
+		return await fetch(`${originBase}${upstreamPath}`, {
 			method,
 			headers: { 'Accept-Encoding': acceptEncoding },
 			cf: { cacheTtl: 0 }
@@ -87,7 +100,6 @@ async function handleTileRequest(
 		return new Response('Method Not Allowed', { status: 405 });
 	}
 
-	const originBase = env.TILE_ORIGIN_URL.replace(/\/$/, '');
 	let upstreamPath = url.pathname.replace(/^\/tiles/, '');
 	let clientCacheControl =
 		'public, max-age=1800, s-maxage=21600, stale-while-revalidate=86400, stale-if-error=604800';
@@ -127,7 +139,6 @@ async function handleTileRequest(
 
 	const cache = caches.default;
 	const cacheKey = new Request(`${url.origin}${url.pathname}`, { method: 'GET' });
-	const upstreamUrl = `${originBase}${upstreamPath}`;
 	const acceptEncoding = request.headers.get('Accept-Encoding') || 'gzip';
 	const refresh = allowRefresh && isRefreshRequested(request, url);
 
@@ -143,7 +154,7 @@ async function handleTileRequest(
 				// refresh in the background; failed/5xx origin responses leave the stale entry intact.
 				ctx.waitUntil(
 					(async () => {
-						const bgRes = await fetchOriginTile(upstreamUrl, 'GET', 'gzip');
+						const bgRes = await fetchOriginTile(env, upstreamPath, 'GET', 'gzip');
 						if (bgRes?.ok) {
 							await cache.put(cacheKey, buildCacheableResponse(bgRes, Date.now()));
 						}
@@ -158,7 +169,7 @@ async function handleTileRequest(
 		}
 	}
 
-	const upstreamRes = await fetchOriginTile(upstreamUrl, request.method, acceptEncoding);
+	const upstreamRes = await fetchOriginTile(env, upstreamPath, request.method, acceptEncoding);
 	if (!upstreamRes) {
 		return new Response('Tile origin unavailable', {
 			status: 503,
