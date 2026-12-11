@@ -7,4 +7,4 @@ node_modules
 !.env.example
 static/sprites/
 static/tiles/
-static/josm-power-overlay.json
+static/power-overlay.json

@@ -1,7 +1,8 @@
 // Cloudflare Worker with Static Assets edge router for powermap-web.
-// - /*                     -> Static SvelteKit SPA, sprites, josm-power-overlay.json (handled before Worker via run_worker_first)
-// - /tiles/power/{z}/{x}/{y} -> Tiered edge cache (SWR) -> Martin tile backend via Cloudflare Tunnel
-// - /tiles/history.pmtiles   -> R2 Range requests (P1b time-lapse archive)
+// - /*                               -> Static SvelteKit SPA, sprites, power-overlay.json (handled before Worker via run_worker_first)
+// - /tiles/power/{z}/{x}/{y}         -> Tiered edge cache (SWR) -> Martin MVT tile backend via Cloudflare Tunnel
+// - /tiles/raster/{z}/{x}/{y}[@2x].png -> Tiered edge cache (SWR) -> Martin server-side raster PNGs
+// - /tiles/history.pmtiles           -> R2 Range requests (P1b time-lapse archive)
 
 export interface Env {
 	ASSETS: Fetcher;
@@ -11,7 +12,8 @@ export interface Env {
 	HISTORY_BUCKET?: R2Bucket;
 }
 
-const TILE_PATH_RE = /^\/tiles\/power\/(\d+)\/(\d+)\/(\d+)(?:\.pbf)?$/;
+const VECTOR_TILE_PATH_RE = /^\/tiles\/power\/(\d+)\/(\d+)\/(\d+)(?:\.pbf)?$/;
+const RASTER_TILE_PATH_RE = /^\/tiles\/raster\/(\d+)\/(\d+)\/(\d+)(@2x)?\.png$/;
 
 function corsHeaders(extra: Record<string, string> = {}): Headers {
 	const headers = new Headers(extra);
@@ -92,19 +94,35 @@ async function handleTileRequest(
 	let freshTtlSeconds = 21600;
 	let allowRefresh = false;
 
-	const match = TILE_PATH_RE.exec(url.pathname);
-	if (match) {
-		const z = Number(match[1]);
+	const vectorMatch = VECTOR_TILE_PATH_RE.exec(url.pathname);
+	const rasterMatch = vectorMatch ? null : RASTER_TILE_PATH_RE.exec(url.pathname);
+	if (vectorMatch) {
+		const z = Number(vectorMatch[1]);
 		if (z > 14) {
 			return new Response(null, { status: 204, headers: corsHeaders() });
 		}
-		upstreamPath = `/power/${match[1]}/${match[2]}/${match[3]}`;
+		upstreamPath = `/power/${vectorMatch[1]}/${vectorMatch[2]}/${vectorMatch[3]}`;
 		if (z >= 6) {
 			clientCacheControl =
 				'public, max-age=300, s-maxage=3600, stale-while-revalidate=86400, stale-if-error=604800';
 			freshTtlSeconds = 3600;
 			allowRefresh = true;
 		}
+	} else if (rasterMatch) {
+		const z = Number(rasterMatch[1]);
+		if (z > 18) {
+			return new Response(null, { status: 204, headers: corsHeaders() });
+		}
+		const scale = rasterMatch[4] ?? '';
+		upstreamPath = `/style/power/${rasterMatch[1]}/${rasterMatch[2]}/${rasterMatch[3]}${scale}.png`;
+		if (z >= 6) {
+			clientCacheControl =
+				'public, max-age=300, s-maxage=3600, stale-while-revalidate=86400, stale-if-error=604800';
+			freshTtlSeconds = 3600;
+			allowRefresh = true;
+		}
+	} else if (url.pathname.startsWith('/tiles/raster/')) {
+		return new Response('Not Found', { status: 404, headers: corsHeaders() });
 	}
 
 	const cache = caches.default;
@@ -258,7 +276,7 @@ export default {
 		if (url.pathname === '/tiles/history.pmtiles') {
 			return handleHistoryPmtiles(request, env);
 		}
-		if (url.pathname.startsWith('/tiles/power')) {
+		if (url.pathname.startsWith('/tiles/power') || url.pathname.startsWith('/tiles/raster/')) {
 			return handleTileRequest(request, env, url, ctx);
 		}
 

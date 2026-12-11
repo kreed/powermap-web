@@ -4,5 +4,5 @@
 /sprites/*
   Cache-Control: public, max-age=3600, stale-while-revalidate=86400
 
-/josm-power-overlay.json
+/power-overlay.json
   Cache-Control: public, max-age=300, stale-while-revalidate=3600
