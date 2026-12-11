@@ -28,4 +28,4 @@ jobs:
       - run: npm run check
       - run: npm run build
       - name: Verify generated JOSM style JSON
-        run: jq -e '.version == 8 and (.layers | length) > 20' build/josm-power-overlay.json
+        run: jq -e '.version == 8 and (.layers | length) > 20' build/power-overlay.json
