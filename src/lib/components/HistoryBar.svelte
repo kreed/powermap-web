@@ -216,7 +216,9 @@ $effect(() => {
 						: splitView
 							? 'Play left map time-lapse'
 							: 'Play time-lapse'}
-					class="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-amber-500 text-neutral-950 shadow-xs transition-colors hover:bg-amber-400"
+					class="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border transition-colors {playing
+						? 'border-amber-500/50 bg-amber-500/15 text-amber-800 hover:bg-amber-500/25 dark:border-amber-400/40 dark:bg-amber-400/15 dark:text-amber-300 dark:hover:bg-amber-400/25'
+						: 'border-neutral-200 text-amber-600 hover:bg-neutral-100 hover:text-amber-700 dark:border-neutral-800 dark:text-amber-400 dark:hover:bg-neutral-900 dark:hover:text-amber-300'}"
 				>
 					{#if playing}
 						<Pause class="h-3.5 w-3.5 fill-current" />
