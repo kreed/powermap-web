@@ -36,7 +36,8 @@ function ensurePmtilesProtocol() {
 	maplibregl.setWorkerUrl(workerUrl);
 	// MapLibre defaults to 1 worker on non-Safari browsers, serializing tile re-bucketing on 1 core.
 	const cores = navigator.hardwareConcurrency || 4;
-	maplibregl.setWorkerCount(Math.min(Math.max(cores - 2, 2), 6));
+	const maxWorkers = window.innerWidth < 640 ? 3 : 6;
+	maplibregl.setWorkerCount(Math.min(Math.max(cores - 2, 2), maxWorkers));
 	const pmtilesProtocol = new Protocol();
 	maplibregl.addProtocol('pmtiles', pmtilesProtocol.tile);
 	protocolRegistered = true;

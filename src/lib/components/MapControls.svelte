@@ -7,6 +7,7 @@ import {
 	Palette,
 	SlidersHorizontal
 } from '@lucide/svelte';
+import { onMount } from 'svelte';
 import type { ImageryMode } from '$lib/style/basemaps.js';
 import {
 	HVDC_COLORS,
@@ -40,9 +41,13 @@ let {
 	onClearGridHighlight
 }: Props = $props();
 
-let open = $state(true);
+let open = $state(false);
 let layersOpen = $state(false);
 let legendOpen = $state(false);
+
+onMount(() => {
+	open = window.innerWidth >= 640;
+});
 
 const imageryOptions: { id: ImageryMode; label: string }[] = [
 	{ id: 'streets', label: 'Streets' },
@@ -79,26 +84,34 @@ const legendGroups = $derived(
 );
 </script>
 
-<div
-	class="pointer-events-auto w-64 rounded-xl border border-neutral-200/90 bg-white/90 text-xs text-neutral-800 shadow-lg backdrop-blur-md dark:border-neutral-800/90 dark:bg-neutral-950/90 dark:text-neutral-200 dark:shadow-2xl"
->
+{#if !open}
 	<button
 		type="button"
-		onclick={() => (open = !open)}
-		class="flex w-full items-center justify-between rounded-xl px-3 py-2.5 font-medium text-neutral-900 hover:bg-neutral-100/70 dark:text-neutral-100 dark:hover:bg-neutral-900/60"
+		onclick={() => (open = true)}
+		aria-label="Map Settings"
+		aria-expanded="false"
+		title="Map Settings"
+		class="pointer-events-auto flex h-9 w-9 items-center justify-center rounded-xl border border-neutral-200/90 bg-white/90 text-neutral-800 shadow-lg backdrop-blur-md transition-colors hover:bg-neutral-100/90 dark:border-neutral-800/90 dark:bg-neutral-950/90 dark:text-neutral-200 dark:shadow-2xl dark:hover:bg-neutral-900/90"
 	>
-		<span class="flex items-center gap-2">
-			<SlidersHorizontal class="h-3.5 w-3.5 text-amber-500 dark:text-amber-400" />
-			Map Settings
-		</span>
-		{#if open}
-			<ChevronUp class="h-3.5 w-3.5 text-neutral-500 dark:text-neutral-400" />
-		{:else}
-			<ChevronDown class="h-3.5 w-3.5 text-neutral-500 dark:text-neutral-400" />
-		{/if}
+		<SlidersHorizontal class="h-4 w-4 text-amber-500 dark:text-amber-400" aria-hidden="true" />
 	</button>
+{:else}
+	<div
+		class="pointer-events-auto w-64 rounded-xl border border-neutral-200/90 bg-white/90 text-xs text-neutral-800 shadow-lg backdrop-blur-md dark:border-neutral-800/90 dark:bg-neutral-950/90 dark:text-neutral-200 dark:shadow-2xl"
+	>
+		<button
+			type="button"
+			onclick={() => (open = false)}
+			aria-expanded="true"
+			class="flex w-full items-center justify-between rounded-xl px-3 py-2.5 font-medium text-neutral-900 hover:bg-neutral-100/70 dark:text-neutral-100 dark:hover:bg-neutral-900/60"
+		>
+			<span class="flex items-center gap-2">
+				<SlidersHorizontal class="h-3.5 w-3.5 text-amber-500 dark:text-amber-400" />
+				Map Settings
+			</span>
+			<ChevronUp class="h-3.5 w-3.5 text-neutral-500 dark:text-neutral-400" />
+		</button>
 
-	{#if open}
 		<div class="space-y-3 border-t border-neutral-200/80 p-3 dark:border-neutral-800/80">
 			<!-- Compact Streets vs Satellite basemap selector -->
 			<div class="flex items-center justify-between gap-2">
@@ -227,5 +240,5 @@ const legendGroups = $derived(
 				{/if}
 			</div>
 		</div>
-	{/if}
-</div>
+	</div>
+{/if}
