@@ -1,4 +1,4 @@
-import type { ImageryMode } from '$lib/style/basemaps.js';
+import type { ImageryMode } from '#lib/style/basemaps.js';
 
 export interface MapView {
 	center: [number, number];

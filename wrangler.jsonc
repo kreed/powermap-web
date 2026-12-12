@@ -14,8 +14,5 @@
 		"binding": "ASSETS",
 		"not_found_handling": "single-page-application",
 		"run_worker_first": ["/tiles/*", "/api/geo"]
-	},
-	"vars": {
-		"TILE_ORIGIN_URL": "https://origin.ohmsm.org"
 	}
 }

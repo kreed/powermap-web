@@ -1,21 +1,25 @@
 <script lang="ts">
 import * as maplibregl from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
-import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
 import { mode } from 'mode-watcher';
 import { onMount } from 'svelte';
-import { config } from '$lib/config.js';
+import { config } from '#lib/config.js';
 import {
-	fetchGeoIpView,
-	type MapView,
-	parseHash,
 	resolveInitialBasemap,
 	resolveInitialView,
 	savePersistedBasemap,
-	savePersistedView,
 	writeMapHash
-} from '$lib/location.js';
-import { type BasemapId, getBasemapStyle, type ImageryMode } from '$lib/style/basemaps.js';
+} from '#lib/location.js';
+import {
+	bindMapNavigation,
+	currentMapView,
+	ensureMapLibreWorker,
+	isDarkBasemap,
+	registerPowerSprite,
+	resolveBasemap,
+	toAbsoluteUrl
+} from '#lib/map.js';
+import { type BasemapId, getBasemapStyle, type ImageryMode } from '#lib/style/basemaps.js';
 import {
 	buildPowerLayers,
 	CLICKABLE_LAYER_IDS,
@@ -24,17 +28,13 @@ import {
 	lineOpacityPaint,
 	POWER_LINE_LAYERS,
 	updatePowerLayerVisibility
-} from '$lib/style/power-layers.js';
+} from '#lib/style/power-layers.js';
 import FeaturePopup, {
 	attachFeatureInspector,
 	type InspectedFeature
 } from './FeaturePopup.svelte';
+import MapAttribution from './MapAttribution.svelte';
 import MapControls from './MapControls.svelte';
-
-if (typeof window !== 'undefined') {
-	maplibregl.setWorkerUrl(workerUrl);
-	maplibregl.setWorkerCount(2);
-}
 
 let imagery = $state<ImageryMode>(resolveInitialBasemap());
 let visibility = $state<LayerVisibility>({
@@ -50,50 +50,17 @@ let container: HTMLDivElement | undefined;
 let mapInstance: maplibregl.Map | undefined;
 let mountedBasemap: BasemapId | undefined;
 
-const basemap = $derived<BasemapId>(
-	imagery === 'imagery'
-		? 'imagery'
-		: imagery === 'off'
-			? mode.current === 'light'
-				? 'none-light'
-				: 'none-dark'
-			: mode.current === 'light'
-				? 'light'
-				: 'dark'
-);
-const isDarkBg = $derived(
-	basemap === 'dark' || basemap === 'imagery' || basemap === 'none-dark'
-);
-
-function getAbsoluteTileUrl(): string {
-	if (config.tilesUrl.startsWith('http://') || config.tilesUrl.startsWith('https://')) {
-		return config.tilesUrl;
-	}
-	if (typeof window !== 'undefined') {
-		return `${window.location.origin}${config.tilesUrl}`;
-	}
-	return config.tilesUrl;
-}
+const basemap = $derived<BasemapId>(resolveBasemap(imagery, mode.current));
+const isDarkBg = $derived(isDarkBasemap(basemap));
 
 function attachPowerOverlay(map: maplibregl.Map) {
 	map.setProjection({ type: 'globe' });
-
-	const spriteUrl = `${window.location.origin}/sprites/power`;
-	const mapWithSprite = map as maplibregl.Map & {
-		addSprite?: (id: string, url: string) => void;
-	};
-	if (typeof mapWithSprite.addSprite === 'function') {
-		try {
-			mapWithSprite.addSprite('power', spriteUrl);
-		} catch {
-			// Sprite already registered on this style
-		}
-	}
+	registerPowerSprite(map);
 
 	if (!map.getSource('power')) {
 		map.addSource('power', {
 			type: 'vector',
-			tiles: [getAbsoluteTileUrl()],
+			tiles: [toAbsoluteUrl(config.tilesUrl)],
 			minzoom: 0,
 			maxzoom: 14
 		});
@@ -111,18 +78,9 @@ function attachPowerOverlay(map: maplibregl.Map) {
 	}
 }
 
-function currentMapView(map: maplibregl.Map): MapView {
-	const c = map.getCenter();
-	return {
-		center: [c.lng, c.lat],
-		zoom: map.getZoom(),
-		bearing: map.getBearing(),
-		pitch: map.getPitch()
-	};
-}
-
 onMount(() => {
 	if (!container) return;
+	ensureMapLibreWorker();
 
 	const navEntry = performance.getEntriesByType('navigation')[0] as
 		| PerformanceNavigationTiming
@@ -138,9 +96,6 @@ onMount(() => {
 	};
 
 	const initial = resolveInitialView();
-	let geoIpApplied = !initial.needsGeoIp;
-	let userInteracted = false;
-
 	mountedBasemap = basemap;
 	const map = new maplibregl.Map({
 		container,
@@ -160,26 +115,14 @@ onMount(() => {
 	});
 	mapInstance = map;
 
-	if (geoIpApplied) {
-		writeMapHash(initial.view, imagery);
-	}
-
-	const onHashChange = () => {
-		const { view, basemap: fromHash } = parseHash(window.location.hash);
-		if (fromHash && fromHash !== imagery) {
-			imagery = fromHash;
-			savePersistedBasemap(fromHash);
+	const unbindNavigation = bindMapNavigation(
+		map,
+		initial,
+		() => imagery,
+		(next) => {
+			imagery = next;
 		}
-		if (view) {
-			map.jumpTo({
-				center: view.center,
-				zoom: view.zoom,
-				bearing: view.bearing ?? 0,
-				pitch: view.pitch ?? 0
-			});
-		}
-	};
-	window.addEventListener('hashchange', onHashChange);
+	);
 
 	map.addControl(new maplibregl.NavigationControl(), 'top-right');
 	map.addControl(new maplibregl.ScaleControl(), 'bottom-left');
@@ -192,19 +135,6 @@ onMount(() => {
 		}
 	});
 
-	map.on('movestart', (e: maplibregl.MapLibreEvent & { originalEvent?: Event }) => {
-		if (e.originalEvent) {
-			userInteracted = true;
-		}
-	});
-
-	map.on('moveend', () => {
-		if (!geoIpApplied && !userInteracted) return;
-		const view = currentMapView(map);
-		writeMapHash(view, imagery);
-		savePersistedView(view);
-	});
-
 	attachFeatureInspector(
 		map,
 		() => CLICKABLE_LAYER_IDS,
@@ -213,18 +143,9 @@ onMount(() => {
 		}
 	);
 
-	if (!geoIpApplied) {
-		void fetchGeoIpView().then((geo) => {
-			geoIpApplied = true;
-			if (geo && !userInteracted) {
-				map.jumpTo({ center: geo.center, zoom: geo.zoom });
-			}
-		});
-	}
-
 	return () => {
 		clearReloadFresh();
-		window.removeEventListener('hashchange', onHashChange);
+		unbindNavigation();
 		map.remove();
 		mapInstance = undefined;
 	};
@@ -304,39 +225,5 @@ function toggleLayer(key: keyof LayerVisibility) {
 		</div>
 	{/if}
 
-	<!-- OSM.org-style non-collapsible bottom-right attribution -->
-	<div
-		class="absolute right-0 bottom-0 z-10 border-t border-l border-neutral-300/80 bg-white/85 px-2 py-0.5 text-[11px] leading-tight text-neutral-700 backdrop-blur-xs dark:border-neutral-800 dark:bg-neutral-950/85 dark:text-neutral-300"
-	>
-		<a
-			href="https://www.openstreetmap.org/copyright"
-			target="_blank"
-			rel="noopener noreferrer"
-			class="hover:underline">© OpenStreetMap contributors</a
-		>
-		{#if imagery === 'imagery'}
-			·
-			<a
-				href="https://goto.arcgisonline.com/maps/World_Imagery"
-				target="_blank"
-				rel="noopener noreferrer"
-				class="hover:underline">© Esri</a
-			>
-		{:else if imagery === 'streets'}
-			·
-			<a
-				href="https://openfreemap.org/"
-				target="_blank"
-				rel="noopener noreferrer"
-				class="hover:underline">OpenFreeMap</a
-			>
-			·
-			<a
-				href="https://openmaptiles.org/"
-				target="_blank"
-				rel="noopener noreferrer"
-				class="hover:underline">© OpenMapTiles</a
-			>
-		{/if}
-	</div>
+	<MapAttribution {imagery} />
 </div>

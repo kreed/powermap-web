@@ -42,7 +42,7 @@ Copy `.env.example` to `.env` (or configure build environment variables) to cust
 - `PUBLIC_TILES_URL` — tile URL template used by the browser (default: `/tiles/power/{z}/{x}/{y}`)
 - `PUBLIC_IMAGERY_URL` / `PUBLIC_IMAGERY_ATTRIBUTION` — satellite raster layer
 
-The production output in `build/` can be served from any static host. To deploy with the bundled Cloudflare Worker edge cache, set `TILE_ORIGIN_URL` in `wrangler.jsonc` to your tile backend origin, then run:
+The production output in `build/` can be served from any static host. To deploy with the bundled Cloudflare Worker edge cache, bind your private Martin backend as a Cloudflare Workers VPC Service named `TILE_ORIGIN` in `wrangler.jsonc`, then run:
 
 ```bash
 npm run build:sprites

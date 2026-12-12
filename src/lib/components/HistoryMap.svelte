@@ -2,21 +2,26 @@
 import { GripVertical } from '@lucide/svelte';
 import * as maplibregl from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
-import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
 import { mode } from 'mode-watcher';
 import { onMount, untrack } from 'svelte';
-import { config } from '$lib/config.js';
+import { config } from '#lib/config.js';
 import {
-	fetchGeoIpView,
-	type MapView,
-	parseHash,
 	resolveInitialBasemap,
 	resolveInitialView,
 	savePersistedBasemap,
-	savePersistedView,
 	writeMapHash
-} from '$lib/location.js';
-import { type BasemapId, getBasemapStyle, type ImageryMode } from '$lib/style/basemaps.js';
+} from '#lib/location.js';
+import {
+	bindMapNavigation,
+	currentMapView,
+	ensureMapLibreWorker,
+	isDarkBasemap,
+	registerPowerSprite,
+	resolveBasemap,
+	toAbsoluteUrl,
+	waitForSourceLoaded
+} from '#lib/map.js';
+import { type BasemapId, getBasemapStyle, type ImageryMode } from '#lib/style/basemaps.js';
 import {
 	buildPowerLayers,
 	CLICKABLE_LAYER_IDS,
@@ -27,24 +32,14 @@ import {
 	type LayerVisibility,
 	updatePowerLayerVisibility,
 	updatePowerTimeFilter
-} from '$lib/style/power-layers.js';
+} from '#lib/style/power-layers.js';
 import FeaturePopup, {
 	attachFeatureInspector,
 	type InspectedFeature
 } from './FeaturePopup.svelte';
 import HistoryBar from './HistoryBar.svelte';
+import MapAttribution from './MapAttribution.svelte';
 import MapControls from './MapControls.svelte';
-
-let workerInitialized = false;
-function ensureMapLibreWorker() {
-	if (typeof window === 'undefined' || workerInitialized) return;
-	maplibregl.setWorkerUrl(workerUrl);
-	// MapLibre defaults to 1 worker on non-Safari browsers, serializing tile re-bucketing on 1 core.
-	const cores = navigator.hardwareConcurrency || 4;
-	const maxWorkers = window.innerWidth < 640 ? 3 : 6;
-	maplibregl.setWorkerCount(Math.min(Math.max(cores - 2, 2), maxWorkers));
-	workerInitialized = true;
-}
 
 const nowTs = Math.floor(Date.now() / 1000);
 const defaultSplitLeftTs = Math.floor(Date.UTC(2015, 0, 1) / 1000);
@@ -73,49 +68,13 @@ let compareStyleLoaded = false;
 let mountedBasemap: BasemapId | undefined;
 let mountedCompareBasemap: BasemapId | undefined;
 
-const basemap = $derived<BasemapId>(
-	imagery === 'imagery'
-		? 'imagery'
-		: imagery === 'off'
-			? mode.current === 'light'
-				? 'none-light'
-				: 'none-dark'
-			: mode.current === 'light'
-				? 'light'
-				: 'dark'
-);
-const isDarkBg = $derived(
-	basemap === 'dark' || basemap === 'imagery' || basemap === 'none-dark'
-);
+const basemap = $derived<BasemapId>(resolveBasemap(imagery, mode.current));
+const isDarkBg = $derived(isDarkBasemap(basemap));
 
 // Primary (base) map shows leftTs when unsplit, or rightTs (right half) when split
 const mainTs = $derived<number | null>(splitView ? rightTs : leftTs);
 const mainIsLive = $derived(mainTs === null);
 const leftIsLive = $derived(leftTs === null);
-
-function toAbsoluteUrl(path: string): string {
-	if (path.startsWith('http://') || path.startsWith('https://')) {
-		return path;
-	}
-	if (typeof window !== 'undefined') {
-		return `${window.location.origin}${path}`;
-	}
-	return path;
-}
-
-function registerPowerSprite(map: maplibregl.Map) {
-	const spriteUrl = `${window.location.origin}/sprites/power`;
-	const mapWithSprite = map as maplibregl.Map & {
-		addSprite?: (id: string, url: string) => void;
-	};
-	if (typeof mapWithSprite.addSprite === 'function') {
-		try {
-			mapWithSprite.addSprite('power', spriteUrl);
-		} catch {
-			// Sprite already registered on this style
-		}
-	}
-}
 
 function ensureLiveOverlay(map: maplibregl.Map, showLive: boolean) {
 	if (!map.getSource('power')) {
@@ -276,43 +235,12 @@ function createModeHandoff() {
 			return;
 		}
 
-		let finished = false;
-		const finish = () => {
-			if (finished) return;
-			finished = true;
-			cancel();
+		cleanup = waitForSourceLoaded(map, incomingSourceId, MODE_HANDOFF_TIMEOUT_MS, () => {
+			cleanup = undefined;
 			if (activeMode === nextMode) {
 				hideOutgoing();
 			}
-		};
-
-		const onSourceData = (e: maplibregl.MapSourceDataEvent) => {
-			if (e.sourceId === incomingSourceId && map.isSourceLoaded(incomingSourceId)) {
-				finish();
-			}
-		};
-		const onIdle = () => {
-			if (map.isSourceLoaded(incomingSourceId)) {
-				finish();
-			}
-		};
-		const onFirstRender = () => {
-			if (map.isSourceLoaded(incomingSourceId)) {
-				finish();
-			} else {
-				map.on('sourcedata', onSourceData);
-				map.once('idle', onIdle);
-			}
-		};
-		const safety = setTimeout(finish, MODE_HANDOFF_TIMEOUT_MS);
-		map.once('render', onFirstRender);
-
-		cleanup = () => {
-			clearTimeout(safety);
-			map.off('render', onFirstRender);
-			map.off('sourcedata', onSourceData);
-			map.off('idle', onIdle);
-		};
+		});
 	};
 
 	return { sync, reset, cancel };
@@ -327,16 +255,6 @@ function formatBadgeDate(ts: number): string {
 		year: 'numeric',
 		timeZone: 'UTC'
 	});
-}
-
-function currentMapView(map: maplibregl.Map): MapView {
-	const c = map.getCenter();
-	return {
-		center: [c.lng, c.lat],
-		zoom: map.getZoom(),
-		bearing: map.getBearing(),
-		pitch: map.getPitch()
-	};
 }
 
 function handleSplitViewChange(nextSplit: boolean) {
@@ -361,9 +279,6 @@ onMount(() => {
 	ensureMapLibreWorker();
 
 	const initial = resolveInitialView();
-	let geoIpApplied = !initial.needsGeoIp;
-	let userInteracted = false;
-
 	mountedBasemap = basemap;
 	const map = new maplibregl.Map({
 		container,
@@ -377,26 +292,14 @@ onMount(() => {
 	});
 	mapInstance = map;
 
-	if (geoIpApplied) {
-		writeMapHash(initial.view, imagery);
-	}
-
-	const onHashChange = () => {
-		const { view, basemap: fromHash } = parseHash(window.location.hash);
-		if (fromHash && fromHash !== imagery) {
-			imagery = fromHash;
-			savePersistedBasemap(fromHash);
+	const unbindNavigation = bindMapNavigation(
+		map,
+		initial,
+		() => imagery,
+		(next) => {
+			imagery = next;
 		}
-		if (view) {
-			map.jumpTo({
-				center: view.center,
-				zoom: view.zoom,
-				bearing: view.bearing ?? 0,
-				pitch: view.pitch ?? 0
-			});
-		}
-	};
-	window.addEventListener('hashchange', onHashChange);
+	);
 
 	map.addControl(new maplibregl.NavigationControl(), 'top-right');
 	map.addControl(new maplibregl.ScaleControl(), 'bottom-left');
@@ -409,32 +312,10 @@ onMount(() => {
 
 	wirePaneInspector(map, () => mainIsLive);
 
-	map.on('movestart', (e: maplibregl.MapLibreEvent & { originalEvent?: Event }) => {
-		if (e.originalEvent) {
-			userInteracted = true;
-		}
-	});
-
-	map.on('moveend', () => {
-		if (!geoIpApplied && !userInteracted) return;
-		const view = currentMapView(map);
-		writeMapHash(view, imagery);
-		savePersistedView(view);
-	});
-
-	if (!geoIpApplied) {
-		void fetchGeoIpView().then((geo) => {
-			geoIpApplied = true;
-			if (geo && !userInteracted) {
-				map.jumpTo({ center: geo.center, zoom: geo.zoom });
-			}
-		});
-	}
-
 	return () => {
 		mainModeHandoff.cancel();
 		mainFilterScheduler.cancel();
-		window.removeEventListener('hashchange', onHashChange);
+		unbindNavigation();
 		map.remove();
 		mapInstance = undefined;
 		mainStyleLoaded = false;
@@ -584,43 +465,18 @@ function createFilterScheduler(getMap: () => maplibregl.Map | undefined) {
 		lastAppliedMs = performance.now();
 		updatePowerTimeFilter(map, ts);
 
-		let done = false;
-		const finish = () => {
-			if (done) return;
-			done = true;
-			cleanupWait?.();
-			cleanupWait = undefined;
-			inFlight = false;
-			if (queuedTs !== null) {
-				flush();
+		cleanupWait = waitForSourceLoaded(
+			map,
+			HISTORY_SOURCE_ID,
+			FILTER_BACKPRESSURE_TIMEOUT_MS,
+			() => {
+				cleanupWait = undefined;
+				inFlight = false;
+				if (queuedTs !== null) {
+					flush();
+				}
 			}
-		};
-		const onSourceData = (e: maplibregl.MapSourceDataEvent) => {
-			if (e.sourceId === HISTORY_SOURCE_ID && map.isSourceLoaded(HISTORY_SOURCE_ID)) {
-				finish();
-			}
-		};
-		const onIdle = () => {
-			if (map.isSourceLoaded(HISTORY_SOURCE_ID)) {
-				finish();
-			}
-		};
-		const onFirstRender = () => {
-			if (map.isSourceLoaded(HISTORY_SOURCE_ID)) {
-				finish();
-			} else {
-				map.on('sourcedata', onSourceData);
-				map.once('idle', onIdle);
-			}
-		};
-		const safety = setTimeout(finish, FILTER_BACKPRESSURE_TIMEOUT_MS);
-		map.once('render', onFirstRender);
-		cleanupWait = () => {
-			clearTimeout(safety);
-			map.off('render', onFirstRender);
-			map.off('sourcedata', onSourceData);
-			map.off('idle', onIdle);
-		};
+		);
 	};
 
 	return {
@@ -774,21 +630,15 @@ function onDividerPointerUp() {
 			{imagery}
 			{isDarkBg}
 			{visibility}
-			highlightGridId={null}
 			onImageryChange={handleImageryChange}
 			onVisibilityChange={toggleLayer}
-			onClearGridHighlight={() => {}}
 		/>
 	</div>
 
 	<!-- Feature Inspector -->
 	{#if selectedFeatures.length > 0}
 		<div class="pointer-events-none absolute top-28 right-3 z-20">
-			<FeaturePopup
-				features={selectedFeatures}
-				onClose={() => (selectedFeatures = [])}
-				onIsolateGrid={() => {}}
-			/>
+			<FeaturePopup features={selectedFeatures} onClose={() => (selectedFeatures = [])} />
 		</div>
 	{/if}
 
@@ -805,39 +655,5 @@ function onDividerPointerUp() {
 		/>
 	</div>
 
-	<!-- OSM.org-style non-collapsible bottom-right attribution -->
-	<div
-		class="absolute right-0 bottom-0 z-20 border-t border-l border-neutral-300/80 bg-white/85 px-2 py-0.5 text-[11px] leading-tight text-neutral-700 backdrop-blur-xs dark:border-neutral-800 dark:bg-neutral-950/85 dark:text-neutral-300"
-	>
-		<a
-			href="https://www.openstreetmap.org/copyright"
-			target="_blank"
-			rel="noopener noreferrer"
-			class="hover:underline">© OpenStreetMap contributors</a
-		>
-		{#if imagery === 'imagery'}
-			·
-			<a
-				href="https://goto.arcgisonline.com/maps/World_Imagery"
-				target="_blank"
-				rel="noopener noreferrer"
-				class="hover:underline">© Esri</a
-			>
-		{:else if imagery === 'streets'}
-			·
-			<a
-				href="https://openfreemap.org/"
-				target="_blank"
-				rel="noopener noreferrer"
-				class="hover:underline">OpenFreeMap</a
-			>
-			·
-			<a
-				href="https://openmaptiles.org/"
-				target="_blank"
-				rel="noopener noreferrer"
-				class="hover:underline">© OpenMapTiles</a
-			>
-		{/if}
-	</div>
+	<MapAttribution {imagery} zClass="z-20" />
 </div>

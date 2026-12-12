@@ -1,5 +1,5 @@
 <script lang="ts">
-import HistoryMap from '$lib/components/HistoryMap.svelte';
+import HistoryMap from '#lib/components/HistoryMap.svelte';
 </script>
 
 <svelte:head>

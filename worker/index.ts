@@ -6,10 +6,8 @@
 
 export interface Env {
 	ASSETS: Fetcher;
-	/** Optional Cloudflare Workers VPC Service binding to private Martin tile server */
-	TILE_ORIGIN?: Fetcher;
-	/** Fallback origin URL of the Martin tile server when TILE_ORIGIN VPC binding is not configured */
-	TILE_ORIGIN_URL?: string;
+	/** Cloudflare Workers VPC Service binding to the private Martin tile server */
+	TILE_ORIGIN: Fetcher;
 }
 
 const VECTOR_TILE_PATH_RE = /^\/tiles\/(power|history)\/(\d+)\/(\d+)\/(\d+)(?:\.pbf)?$/;
@@ -39,20 +37,9 @@ async function fetchOriginTile(
 	acceptEncoding: string
 ): Promise<Response | null> {
 	try {
-		if (env.TILE_ORIGIN) {
-			return await env.TILE_ORIGIN.fetch(`http://ohmsm-martin${upstreamPath}`, {
-				method,
-				headers: { 'Accept-Encoding': acceptEncoding }
-			});
-		}
-		if (!env.TILE_ORIGIN_URL) {
-			return null;
-		}
-		const originBase = env.TILE_ORIGIN_URL.replace(/\/$/, '');
-		return await fetch(`${originBase}${upstreamPath}`, {
+		return await env.TILE_ORIGIN.fetch(`http://ohmsm-martin${upstreamPath}`, {
 			method,
-			headers: { 'Accept-Encoding': acceptEncoding },
-			cf: { cacheTtl: 0 }
+			headers: { 'Accept-Encoding': acceptEncoding }
 		});
 	} catch {
 		return null;

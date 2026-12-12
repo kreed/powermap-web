@@ -1,5 +1,5 @@
 import type { StyleSpecification } from 'maplibre-gl';
-import { config } from '$lib/config.js';
+import { config } from '#lib/config.js';
 
 export type ImageryMode = 'streets' | 'imagery' | 'off';
 export type BasemapId = 'light' | 'dark' | 'imagery' | 'none-light' | 'none-dark';

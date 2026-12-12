@@ -8,14 +8,14 @@ import {
 	SlidersHorizontal
 } from '@lucide/svelte';
 import { onMount } from 'svelte';
-import type { ImageryMode } from '$lib/style/basemaps.js';
+import type { ImageryMode } from '#lib/style/basemaps.js';
 import {
 	HVDC_COLORS,
 	MISSING_VOLTAGE_COLOR,
 	VOLTAGE_GROUPS,
 	VOLTAGE_TIERS
-} from '$lib/style/palette.js';
-import type { LayerVisibility } from '$lib/style/power-layers.js';
+} from '#lib/style/palette.js';
+import type { LayerVisibility } from '#lib/style/power-layers.js';
 
 export type { ImageryMode };
 
@@ -23,17 +23,17 @@ interface Props {
 	imagery: ImageryMode;
 	isDarkBg: boolean;
 	visibility: LayerVisibility;
-	highlightGridId: string | null;
+	highlightGridId?: string | null;
 	onImageryChange: (mode: ImageryMode) => void;
 	onVisibilityChange: (key: keyof LayerVisibility) => void;
-	onClearGridHighlight: () => void;
+	onClearGridHighlight?: () => void;
 }
 
 let {
 	imagery,
 	isDarkBg,
 	visibility,
-	highlightGridId,
+	highlightGridId = null,
 	onImageryChange,
 	onVisibilityChange,
 	onClearGridHighlight
