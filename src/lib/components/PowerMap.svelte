@@ -24,9 +24,7 @@ import {
 	buildPowerLayers,
 	CLICKABLE_LAYER_IDS,
 	type LayerVisibility,
-	lineColorPaint,
-	lineOpacityPaint,
-	POWER_LINE_LAYERS,
+	updatePowerGridHighlight,
 	updatePowerLayerVisibility
 } from '#lib/style/power-layers.js';
 import FeaturePopup, {
@@ -167,22 +165,12 @@ $effect(() => {
 	updatePowerLayerVisibility(map, vis);
 });
 
-// Sync grid highlight paint in-place
+// Sync grid highlight paint in-place across lines, substations, plants, and generators
 $effect(() => {
 	const map = mapInstance;
 	const gridId = highlightGridId;
 	if (!map?.getSource('power')) return;
-
-	const opacity = lineOpacityPaint(gridId);
-	for (const layer of POWER_LINE_LAYERS) {
-		if (!map.getLayer(layer.id)) continue;
-		map.setPaintProperty(
-			layer.id,
-			'line-color',
-			lineColorPaint(layer.voltageProperty, gridId, isDarkBg)
-		);
-		map.setPaintProperty(layer.id, 'line-opacity', opacity);
-	}
+	updatePowerGridHighlight(map, gridId, isDarkBg);
 });
 
 function handleImageryChange(next: ImageryMode) {
