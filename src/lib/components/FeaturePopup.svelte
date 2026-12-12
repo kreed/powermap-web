@@ -64,12 +64,12 @@ export function attachFeatureInspector(
 
 <script lang="ts">
 import { ExternalLink, Filter, X } from '@lucide/svelte';
-import { resolveRefUrl } from '$lib/ref-links.js';
+import { resolveRefUrl } from '#lib/ref-links.js';
 
 interface Props {
 	features: InspectedFeature[];
 	onClose: () => void;
-	onIsolateGrid: (gridId: string) => void;
+	onIsolateGrid?: (gridId: string) => void;
 }
 
 let { features, onClose, onIsolateGrid }: Props = $props();
@@ -300,7 +300,7 @@ function featureLinks(p: Record<string, unknown>): FeatureLink[] {
 					{/each}
 				</dl>
 
-				{#if p.grid_id}
+				{#if p.grid_id && onIsolateGrid}
 					<button
 						type="button"
 						onclick={() => onIsolateGrid(String(p.grid_id))}

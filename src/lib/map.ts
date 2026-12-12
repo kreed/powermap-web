@@ -1,0 +1,179 @@
+import * as maplibregl from 'maplibre-gl';
+import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
+import {
+	fetchGeoIpView,
+	type MapView,
+	parseHash,
+	savePersistedBasemap,
+	savePersistedView,
+	writeMapHash
+} from '#lib/location.js';
+import type { BasemapId, ImageryMode } from '#lib/style/basemaps.js';
+
+let workerInitialized = false;
+
+/**
+ * Configures MapLibre's web worker bundle and scales the worker pool to the host
+ * device once per page load (shared by live and history map routes).
+ */
+export function ensureMapLibreWorker(): void {
+	if (typeof window === 'undefined' || workerInitialized) return;
+	maplibregl.setWorkerUrl(workerUrl);
+	// MapLibre defaults to 1 worker on non-Safari browsers, serializing tile re-bucketing on 1 core.
+	const cores = navigator.hardwareConcurrency || 4;
+	const maxWorkers = window.innerWidth < 640 ? 3 : 6;
+	maplibregl.setWorkerCount(Math.min(Math.max(cores - 2, 2), maxWorkers));
+	workerInitialized = true;
+}
+
+export function resolveBasemap(imagery: ImageryMode, themeMode: string | undefined): BasemapId {
+	if (imagery === 'imagery') return 'imagery';
+	if (imagery === 'off') return themeMode === 'light' ? 'none-light' : 'none-dark';
+	return themeMode === 'light' ? 'light' : 'dark';
+}
+
+export function isDarkBasemap(basemap: BasemapId): boolean {
+	return basemap === 'dark' || basemap === 'imagery' || basemap === 'none-dark';
+}
+
+export function toAbsoluteUrl(path: string): string {
+	if (path.startsWith('http://') || path.startsWith('https://')) {
+		return path;
+	}
+	if (typeof window !== 'undefined') {
+		return `${window.location.origin}${path}`;
+	}
+	return path;
+}
+
+export function registerPowerSprite(map: maplibregl.Map): void {
+	const spriteUrl = `${window.location.origin}/sprites/power`;
+	const mapWithSprite = map as maplibregl.Map & {
+		addSprite?: (id: string, url: string) => void;
+	};
+	if (typeof mapWithSprite.addSprite === 'function') {
+		try {
+			mapWithSprite.addSprite('power', spriteUrl);
+		} catch {
+			// Sprite already registered on this style
+		}
+	}
+}
+
+export function currentMapView(map: maplibregl.Map): MapView {
+	const c = map.getCenter();
+	return {
+		center: [c.lng, c.lat],
+		zoom: map.getZoom(),
+		bearing: map.getBearing(),
+		pitch: map.getPitch()
+	};
+}
+
+/**
+ * Binds URL hash sync, localStorage view persistence, and initial GeoIP fallback
+ * onto a MapLibre map. Returns a teardown function to call on unmount.
+ */
+export function bindMapNavigation(
+	map: maplibregl.Map,
+	initial: { view: MapView; needsGeoIp: boolean },
+	getImagery: () => ImageryMode,
+	onImageryChange: (next: ImageryMode) => void
+): () => void {
+	let geoIpApplied = !initial.needsGeoIp;
+	let userInteracted = false;
+
+	if (geoIpApplied) {
+		writeMapHash(initial.view, getImagery());
+	}
+
+	const onHashChange = () => {
+		const { view, basemap: fromHash } = parseHash(window.location.hash);
+		if (fromHash && fromHash !== getImagery()) {
+			onImageryChange(fromHash);
+			savePersistedBasemap(fromHash);
+		}
+		if (view) {
+			map.jumpTo({
+				center: view.center,
+				zoom: view.zoom,
+				bearing: view.bearing ?? 0,
+				pitch: view.pitch ?? 0
+			});
+		}
+	};
+	window.addEventListener('hashchange', onHashChange);
+
+	map.on('movestart', (e: maplibregl.MapLibreEvent & { originalEvent?: Event }) => {
+		if (e.originalEvent) {
+			userInteracted = true;
+		}
+	});
+
+	map.on('moveend', () => {
+		if (!geoIpApplied && !userInteracted) return;
+		const view = currentMapView(map);
+		writeMapHash(view, getImagery());
+		savePersistedView(view);
+	});
+
+	if (!geoIpApplied) {
+		void fetchGeoIpView().then((geo) => {
+			geoIpApplied = true;
+			if (geo && !userInteracted) {
+				map.jumpTo({ center: geo.center, zoom: geo.zoom });
+			}
+		});
+	}
+
+	return () => {
+		window.removeEventListener('hashchange', onHashChange);
+	};
+}
+
+/**
+ * Invokes `onDone` once `sourceId` finishes loading visible tiles (after the next
+ * render frame so newly dispatched filters/sources have transitioned out of loaded),
+ * bounded by `timeoutMs`. Returns a cancel function that detaches all listeners.
+ */
+export function waitForSourceLoaded(
+	map: maplibregl.Map,
+	sourceId: string,
+	timeoutMs: number,
+	onDone: () => void
+): () => void {
+	let done = false;
+	const cleanup = () => {
+		clearTimeout(safety);
+		map.off('render', onFirstRender);
+		map.off('sourcedata', onSourceData);
+		map.off('idle', onIdle);
+	};
+	const finish = () => {
+		if (done) return;
+		done = true;
+		cleanup();
+		onDone();
+	};
+	const onSourceData = (e: maplibregl.MapSourceDataEvent) => {
+		if (e.sourceId === sourceId && map.isSourceLoaded(sourceId)) {
+			finish();
+		}
+	};
+	const onIdle = () => {
+		if (map.isSourceLoaded(sourceId)) {
+			finish();
+		}
+	};
+	const onFirstRender = () => {
+		if (map.isSourceLoaded(sourceId)) {
+			finish();
+		} else {
+			map.on('sourcedata', onSourceData);
+			map.once('idle', onIdle);
+		}
+	};
+	const safety = setTimeout(finish, timeoutMs);
+	map.once('render', onFirstRender);
+	return cleanup;
+}

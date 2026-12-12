@@ -3,10 +3,6 @@
 	"include": ["src", "*"],
 	"exclude": ["worker", "scripts"],
 	"compilerOptions": {
-		"paths": {
-			"$lib": ["./src/lib"],
-			"$lib/*": ["./src/lib/*"]
-		},
 		"allowJs": true,
 		"checkJs": true,
 		"esModuleInterop": true,
