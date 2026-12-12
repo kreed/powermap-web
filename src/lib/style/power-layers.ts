@@ -306,20 +306,20 @@ const LAYER_CATEGORIES: ReadonlyArray<{ id: string; category: keyof LayerVisibil
 	{ id: 'line_construction', category: 'lines' },
 	{ id: 'substation_point', category: 'substations' },
 	{ id: 'equipment_symbols', category: 'equipment' },
+	{ id: 'generator_label', category: 'plants' },
 	{ id: 'line_label', category: 'lines' },
 	{ id: 'substation_label', category: 'substations' },
-	{ id: 'plant_label', category: 'plants' },
 	{ id: 'plant_label_minor', category: 'plants' },
-	{ id: 'generator_label', category: 'plants' }
+	{ id: 'plant_label', category: 'plants' }
 ];
 
 const HISTORY_BASE_FILTERS: ReadonlyArray<{ id: string; filter: FilterSpecification }> = [
 	...HISTORY_LINE_LAYER_SPECS.map((l) => ({ id: l.id, filter: l.filter })),
 	{ id: 'line_construction', filter: LINE_CONSTRUCTION_FILTER },
 	{ id: 'substation_point', filter: SUBSTATION_POINT_FILTER },
-	{ id: 'plant_label', filter: PLANT_LABEL_FILTER },
+	{ id: 'generator_label', filter: GENERATOR_LABEL_FILTER },
 	{ id: 'plant_label_minor', filter: PLANT_LABEL_MINOR_FILTER },
-	{ id: 'generator_label', filter: GENERATOR_LABEL_FILTER }
+	{ id: 'plant_label', filter: PLANT_LABEL_FILTER }
 ];
 
 function withTimeFilter(
@@ -361,6 +361,8 @@ export function buildPowerLayers({
 	const vis = (enabled: boolean): 'visible' | 'none' => (visible && enabled ? 'visible' : 'none');
 	const filter = (base: FilterSpecification) => withTimeFilter(base, timeFilter);
 	const labelColor = isDarkBg ? '#f3f4f6' : '#374151';
+	const disusedLabelColor = isDarkBg ? '#9ca3af' : '#6b7280';
+	const constructionLabelColor = isDarkBg ? '#fcd34d' : '#b45309';
 	const labelHalo = isDarkBg ? '#09090b' : '#ffffff';
 
 	const layers: LayerSpecification[] = [];
@@ -435,7 +437,8 @@ export function buildPowerLayers({
 				layout: { visibility: vis(visibility.plants) },
 				paint: {
 					'line-color': isDarkBg ? '#a3a3a3' : '#525252',
-					'line-width': 1.2
+					'line-width': 1.2,
+					'line-opacity': ['case', ['==', ['get', 'outline_disused'], true], 0.4, 1]
 				}
 			}
 		);
@@ -502,22 +505,61 @@ export function buildPowerLayers({
 	);
 
 	if (!isHistory) {
+		layers.push({
+			id: id('equipment_symbols'),
+			type: 'symbol',
+			source,
+			'source-layer': 'power-point',
+			minzoom: 13,
+			filter: ['in', ['get', 'kind'], ['literal', EQUIPMENT_KINDS.map((e) => e.kind)]],
+			layout: {
+				visibility: vis(visibility.equipment),
+				'icon-image': ['concat', 'power:', ['get', 'kind']],
+				'icon-size': ['interpolate', ['linear'], ['zoom'], 13, 0.5, 16, 1],
+				'icon-allow-overlap': false,
+				'icon-padding': 2
+			}
+		});
+	}
+
+	// Symbol layer order (bottom -> top) controls MapLibre collision priority in reverse:
+	// layers added later are placed first and win space over earlier symbol layers.
+	// Order: equipment < generators < lines < substations < minor plants < major plants.
+	layers.push({
+		id: id('generator_label'),
+		type: 'symbol',
+		source,
+		'source-layer': 'power-point',
+		minzoom: 10,
+		filter: filter(GENERATOR_LABEL_FILTER),
+		layout: {
+			visibility: vis(visibility.plants),
+			'icon-image': generatorIconExpression(),
+			'icon-size': ['interpolate', ['linear'], ['zoom'], 10, 0.3, 15, 0.9],
+			'icon-allow-overlap': false,
+			'icon-padding': 4,
+			...(isHistory
+				? {}
+				: {
+						'text-offset': [0, 1.8],
+						'text-size': 11,
+						'text-field': ['step', ['zoom'], '', 15, ['coalesce', ['get', 'name'], '']]
+					})
+		},
+		paint: {
+			'icon-opacity': ['case', ['==', ['get', 'disused'], true], 0.45, 1],
+			...(isHistory
+				? {}
+				: {
+						'text-color': labelColor,
+						'text-halo-color': labelHalo,
+						'text-halo-width': 1.5
+					})
+		}
+	});
+
+	if (!isHistory) {
 		layers.push(
-			{
-				id: id('equipment_symbols'),
-				type: 'symbol',
-				source,
-				'source-layer': 'power-point',
-				minzoom: 13,
-				filter: ['in', ['get', 'kind'], ['literal', EQUIPMENT_KINDS.map((e) => e.kind)]],
-				layout: {
-					visibility: vis(visibility.equipment),
-					'icon-image': ['concat', 'power:', ['get', 'kind']],
-					'icon-size': ['interpolate', ['linear'], ['zoom'], 13, 0.5, 16, 1],
-					'icon-allow-overlap': false,
-					'icon-padding': 2
-				}
-			},
 			{
 				id: id('line_label'),
 				type: 'symbol',
@@ -572,51 +614,38 @@ export function buildPowerLayers({
 		);
 	}
 
+	const plantSortKey: ExpressionSpecification = [
+		'case',
+		['==', ['get', 'disused'], true],
+		2,
+		['==', ['get', 'construction'], true],
+		1,
+		0
+	];
+	const plantIconOpacity: ExpressionSpecification = [
+		'case',
+		['==', ['get', 'disused'], true],
+		0.45,
+		['==', ['get', 'construction'], true],
+		0.7,
+		1
+	];
+	const plantTextColor: ExpressionSpecification = [
+		'case',
+		['==', ['get', 'disused'], true],
+		disusedLabelColor,
+		['==', ['get', 'construction'], true],
+		constructionLabelColor,
+		labelColor
+	];
+	const plantTextOpacity: ExpressionSpecification = [
+		'case',
+		['==', ['get', 'disused'], true],
+		0.75,
+		1
+	];
+
 	layers.push(
-		{
-			id: id('plant_label'),
-			type: 'symbol',
-			source,
-			'source-layer': 'power-point',
-			minzoom: 6,
-			filter: filter(PLANT_LABEL_FILTER),
-			layout: {
-				visibility: vis(visibility.plants),
-				'icon-image': plantIconExpression(),
-				'icon-size': ['interpolate', ['linear'], ['zoom'], 6, 0.55, 14, 1],
-				'icon-allow-overlap': true,
-				...(isHistory
-					? {}
-					: {
-							'text-anchor': 'left',
-							'text-offset': [1.1, 0],
-							'text-justify': 'left',
-							'text-max-width': 8,
-							'text-size': ['interpolate', ['linear'], ['zoom'], 8, 10, 14, 13],
-							'text-field': [
-								'step',
-								['zoom'],
-								'',
-								9,
-								[
-									'case',
-									['all', ['has', 'name'], ['has', 'capacity_pretty']],
-									['concat', ['get', 'name'], ' ', ['get', 'capacity_pretty']],
-									['coalesce', ['get', 'name'], '']
-								]
-							]
-						})
-			},
-			...(isHistory
-				? {}
-				: {
-						paint: {
-							'text-color': labelColor,
-							'text-halo-color': labelHalo,
-							'text-halo-width': 1.5
-						}
-					})
-		},
 		{
 			id: id('plant_label_minor'),
 			type: 'symbol',
@@ -626,8 +655,17 @@ export function buildPowerLayers({
 			filter: filter(PLANT_LABEL_MINOR_FILTER),
 			layout: {
 				visibility: vis(visibility.plants),
+				'symbol-sort-key': plantSortKey,
 				'icon-image': plantIconExpression(),
-				'icon-size': ['interpolate', ['linear'], ['zoom'], 12, 0.85, 14, 1],
+				'icon-size': [
+					'interpolate',
+					['linear'],
+					['zoom'],
+					12,
+					['case', ['==', ['get', 'disused'], true], 0.75, 0.85],
+					14,
+					['case', ['==', ['get', 'disused'], true], 0.9, 1]
+				],
 				'icon-allow-overlap': false,
 				'icon-padding': 2,
 				...(isHistory
@@ -637,50 +675,108 @@ export function buildPowerLayers({
 							'text-offset': [1.1, 0],
 							'text-justify': 'left',
 							'text-max-width': 8,
+							'text-optional': true,
 							'text-size': ['interpolate', ['linear'], ['zoom'], 12, 11, 14, 13],
-							'text-field': ['coalesce', ['get', 'name'], '']
+							'text-field': [
+								'case',
+								['all', ['==', ['get', 'disused'], true], ['has', 'name']],
+								['concat', ['get', 'name'], ' (disused)'],
+								['all', ['==', ['get', 'construction'], true], ['has', 'name']],
+								['concat', ['get', 'name'], ' (under construction)'],
+								['coalesce', ['get', 'name'], '']
+							]
 						})
 			},
-			...(isHistory
-				? {}
-				: {
-						paint: {
-							'text-color': labelColor,
-							'text-halo-color': labelHalo,
-							'text-halo-width': 1.5
-						}
-					})
-		},
-		{
-			id: id('generator_label'),
-			type: 'symbol',
-			source,
-			'source-layer': 'power-point',
-			minzoom: 10,
-			filter: filter(GENERATOR_LABEL_FILTER),
-			layout: {
-				visibility: vis(visibility.plants),
-				'icon-image': generatorIconExpression(),
-				'icon-size': ['interpolate', ['linear'], ['zoom'], 10, 0.3, 15, 0.9],
-				'icon-allow-overlap': false,
-				'icon-padding': 4,
+			paint: {
+				'icon-opacity': plantIconOpacity,
 				...(isHistory
 					? {}
 					: {
-							'text-offset': [0, 1.8],
-							'text-size': 11,
-							'text-field': ['step', ['zoom'], '', 15, ['coalesce', ['get', 'name'], '']]
-						})
-			},
-			...(isHistory
-				? {}
-				: {
-						paint: {
-							'text-color': labelColor,
+							'text-color': plantTextColor,
+							'text-opacity': plantTextOpacity,
 							'text-halo-color': labelHalo,
 							'text-halo-width': 1.5
-						}
-					})
+						})
+			}
+		},
+		{
+			id: id('plant_label'),
+			type: 'symbol',
+			source,
+			'source-layer': 'power-point',
+			minzoom: 6,
+			filter: filter(PLANT_LABEL_FILTER),
+			layout: {
+				visibility: vis(visibility.plants),
+				'symbol-sort-key': plantSortKey,
+				'icon-image': [
+					'step',
+					['zoom'],
+					['case', ['==', ['get', 'disused'], true], '', plantIconExpression()],
+					10,
+					plantIconExpression()
+				],
+				'icon-size': [
+					'interpolate',
+					['linear'],
+					['zoom'],
+					6,
+					0.55,
+					10,
+					['case', ['==', ['get', 'disused'], true], 0.7, 0.775],
+					14,
+					['case', ['==', ['get', 'disused'], true], 0.9, 1]
+				],
+				'icon-allow-overlap': true,
+				...(isHistory
+					? {}
+					: {
+							'text-anchor': 'left',
+							'text-offset': [1.1, 0],
+							'text-justify': 'left',
+							'text-max-width': 8,
+							'text-optional': true,
+							'text-size': ['interpolate', ['linear'], ['zoom'], 8, 10, 14, 13],
+							'text-field': [
+								'step',
+								['zoom'],
+								'',
+								9,
+								[
+									'case',
+									['==', ['get', 'disused'], true],
+									'',
+									['all', ['==', ['get', 'construction'], true], ['has', 'name']],
+									['concat', ['get', 'name'], ' (under construction)'],
+									['all', ['has', 'name'], ['has', 'capacity_pretty']],
+									['concat', ['get', 'name'], ' ', ['get', 'capacity_pretty']],
+									['coalesce', ['get', 'name'], '']
+								],
+								10,
+								[
+									'case',
+									['all', ['==', ['get', 'disused'], true], ['has', 'name']],
+									['concat', ['get', 'name'], ' (disused)'],
+									['all', ['==', ['get', 'construction'], true], ['has', 'name']],
+									['concat', ['get', 'name'], ' (under construction)'],
+									['all', ['has', 'name'], ['has', 'capacity_pretty']],
+									['concat', ['get', 'name'], ' ', ['get', 'capacity_pretty']],
+									['coalesce', ['get', 'name'], '']
+								]
+							]
+						})
+			},
+			paint: {
+				'icon-opacity': plantIconOpacity,
+				...(isHistory
+					? {}
+					: {
+							'text-color': plantTextColor,
+							'text-opacity': plantTextOpacity,
+							'text-halo-color': labelHalo,
+							'text-halo-width': 1.5
+						})
+			}
 		}
 	);
 
