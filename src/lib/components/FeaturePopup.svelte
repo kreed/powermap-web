@@ -1,11 +1,70 @@
-<script lang="ts">
-import { ExternalLink, Filter, X } from '@lucide/svelte';
-import { resolveRefUrl } from '$lib/ref-links.js';
+<script module lang="ts">
+import type { Map as MapLibreMap, MapMouseEvent } from 'maplibre-gl';
 
 export interface InspectedFeature {
 	props: Record<string, unknown>;
 	lngLat: [number, number];
 }
+
+/**
+ * Wires hover cursor feedback and click-to-inspect feature selection onto a
+ * MapLibre map, deduplicating overlapping layer hits for the same OSM object
+ * (e.g. parallel line tracks or substation point + polygon) by keeping the
+ * representation with richer properties.
+ */
+export function attachFeatureInspector(
+	map: MapLibreMap,
+	getLayerIds: () => readonly string[],
+	onSelect: (features: InspectedFeature[]) => void
+): void {
+	const activeLayers = () => getLayerIds().filter((id) => map.getLayer(id));
+
+	map.on('mousemove', (e: MapMouseEvent) => {
+		const presentLayers = activeLayers();
+		if (presentLayers.length === 0) {
+			map.getCanvas().style.cursor = '';
+			return;
+		}
+		const features = map.queryRenderedFeatures(e.point, { layers: presentLayers });
+		map.getCanvas().style.cursor = features.length ? 'pointer' : '';
+	});
+
+	map.on('mouseout', () => {
+		map.getCanvas().style.cursor = '';
+	});
+
+	map.on('click', (e: MapMouseEvent) => {
+		const presentLayers = activeLayers();
+		if (presentLayers.length === 0) return;
+
+		const features = map.queryRenderedFeatures(e.point, { layers: presentLayers });
+		if (!features.length) {
+			onSelect([]);
+			return;
+		}
+
+		const byKey = new Map<string, InspectedFeature>();
+		for (const f of features) {
+			const props = (f.properties ?? {}) as Record<string, unknown>;
+			const key = props.osm_id
+				? `${props.osm_type ?? 'W'}:${props.osm_id}`
+				: `${f.layer.id}:${props.kind ?? ''}:${props.name ?? ''}`;
+			const existing = byKey.get(key);
+			if (!existing || Object.keys(props).length > Object.keys(existing.props).length) {
+				byKey.set(key, {
+					props,
+					lngLat: [e.lngLat.lng, e.lngLat.lat]
+				});
+			}
+		}
+		onSelect(Array.from(byKey.values()));
+	});
+}
+</script>
+
+<script lang="ts">
+import { ExternalLink, Filter, X } from '@lucide/svelte';
+import { resolveRefUrl } from '$lib/ref-links.js';
 
 interface Props {
 	features: InspectedFeature[];

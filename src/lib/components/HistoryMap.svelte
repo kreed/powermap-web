@@ -28,7 +28,10 @@ import {
 	updatePowerLayerVisibility,
 	updatePowerTimeFilter
 } from '$lib/style/power-layers.js';
-import FeaturePopup, { type InspectedFeature } from './FeaturePopup.svelte';
+import FeaturePopup, {
+	attachFeatureInspector,
+	type InspectedFeature
+} from './FeaturePopup.svelte';
 import HistoryBar from './HistoryBar.svelte';
 import MapControls from './MapControls.svelte';
 
@@ -162,52 +165,14 @@ function attachHistoryOverlay(map: maplibregl.Map, ts: number, visible: boolean)
 
 const HISTORY_CLICKABLE_LAYER_IDS = clickableLayerIds(HISTORY_LAYER_PREFIX);
 
-function attachFeatureInspector(map: maplibregl.Map, isLivePane: () => boolean) {
-	const activeLayers = () => {
-		const ids = isLivePane() ? CLICKABLE_LAYER_IDS : HISTORY_CLICKABLE_LAYER_IDS;
-		return ids.filter((id) => map.getLayer(id));
-	};
-
-	map.on('mousemove', (e: maplibregl.MapMouseEvent) => {
-		const presentLayers = activeLayers();
-		if (presentLayers.length === 0) {
-			map.getCanvas().style.cursor = '';
-			return;
+function wirePaneInspector(map: maplibregl.Map, isLivePane: () => boolean) {
+	attachFeatureInspector(
+		map,
+		() => (isLivePane() ? CLICKABLE_LAYER_IDS : HISTORY_CLICKABLE_LAYER_IDS),
+		(features) => {
+			selectedFeatures = features;
 		}
-		const features = map.queryRenderedFeatures(e.point, { layers: presentLayers });
-		map.getCanvas().style.cursor = features.length ? 'pointer' : '';
-	});
-
-	map.on('mouseout', () => {
-		map.getCanvas().style.cursor = '';
-	});
-
-	map.on('click', (e: maplibregl.MapMouseEvent) => {
-		const presentLayers = activeLayers();
-		if (presentLayers.length === 0) return;
-
-		const features = map.queryRenderedFeatures(e.point, { layers: presentLayers });
-		if (!features.length) {
-			selectedFeatures = [];
-			return;
-		}
-
-		const byKey = new Map<string, InspectedFeature>();
-		for (const f of features) {
-			const props = (f.properties ?? {}) as Record<string, unknown>;
-			const key = props.osm_id
-				? `${props.osm_type ?? 'W'}:${props.osm_id}`
-				: `${f.layer.id}:${props.kind ?? ''}:${props.name ?? ''}`;
-			const existing = byKey.get(key);
-			if (!existing || Object.keys(props).length > Object.keys(existing.props).length) {
-				byKey.set(key, {
-					props,
-					lngLat: [e.lngLat.lng, e.lngLat.lat]
-				});
-			}
-		}
-		selectedFeatures = Array.from(byKey.values());
-	});
+	);
 }
 
 function attachMapOverlays(map: maplibregl.Map, ts: number | null) {
@@ -442,7 +407,7 @@ onMount(() => {
 		attachMapOverlays(map, mainTs);
 	});
 
-	attachFeatureInspector(map, () => mainIsLive);
+	wirePaneInspector(map, () => mainIsLive);
 
 	map.on('movestart', (e: maplibregl.MapLibreEvent & { originalEvent?: Event }) => {
 		if (e.originalEvent) {
@@ -504,7 +469,7 @@ $effect(() => {
 		attachMapOverlays(leftMap, leftTs);
 	});
 
-	attachFeatureInspector(leftMap, () => leftIsLive);
+	wirePaneInspector(leftMap, () => leftIsLive);
 
 	let syncing = false;
 	const syncMainToLeft = () => {
