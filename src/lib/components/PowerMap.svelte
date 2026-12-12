@@ -25,7 +25,10 @@ import {
 	POWER_LINE_LAYERS,
 	updatePowerLayerVisibility
 } from '$lib/style/power-layers.js';
-import FeaturePopup, { type InspectedFeature } from './FeaturePopup.svelte';
+import FeaturePopup, {
+	attachFeatureInspector,
+	type InspectedFeature
+} from './FeaturePopup.svelte';
 import MapControls from './MapControls.svelte';
 
 if (typeof window !== 'undefined') {
@@ -202,48 +205,13 @@ onMount(() => {
 		savePersistedView(view);
 	});
 
-	map.on('mousemove', (e: maplibregl.MapMouseEvent) => {
-		const presentLayers = CLICKABLE_LAYER_IDS.filter((id) => map.getLayer(id));
-		if (presentLayers.length === 0) {
-			map.getCanvas().style.cursor = '';
-			return;
+	attachFeatureInspector(
+		map,
+		() => CLICKABLE_LAYER_IDS,
+		(features) => {
+			selectedFeatures = features;
 		}
-		const features = map.queryRenderedFeatures(e.point, { layers: presentLayers });
-		map.getCanvas().style.cursor = features.length ? 'pointer' : '';
-	});
-
-	map.on('mouseout', () => {
-		map.getCanvas().style.cursor = '';
-	});
-
-	map.on('click', (e: maplibregl.MapMouseEvent) => {
-		const presentLayers = CLICKABLE_LAYER_IDS.filter((id) => map.getLayer(id));
-		if (presentLayers.length === 0) return;
-
-		const features = map.queryRenderedFeatures(e.point, { layers: presentLayers });
-		if (!features.length) {
-			selectedFeatures = [];
-			return;
-		}
-
-		// Deduplicate overlapping layer hits for the same OSM object (e.g. parallel line tracks
-		// or substation point + polygon), keeping the representation with richer properties.
-		const byKey = new Map<string, InspectedFeature>();
-		for (const f of features) {
-			const props = (f.properties ?? {}) as Record<string, unknown>;
-			const key = props.osm_id
-				? `${props.osm_type ?? 'W'}:${props.osm_id}`
-				: `${f.layer.id}:${props.kind ?? ''}:${props.name ?? ''}`;
-			const existing = byKey.get(key);
-			if (!existing || Object.keys(props).length > Object.keys(existing.props).length) {
-				byKey.set(key, {
-					props,
-					lngLat: [e.lngLat.lng, e.lngLat.lat]
-				});
-			}
-		}
-		selectedFeatures = Array.from(byKey.values());
-	});
+	);
 
 	if (!geoIpApplied) {
 		void fetchGeoIpView().then((geo) => {

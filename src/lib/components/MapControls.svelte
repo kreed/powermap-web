@@ -24,7 +24,6 @@ interface Props {
 	isDarkBg: boolean;
 	visibility: LayerVisibility;
 	highlightGridId: string | null;
-	showEquipmentToggle?: boolean;
 	onImageryChange: (mode: ImageryMode) => void;
 	onVisibilityChange: (key: keyof LayerVisibility) => void;
 	onClearGridHighlight: () => void;
@@ -35,7 +34,6 @@ let {
 	isDarkBg,
 	visibility,
 	highlightGridId,
-	showEquipmentToggle = true,
 	onImageryChange,
 	onVisibilityChange,
 	onClearGridHighlight
@@ -55,16 +53,12 @@ const imageryOptions: { id: ImageryMode; label: string }[] = [
 	{ id: 'off', label: 'Off' }
 ];
 
-const allToggleItems: { key: keyof LayerVisibility; label: string }[] = [
+const toggleItems: { key: keyof LayerVisibility; label: string }[] = [
 	{ key: 'lines', label: 'Lines & cables' },
 	{ key: 'substations', label: 'Substations' },
 	{ key: 'plants', label: 'Plants & generators' },
 	{ key: 'equipment', label: 'Towers & equipment' }
 ];
-
-const toggleItems = $derived(
-	showEquipmentToggle ? allToggleItems : allToggleItems.filter((item) => item.key !== 'equipment')
-);
 
 const legendGroups = $derived(
 	VOLTAGE_GROUPS.map((group) => {

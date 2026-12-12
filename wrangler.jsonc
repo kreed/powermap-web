@@ -15,12 +15,6 @@
 		"not_found_handling": "single-page-application",
 		"run_worker_first": ["/tiles/*", "/api/geo"]
 	},
-	"r2_buckets": [
-		{
-			"binding": "HISTORY_BUCKET",
-			"bucket_name": "ohmsm-history"
-		}
-	],
 	"vars": {
 		"TILE_ORIGIN_URL": "https://origin.ohmsm.org"
 	}

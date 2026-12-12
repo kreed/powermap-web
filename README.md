@@ -10,7 +10,7 @@ Web frontend for **ΩSM** (`ohmsm`, [ohmsm.org](https://ohmsm.org)), an interact
 
 - **Client-side vector rendering**: The browser fetches Mapbox Vector Tiles from [`powermap-tiles`](https://github.com/kreed/powermap-tiles) and styles them client-side with MapLibre GL JS over OpenFreeMap vector basemaps (Light/Dark) or Esri World Imagery.
 - **Shared cartography & editor overlay**: A single MapLibre layer definition drives both the interactive web map and a build-generated transparent MapLibre overlay style (`/power-overlay.json`, also rendered server-side by Martin as transparent TMS PNGs at `/tiles/raster/{z}/{x}/{y}[@2x].png` for JOSM, iD, Rapid, Vespucci, and QGIS).
-- **Edge routing & caching (Cloudflare Worker)**: An optional Cloudflare Worker bundles the static SPA with tiered SWR edge caching for `/tiles/power/*` and `/tiles/raster/*` and HTTP Range serving for `/tiles/history.pmtiles` from R2.
+- **Edge routing & caching (Cloudflare Worker)**: An optional Cloudflare Worker bundles the static SPA with tiered SWR edge caching for `/tiles/power/*`, `/tiles/history/*`, and `/tiles/raster/*` backed by Martin.
 
 ## Local development
 
