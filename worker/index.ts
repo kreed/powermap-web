@@ -1,8 +1,8 @@
 // Cloudflare Worker with Static Assets edge router for powermap-web.
 // - /*                               -> Static SvelteKit SPA, sprites, power-overlay.json (handled before Worker via run_worker_first)
 // - /tiles/power/{z}/{x}/{y}         -> Tiered edge cache (SWR) -> Martin MVT tile backend via Cloudflare Tunnel
+// - /tiles/history/{z}/{x}/{y}       -> Tiered edge cache (long TTL) -> Martin historical MVT backend via Cloudflare Tunnel
 // - /tiles/raster/{z}/{x}/{y}[@2x].png -> Tiered edge cache (SWR) -> Martin server-side raster PNGs
-// - /tiles/history.pmtiles           -> R2 Range requests (P1b time-lapse archive)
 
 export interface Env {
 	ASSETS: Fetcher;
@@ -10,11 +10,9 @@ export interface Env {
 	TILE_ORIGIN?: Fetcher;
 	/** Fallback origin URL of the Martin tile server when TILE_ORIGIN VPC binding is not configured */
 	TILE_ORIGIN_URL?: string;
-	/** Optional R2 bucket for P1b power-history.pmtiles */
-	HISTORY_BUCKET?: R2Bucket;
 }
 
-const VECTOR_TILE_PATH_RE = /^\/tiles\/power\/(\d+)\/(\d+)\/(\d+)(?:\.pbf)?$/;
+const VECTOR_TILE_PATH_RE = /^\/tiles\/(power|history)\/(\d+)\/(\d+)\/(\d+)(?:\.pbf)?$/;
 const RASTER_TILE_PATH_RE = /^\/tiles\/raster\/(\d+)\/(\d+)\/(\d+)(@2x)?\.png$/;
 
 function corsHeaders(extra: Record<string, string> = {}): Headers {
@@ -109,12 +107,19 @@ async function handleTileRequest(
 	const vectorMatch = VECTOR_TILE_PATH_RE.exec(url.pathname);
 	const rasterMatch = vectorMatch ? null : RASTER_TILE_PATH_RE.exec(url.pathname);
 	if (vectorMatch) {
-		const z = Number(vectorMatch[1]);
+		const source = vectorMatch[1];
+		const z = Number(vectorMatch[2]);
 		if (z > 14) {
 			return new Response(null, { status: 204, headers: corsHeaders() });
 		}
-		upstreamPath = `/power/${vectorMatch[1]}/${vectorMatch[2]}/${vectorMatch[3]}`;
-		if (z >= 6) {
+		upstreamPath = `/${source}/${vectorMatch[2]}/${vectorMatch[3]}/${vectorMatch[4]}`;
+		if (source === 'history') {
+			// Historical archive refreshes monthly: cache aggressively at browser & CF edge.
+			clientCacheControl =
+				'public, max-age=86400, s-maxage=604800, stale-while-revalidate=604800, stale-if-error=2592000';
+			freshTtlSeconds = 604800;
+			allowRefresh = z >= 6;
+		} else if (z >= 6) {
 			clientCacheControl =
 				'public, max-age=300, s-maxage=3600, stale-while-revalidate=86400, stale-if-error=604800';
 			freshTtlSeconds = 3600;
@@ -223,60 +228,6 @@ function handleGeoRequest(request: Request): Response {
 	});
 }
 
-async function handleHistoryPmtiles(request: Request, env: Env): Promise<Response> {
-	if (!env.HISTORY_BUCKET) {
-		return new Response('History archive not configured', { status: 404 });
-	}
-	if (request.method === 'OPTIONS') {
-		return new Response(null, {
-			status: 204,
-			headers: corsHeaders({ 'Access-Control-Allow-Headers': 'Range' })
-		});
-	}
-	if (request.method === 'HEAD') {
-		const head = await env.HISTORY_BUCKET.head('power-history.pmtiles');
-		if (!head) {
-			return new Response(null, { status: 404, headers: corsHeaders() });
-		}
-		return new Response(null, {
-			status: 200,
-			headers: corsHeaders({
-				'Accept-Ranges': 'bytes',
-				'Content-Type': 'application/vnd.pmtiles',
-				'Content-Length': String(head.size),
-				'Cache-Control': 'public, max-age=3600, s-maxage=86400',
-				ETag: head.httpEtag
-			})
-		});
-	}
-
-	const rangeHeader = request.headers.get('Range');
-	const obj = await env.HISTORY_BUCKET.get('power-history.pmtiles', {
-		range: request.headers
-	});
-	if (!obj) {
-		return new Response('Not Found', { status: 404 });
-	}
-
-	const headers = corsHeaders({
-		'Accept-Ranges': 'bytes',
-		'Content-Type': 'application/vnd.pmtiles',
-		'Cache-Control': 'public, max-age=3600, s-maxage=86400',
-		ETag: obj.httpEtag
-	});
-
-	if (rangeHeader && obj.range && 'offset' in obj.range && 'length' in obj.range) {
-		const start = obj.range.offset;
-		const end = start + obj.range.length - 1;
-		headers.set('Content-Range', `bytes ${start}-${end}/${obj.size}`);
-		headers.set('Content-Length', String(obj.range.length));
-		return new Response(obj.body, { status: 206, headers });
-	}
-
-	headers.set('Content-Length', String(obj.size));
-	return new Response(obj.body, { status: 200, headers });
-}
-
 export default {
 	async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
 		const url = new URL(request.url);
@@ -284,10 +235,11 @@ export default {
 		if (url.pathname === '/api/geo') {
 			return handleGeoRequest(request);
 		}
-		if (url.pathname === '/tiles/history.pmtiles') {
-			return handleHistoryPmtiles(request, env);
-		}
-		if (url.pathname.startsWith('/tiles/power') || url.pathname.startsWith('/tiles/raster/')) {
+		if (
+			url.pathname.startsWith('/tiles/power') ||
+			url.pathname.startsWith('/tiles/history') ||
+			url.pathname.startsWith('/tiles/raster/')
+		) {
 			return handleTileRequest(request, env, url, ctx);
 		}
 

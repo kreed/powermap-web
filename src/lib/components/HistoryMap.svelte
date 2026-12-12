@@ -4,7 +4,6 @@ import * as maplibregl from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
 import { mode } from 'mode-watcher';
-import { Protocol } from 'pmtiles';
 import { onMount, untrack } from 'svelte';
 import { config } from '$lib/config.js';
 import {
@@ -20,6 +19,8 @@ import {
 import { type BasemapId, getBasemapStyle, type ImageryMode } from '$lib/style/basemaps.js';
 import {
 	buildPowerLayers,
+	CLICKABLE_LAYER_IDS,
+	clickableLayerIds,
 	HISTORY_LAYER_PREFIX,
 	HISTORY_MIN_TS,
 	HISTORY_SOURCE_ID,
@@ -27,20 +28,19 @@ import {
 	updatePowerLayerVisibility,
 	updatePowerTimeFilter
 } from '$lib/style/power-layers.js';
+import FeaturePopup, { type InspectedFeature } from './FeaturePopup.svelte';
 import HistoryBar from './HistoryBar.svelte';
 import MapControls from './MapControls.svelte';
 
-let protocolRegistered = false;
-function ensurePmtilesProtocol() {
-	if (typeof window === 'undefined' || protocolRegistered) return;
+let workerInitialized = false;
+function ensureMapLibreWorker() {
+	if (typeof window === 'undefined' || workerInitialized) return;
 	maplibregl.setWorkerUrl(workerUrl);
 	// MapLibre defaults to 1 worker on non-Safari browsers, serializing tile re-bucketing on 1 core.
 	const cores = navigator.hardwareConcurrency || 4;
 	const maxWorkers = window.innerWidth < 640 ? 3 : 6;
 	maplibregl.setWorkerCount(Math.min(Math.max(cores - 2, 2), maxWorkers));
-	const pmtilesProtocol = new Protocol();
-	maplibregl.addProtocol('pmtiles', pmtilesProtocol.tile);
-	protocolRegistered = true;
+	workerInitialized = true;
 }
 
 const nowTs = Math.floor(Date.now() / 1000);
@@ -48,7 +48,6 @@ const defaultSplitLeftTs = Math.floor(Date.UTC(2015, 0, 1) / 1000);
 
 let imagery = $state<ImageryMode>(resolveInitialBasemap());
 let splitView = $state(false);
-let archiveStatus = $state<'loading' | 'ready' | 'missing'>('loading');
 let leftTs = $state<number | null>(HISTORY_MIN_TS);
 let rightTs = $state<number | null>(null); // null = Live tiles
 let splitPercent = $state(50);
@@ -59,6 +58,7 @@ let visibility = $state<LayerVisibility>({
 	plants: true,
 	equipment: true
 });
+let selectedFeatures = $state<InspectedFeature[]>([]);
 
 let wrapperEl: HTMLDivElement | undefined;
 let container: HTMLDivElement | undefined;
@@ -89,7 +89,6 @@ const isDarkBg = $derived(
 const mainTs = $derived<number | null>(splitView ? rightTs : leftTs);
 const mainIsLive = $derived(mainTs === null);
 const leftIsLive = $derived(leftTs === null);
-const anyLive = $derived(leftIsLive || (splitView && rightTs === null));
 
 function toAbsoluteUrl(path: string): string {
 	if (path.startsWith('http://') || path.startsWith('https://')) {
@@ -137,11 +136,12 @@ function ensureLiveOverlay(map: maplibregl.Map, showLive: boolean) {
 }
 
 function attachHistoryOverlay(map: maplibregl.Map, ts: number, visible: boolean) {
-	if (archiveStatus !== 'ready') return;
 	if (!map.getSource(HISTORY_SOURCE_ID)) {
 		map.addSource(HISTORY_SOURCE_ID, {
 			type: 'vector',
-			url: `pmtiles://${toAbsoluteUrl(config.historyUrl)}`
+			tiles: [toAbsoluteUrl(config.historyUrl)],
+			minzoom: 0,
+			maxzoom: 14
 		});
 	}
 	const layers = buildPowerLayers({
@@ -160,6 +160,56 @@ function attachHistoryOverlay(map: maplibregl.Map, ts: number, visible: boolean)
 	}
 }
 
+const HISTORY_CLICKABLE_LAYER_IDS = clickableLayerIds(HISTORY_LAYER_PREFIX);
+
+function attachFeatureInspector(map: maplibregl.Map, isLivePane: () => boolean) {
+	const activeLayers = () => {
+		const ids = isLivePane() ? CLICKABLE_LAYER_IDS : HISTORY_CLICKABLE_LAYER_IDS;
+		return ids.filter((id) => map.getLayer(id));
+	};
+
+	map.on('mousemove', (e: maplibregl.MapMouseEvent) => {
+		const presentLayers = activeLayers();
+		if (presentLayers.length === 0) {
+			map.getCanvas().style.cursor = '';
+			return;
+		}
+		const features = map.queryRenderedFeatures(e.point, { layers: presentLayers });
+		map.getCanvas().style.cursor = features.length ? 'pointer' : '';
+	});
+
+	map.on('mouseout', () => {
+		map.getCanvas().style.cursor = '';
+	});
+
+	map.on('click', (e: maplibregl.MapMouseEvent) => {
+		const presentLayers = activeLayers();
+		if (presentLayers.length === 0) return;
+
+		const features = map.queryRenderedFeatures(e.point, { layers: presentLayers });
+		if (!features.length) {
+			selectedFeatures = [];
+			return;
+		}
+
+		const byKey = new Map<string, InspectedFeature>();
+		for (const f of features) {
+			const props = (f.properties ?? {}) as Record<string, unknown>;
+			const key = props.osm_id
+				? `${props.osm_type ?? 'W'}:${props.osm_id}`
+				: `${f.layer.id}:${props.kind ?? ''}:${props.name ?? ''}`;
+			const existing = byKey.get(key);
+			if (!existing || Object.keys(props).length > Object.keys(existing.props).length) {
+				byKey.set(key, {
+					props,
+					lngLat: [e.lngLat.lng, e.lngLat.lat]
+				});
+			}
+		}
+		selectedFeatures = Array.from(byKey.values());
+	});
+}
+
 function attachMapOverlays(map: maplibregl.Map, ts: number | null) {
 	map.setProjection({ type: 'globe' });
 	registerPowerSprite(map);
@@ -172,7 +222,7 @@ function attachMapOverlays(map: maplibregl.Map, ts: number | null) {
 const MODE_HANDOFF_TIMEOUT_MS = 2_000;
 
 /**
- * Coordinates flicker-free switching between the historical PMTiles source and the live
+ * Coordinates flicker-free switching between the historical vector tile source and the live
  * tile source: keeps the outgoing overlay visible until the incoming source finishes
  * loading viewport tiles, eliminating the blank flash when entering/leaving Today.
  */
@@ -208,7 +258,7 @@ function createModeHandoff() {
 				ensureLiveOverlay(map, true);
 			}
 			updatePowerLayerVisibility(map, vis, { visible: true });
-		} else if (archiveStatus === 'ready') {
+		} else {
 			if (!map.getSource(HISTORY_SOURCE_ID)) {
 				attachHistoryOverlay(map, fallbackTs, true);
 			} else if (modeChanged) {
@@ -343,18 +393,7 @@ function handleSplitViewChange(nextSplit: boolean) {
 
 onMount(() => {
 	if (!container) return;
-	ensurePmtilesProtocol();
-
-	void fetch(toAbsoluteUrl(config.historyUrl), { method: 'HEAD' })
-		.then((res) => {
-			archiveStatus = res.ok ? 'ready' : 'missing';
-			if (res.ok && mapInstance && mainStyleLoaded) {
-				attachHistoryOverlay(mapInstance, mainTs ?? nowTs, mainTs !== null);
-			}
-		})
-		.catch(() => {
-			archiveStatus = 'missing';
-		});
+	ensureMapLibreWorker();
 
 	const initial = resolveInitialView();
 	let geoIpApplied = !initial.needsGeoIp;
@@ -403,6 +442,8 @@ onMount(() => {
 		attachMapOverlays(map, mainTs);
 	});
 
+	attachFeatureInspector(map, () => mainIsLive);
+
 	map.on('movestart', (e: maplibregl.MapLibreEvent & { originalEvent?: Event }) => {
 		if (e.originalEvent) {
 			userInteracted = true;
@@ -437,7 +478,7 @@ onMount(() => {
 
 // Mount / tear down the synced Left map when toggling Split View
 $effect(() => {
-	if (!splitView || archiveStatus !== 'ready' || !compareContainer || !mapInstance) {
+	if (!splitView || !compareContainer || !mapInstance) {
 		return;
 	}
 
@@ -462,6 +503,8 @@ $effect(() => {
 		compareModeHandoff.reset(leftTs === null ? 'live' : 'history');
 		attachMapOverlays(leftMap, leftTs);
 	});
+
+	attachFeatureInspector(leftMap, () => leftIsLive);
 
 	let syncing = false;
 	const syncMainToLeft = () => {
@@ -520,8 +563,6 @@ $effect(() => {
 // Sync Live vs History mode and layer visibility (only runs on mode/toggle changes)
 $effect(() => {
 	const vis = { ...visibility };
-	const _status = archiveStatus;
-	void _status;
 	mainModeHandoff.sync(
 		mapInstance,
 		mainStyleLoaded,
@@ -702,7 +743,7 @@ function onDividerPointerUp() {
 	<div bind:this={container} class="h-full w-full"></div>
 
 	<!-- Synced Left Map Overlay (wrapper keeps absolute positioning since .maplibregl-map forces position: relative) -->
-	{#if splitView && archiveStatus === 'ready'}
+	{#if splitView}
 		<div
 			class="absolute inset-0 z-5 h-full w-full"
 			style="clip-path: inset(0 {100 - splitPercent}% 0 0)"
@@ -769,33 +810,35 @@ function onDividerPointerUp() {
 			{isDarkBg}
 			{visibility}
 			highlightGridId={null}
-			showEquipmentToggle={anyLive}
 			onImageryChange={handleImageryChange}
 			onVisibilityChange={toggleLayer}
 			onClearGridHighlight={() => {}}
 		/>
 	</div>
 
-	<!-- Time-lapse & Split View Playback Bar -->
-	{#if archiveStatus === 'ready'}
-		<div class="pointer-events-none absolute bottom-7 left-1/2 z-20 -translate-x-1/2">
-			<HistoryBar
-				{splitView}
-				{leftTs}
-				{rightTs}
-				maxTs={nowTs}
-				onSplitViewChange={handleSplitViewChange}
-				onLeftTsChange={(ts) => (leftTs = ts)}
-				onRightTsChange={(ts) => (rightTs = ts)}
+	<!-- Feature Inspector -->
+	{#if selectedFeatures.length > 0}
+		<div class="pointer-events-none absolute top-28 right-3 z-20">
+			<FeaturePopup
+				features={selectedFeatures}
+				onClose={() => (selectedFeatures = [])}
+				onIsolateGrid={() => {}}
 			/>
 		</div>
-	{:else if archiveStatus === 'missing'}
-		<div
-			class="pointer-events-auto absolute bottom-7 left-1/2 z-20 -translate-x-1/2 rounded-xl border border-amber-500/40 bg-white/95 px-4 py-2.5 text-xs text-neutral-800 shadow-lg backdrop-blur-md dark:bg-neutral-950/95 dark:text-neutral-200"
-		>
-			Historical archive (<code class="font-mono">/tiles/history.pmtiles</code>) is not yet available.
-		</div>
 	{/if}
+
+	<!-- Time-lapse & Split View Playback Bar -->
+	<div class="pointer-events-none absolute bottom-7 left-1/2 z-20 -translate-x-1/2">
+		<HistoryBar
+			{splitView}
+			{leftTs}
+			{rightTs}
+			maxTs={nowTs}
+			onSplitViewChange={handleSplitViewChange}
+			onLeftTsChange={(ts) => (leftTs = ts)}
+			onRightTsChange={(ts) => (rightTs = ts)}
+		/>
+	</div>
 
 	<!-- OSM.org-style non-collapsible bottom-right attribution -->
 	<div
