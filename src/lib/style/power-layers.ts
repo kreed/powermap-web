@@ -208,8 +208,9 @@ export function lineColorPaint(
 }
 
 export function lineOpacityPaint(highlightGridId: string | null): ExpressionSpecification | number {
+	const base: ExpressionSpecification = ['case', ['==', ['get', 'disused'], true], 0.45, 0.95];
 	if (!highlightGridId) {
-		return ['case', ['==', ['get', 'disused'], true], 0.45, 0.95] as ExpressionSpecification;
+		return base;
 	}
 	return [
 		'case',
@@ -218,6 +219,49 @@ export function lineOpacityPaint(highlightGridId: string | null): ExpressionSpec
 		0.2
 	] as ExpressionSpecification;
 }
+
+function gridOpacityPaint(
+	base: ExpressionSpecification | number,
+	highlightGridId: string | null,
+	dimmed = 0.15
+): ExpressionSpecification | number {
+	if (!highlightGridId) {
+		return base;
+	}
+	return [
+		'case',
+		['==', ['get', 'grid_id'], highlightGridId],
+		base,
+		dimmed
+	] as ExpressionSpecification;
+}
+
+const PLANT_OUTLINE_BASE_OPACITY: ExpressionSpecification = [
+	'case',
+	['==', ['get', 'outline_disused'], true],
+	0.4,
+	1
+];
+const PLANT_ICON_BASE_OPACITY: ExpressionSpecification = [
+	'case',
+	['==', ['get', 'disused'], true],
+	0.45,
+	['==', ['get', 'construction'], true],
+	0.7,
+	1
+];
+const PLANT_TEXT_BASE_OPACITY: ExpressionSpecification = [
+	'case',
+	['==', ['get', 'disused'], true],
+	0.75,
+	1
+];
+const GENERATOR_ICON_BASE_OPACITY: ExpressionSpecification = [
+	'case',
+	['==', ['get', 'disused'], true],
+	0.45,
+	1
+];
 
 export function plantIconExpression(): ExpressionSpecification {
 	const expr: unknown[] = ['match', ['coalesce', ['get', 'fuel'], '']];
@@ -401,7 +445,7 @@ export function buildPowerLayers({
 			layout: { visibility: vis(visibility.substations) },
 			paint: {
 				'fill-color': voltageColorExpression('max_voltage', isDarkBg) as ExpressionSpecification,
-				'fill-opacity': 0.22
+				'fill-opacity': gridOpacityPaint(0.22, highlightGridId, 0.05)
 			}
 		},
 		{
@@ -433,7 +477,7 @@ export function buildPowerLayers({
 					'outline_is_dc'
 				) as ExpressionSpecification,
 				'line-width': ['interpolate', ['linear'], ['zoom'], 11, 1.2, 15, 2.2],
-				'line-opacity': 0.85
+				'line-opacity': gridOpacityPaint(0.85, highlightGridId, 0.15)
 			}
 		},
 		{
@@ -447,7 +491,7 @@ export function buildPowerLayers({
 			paint: {
 				'line-color': isDarkBg ? '#a3a3a3' : '#525252',
 				'line-width': 1.2,
-				'line-opacity': ['case', ['==', ['get', 'outline_disused'], true], 0.4, 1]
+				'line-opacity': gridOpacityPaint(PLANT_OUTLINE_BASE_OPACITY, highlightGridId, 0.15)
 			}
 		}
 	];
@@ -484,14 +528,7 @@ export function buildPowerLayers({
 		1,
 		0
 	];
-	const plantIconOpacity: ExpressionSpecification = [
-		'case',
-		['==', ['get', 'disused'], true],
-		0.45,
-		['==', ['get', 'construction'], true],
-		0.7,
-		1
-	];
+	const plantIconOpacity = gridOpacityPaint(PLANT_ICON_BASE_OPACITY, highlightGridId, 0.15);
 	const plantTextColor: ExpressionSpecification = [
 		'case',
 		['==', ['get', 'disused'], true],
@@ -500,12 +537,7 @@ export function buildPowerLayers({
 		constructionLabelColor,
 		labelColor
 	];
-	const plantTextOpacity: ExpressionSpecification = [
-		'case',
-		['==', ['get', 'disused'], true],
-		0.75,
-		1
-	];
+	const plantTextOpacity = gridOpacityPaint(PLANT_TEXT_BASE_OPACITY, highlightGridId, 0.15);
 
 	// Symbol layer order (bottom -> top) controls MapLibre collision priority in reverse:
 	// layers added later are placed first and win space over earlier symbol layers.
@@ -522,7 +554,7 @@ export function buildPowerLayers({
 			paint: {
 				'line-color': '#ffffff',
 				'line-width': 2.5,
-				'line-opacity': 0.8,
+				'line-opacity': gridOpacityPaint(0.8, highlightGridId, 0.15),
 				'line-dasharray': [4, 4]
 			}
 		},
@@ -539,7 +571,9 @@ export function buildPowerLayers({
 				'circle-color': voltageColorExpression('max_voltage', isDarkBg) as ExpressionSpecification,
 				'circle-stroke-color': isDarkBg ? '#09090b' : '#ffffff',
 				'circle-stroke-width': ['interpolate', ['linear'], ['zoom'], 5, 0.5, 12, 2],
-				'circle-radius': ['interpolate', ['linear'], ['zoom'], 5, 2, 12, 6]
+				'circle-radius': ['interpolate', ['linear'], ['zoom'], 5, 2, 12, 6],
+				'circle-opacity': gridOpacityPaint(1, highlightGridId, 0.15),
+				'circle-stroke-opacity': gridOpacityPaint(1, highlightGridId, 0.15)
 			}
 		},
 		{
@@ -575,7 +609,8 @@ export function buildPowerLayers({
 				'text-field': ['step', ['zoom'], '', 15, ['coalesce', ['get', 'name'], '']]
 			},
 			paint: {
-				'icon-opacity': ['case', ['==', ['get', 'disused'], true], 0.45, 1],
+				'icon-opacity': gridOpacityPaint(GENERATOR_ICON_BASE_OPACITY, highlightGridId, 0.15),
+				'text-opacity': gridOpacityPaint(1, highlightGridId, 0.15),
 				'text-color': labelColor,
 				'text-halo-color': labelHalo,
 				'text-halo-width': 1.5
@@ -602,6 +637,7 @@ export function buildPowerLayers({
 				]
 			},
 			paint: {
+				'text-opacity': gridOpacityPaint(1, highlightGridId, 0.15),
 				'text-color': labelColor,
 				'text-halo-color': labelHalo,
 				'text-halo-width': 1.5
@@ -628,6 +664,7 @@ export function buildPowerLayers({
 				]
 			},
 			paint: {
+				'text-opacity': gridOpacityPaint(1, highlightGridId, 0.15),
 				'text-color': labelColor,
 				'text-halo-color': labelHalo,
 				'text-halo-width': 1.5
@@ -770,6 +807,55 @@ export function updatePowerLayerVisibility(
 			master && visibility[category] ? 'visible' : 'none'
 		);
 	}
+}
+
+export function updatePowerGridHighlight(
+	map: MapLibreMap,
+	highlightGridId: string | null,
+	isDarkBg: boolean
+): void {
+	const lineOpacity = lineOpacityPaint(highlightGridId);
+	for (const layer of POWER_LINE_LAYERS) {
+		if (!map.getLayer(layer.id)) continue;
+		map.setPaintProperty(
+			layer.id,
+			'line-color',
+			lineColorPaint(layer.voltageProperty, highlightGridId, isDarkBg)
+		);
+		map.setPaintProperty(layer.id, 'line-opacity', lineOpacity);
+	}
+
+	const setOpacity = (
+		layerId: string,
+		prop:
+			| 'line-opacity'
+			| 'fill-opacity'
+			| 'circle-opacity'
+			| 'circle-stroke-opacity'
+			| 'icon-opacity'
+			| 'text-opacity',
+		base: ExpressionSpecification | number,
+		dimmed = 0.15
+	) => {
+		if (map.getLayer(layerId)) {
+			map.setPaintProperty(layerId, prop, gridOpacityPaint(base, highlightGridId, dimmed));
+		}
+	};
+
+	setOpacity('line_construction', 'line-opacity', 0.8);
+	setOpacity('line_label', 'text-opacity', 1);
+	setOpacity('substation_fill', 'fill-opacity', 0.22, 0.05);
+	setOpacity('substation_outline', 'line-opacity', 0.85);
+	setOpacity('substation_point', 'circle-opacity', 1);
+	setOpacity('substation_point', 'circle-stroke-opacity', 1);
+	setOpacity('substation_label', 'text-opacity', 1);
+	setOpacity('plant_outline', 'line-opacity', PLANT_OUTLINE_BASE_OPACITY);
+	setOpacity('plant_label', 'icon-opacity', PLANT_ICON_BASE_OPACITY);
+	setOpacity('plant_label', 'text-opacity', PLANT_TEXT_BASE_OPACITY);
+	setOpacity('plant_label_minor', 'icon-opacity', PLANT_ICON_BASE_OPACITY);
+	setOpacity('plant_label_minor', 'text-opacity', PLANT_TEXT_BASE_OPACITY);
+	setOpacity('generator_label', 'icon-opacity', GENERATOR_ICON_BASE_OPACITY);
+	setOpacity('generator_label', 'text-opacity', 1);
 }
 
 export function updatePowerTimeFilter(
