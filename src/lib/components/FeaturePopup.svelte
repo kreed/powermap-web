@@ -197,6 +197,7 @@ function featureRows(p: Record<string, unknown>): FeatureRow[] {
 		}
 	}
 	if (p.location) list.push({ label: 'Location', value: prettyKind(p.location) });
+	if (p.start_date) list.push({ label: 'Start date', value: String(p.start_date) });
 	if (p.construction === true) list.push({ label: 'Status', value: 'Under construction' });
 	if (p.disused === true) list.push({ label: 'Status', value: 'Disused' });
 	return list;
