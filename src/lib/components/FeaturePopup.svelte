@@ -69,10 +69,11 @@ import { resolveRefUrl } from '#lib/ref-links.js';
 interface Props {
 	features: InspectedFeature[];
 	onClose: () => void;
+	activeGridId?: string | null;
 	onIsolateGrid?: (gridId: string) => void;
 }
 
-let { features, onClose, onIsolateGrid }: Props = $props();
+let { features, onClose, activeGridId = null, onIsolateGrid }: Props = $props();
 
 function osmTypePath(osmType: unknown): string {
 	if (osmType === 'N') return 'node';
@@ -113,6 +114,7 @@ interface FeatureRow {
 	label: string;
 	value: string;
 	links?: { label: string; href: string }[];
+	gridId?: string;
 }
 
 interface FeatureLink {
@@ -197,7 +199,10 @@ function featureRows(p: Record<string, unknown>): FeatureRow[] {
 	if (p.location) list.push({ label: 'Location', value: prettyKind(p.location) });
 	if (p.construction === true) list.push({ label: 'Status', value: 'Under construction' });
 	if (p.disused === true) list.push({ label: 'Status', value: 'Disused' });
-	if (p.grid_id) list.push({ label: 'Grid', value: String(p.grid_id) });
+	if (p.grid_id) {
+		const gridId = String(p.grid_id);
+		list.push({ label: 'Grid', value: gridId, gridId });
+	}
 	return list;
 }
 
@@ -292,6 +297,24 @@ function featureLinks(p: Record<string, unknown>): FeatureLink[] {
 											</a>
 										{/each}
 									</span>
+								{:else if row.gridId && onIsolateGrid}
+									{@const gridId = row.gridId}
+									{@const isIsolated = activeGridId === gridId}
+									<span class="inline-flex items-center justify-end gap-1">
+										<span>{row.value}</span>
+										<button
+											type="button"
+											onclick={() => onIsolateGrid(gridId)}
+											aria-label={isIsolated ? `Clear grid filter (${gridId})` : `Isolate grid (${gridId})`}
+											aria-pressed={isIsolated}
+											title={isIsolated ? `Clear grid filter (${gridId})` : `Isolate grid (${gridId})`}
+											class={isIsolated
+												? 'inline-flex items-center rounded bg-amber-500/20 p-0.5 text-amber-700 hover:bg-amber-500/30 dark:text-amber-300'
+												: 'inline-flex items-center rounded p-0.5 text-amber-600 hover:bg-amber-500/15 hover:text-amber-700 dark:text-amber-400 dark:hover:text-amber-300'}
+										>
+											<Filter class="h-3 w-3" />
+										</button>
+									</span>
 								{:else}
 									{row.value}
 								{/if}
@@ -299,17 +322,6 @@ function featureLinks(p: Record<string, unknown>): FeatureLink[] {
 						</div>
 					{/each}
 				</dl>
-
-				{#if p.grid_id && onIsolateGrid}
-					<button
-						type="button"
-						onclick={() => onIsolateGrid(String(p.grid_id))}
-						class="mt-2.5 flex w-full items-center justify-center gap-1.5 rounded-lg border border-amber-500/40 bg-amber-500/10 px-2.5 py-1.5 font-medium text-amber-700 hover:bg-amber-500/20 dark:text-amber-300"
-					>
-						<Filter class="h-3 w-3" />
-						Isolate grid ({p.grid_id})
-					</button>
-				{/if}
 
 				{#if links.length > 0}
 					<div

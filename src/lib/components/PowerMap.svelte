@@ -208,7 +208,8 @@ function toggleLayer(key: keyof LayerVisibility) {
 			<FeaturePopup
 				features={selectedFeatures}
 				onClose={() => (selectedFeatures = [])}
-				onIsolateGrid={(id) => (highlightGridId = id)}
+				activeGridId={highlightGridId}
+				onIsolateGrid={(id) => (highlightGridId = highlightGridId === id ? null : id)}
 			/>
 		</div>
 	{/if}
