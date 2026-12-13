@@ -114,7 +114,6 @@ function websiteUrl(raw: string): string | null {
 interface FeatureRow {
 	label: string;
 	value: string;
-	title?: string;
 	links?: { label: string; href: string }[];
 }
 
@@ -198,13 +197,7 @@ function featureRows(p: Record<string, unknown>): FeatureRow[] {
 		}
 	}
 	if (p.location) list.push({ label: 'Location', value: prettyKind(p.location) });
-	if (p.start_date) {
-		list.push({
-			label: 'Start date',
-			value: String(p.start_date),
-			title: 'Explicitly tagged start_date in OpenStreetMap'
-		});
-	}
+	if (p.start_date) list.push({ label: 'Start date', value: String(p.start_date) });
 	if (p.construction === true) list.push({ label: 'Status', value: 'Under construction' });
 	if (p.disused === true) list.push({ label: 'Status', value: 'Disused' });
 	return list;
@@ -234,8 +227,8 @@ function featureLinks(p: Record<string, unknown>): FeatureLink[] {
 }
 </script>
 
-{#snippet metadataRow(label: string, content: Snippet, title?: string)}
-	<div class="flex justify-between gap-3 py-1" {title}>
+{#snippet metadataRow(label: string, content: Snippet)}
+	<div class="flex justify-between gap-3 py-1">
 		<dt class="text-neutral-500 dark:text-neutral-400">{label}</dt>
 		<dd class="text-right font-medium text-neutral-900 dark:text-neutral-100">
 			{@render content()}
@@ -312,7 +305,7 @@ function featureLinks(p: Record<string, unknown>): FeatureLink[] {
 								{row.value}
 							{/if}
 						{/snippet}
-						{@render metadataRow(row.label, rowContent, row.title)}
+						{@render metadataRow(row.label, rowContent)}
 					{/each}
 
 					{#if p.grid_id}
