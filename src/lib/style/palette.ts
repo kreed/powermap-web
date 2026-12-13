@@ -22,7 +22,7 @@ export const HVDC_COLORS = {
 	dark: '#f8fafc'
 } as const;
 
-export const SOLAR_POLYGON_COLORS = {
+export const GENERATOR_POLYGON_COLORS = {
 	fill: '#818cf8',
 	outline: '#6366f1'
 } as const;

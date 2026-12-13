@@ -7,8 +7,8 @@ import type {
 import {
 	EQUIPMENT_KINDS,
 	FUEL_ICONS,
+	GENERATOR_POLYGON_COLORS,
 	MISSING_VOLTAGE_COLOR,
-	SOLAR_POLYGON_COLORS,
 	voltageColorExpression
 } from './palette.js';
 
@@ -398,11 +398,7 @@ const PLANT_LABEL_MINOR_FILTER: FilterSpecification = [
 	['==', ['get', 'kind'], 'plant'],
 	['!', ['has', 'capacity']]
 ];
-const GENERATOR_LABEL_FILTER: FilterSpecification = [
-	'all',
-	['==', ['get', 'kind'], 'generator'],
-	['!=', ['coalesce', ['get', 'fuel'], ''], 'solar']
-];
+const GENERATOR_LABEL_FILTER: FilterSpecification = ['==', ['get', 'kind'], 'generator'];
 
 const LAYER_CATEGORIES: ReadonlyArray<{ id: string; category: keyof LayerVisibility }> = [
 	{ id: 'plant_fill', category: 'plants' },
@@ -519,9 +515,9 @@ export function buildPowerLayers({
 			filter: filter(GENERATOR_POLYGON_FILTER),
 			layout: { visibility: vis(visibility.plants) },
 			paint: {
-				'fill-color': SOLAR_POLYGON_COLORS.fill,
+				'fill-color': GENERATOR_POLYGON_COLORS.fill,
 				'fill-opacity': 0.25,
-				'fill-outline-color': SOLAR_POLYGON_COLORS.outline
+				'fill-outline-color': GENERATOR_POLYGON_COLORS.outline
 			}
 		},
 		{
