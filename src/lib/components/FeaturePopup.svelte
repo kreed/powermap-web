@@ -64,15 +64,17 @@ export function attachFeatureInspector(
 
 <script lang="ts">
 import { ExternalLink, Filter, X } from '@lucide/svelte';
+import type { Snippet } from 'svelte';
 import { resolveRefUrl } from '#lib/ref-links.js';
 
 interface Props {
 	features: InspectedFeature[];
 	onClose: () => void;
+	activeGridId?: string | null;
 	onIsolateGrid?: (gridId: string) => void;
 }
 
-let { features, onClose, onIsolateGrid }: Props = $props();
+let { features, onClose, activeGridId = null, onIsolateGrid }: Props = $props();
 
 function osmTypePath(osmType: unknown): string {
 	if (osmType === 'N') return 'node';
@@ -197,7 +199,6 @@ function featureRows(p: Record<string, unknown>): FeatureRow[] {
 	if (p.location) list.push({ label: 'Location', value: prettyKind(p.location) });
 	if (p.construction === true) list.push({ label: 'Status', value: 'Under construction' });
 	if (p.disused === true) list.push({ label: 'Status', value: 'Disused' });
-	if (p.grid_id) list.push({ label: 'Grid', value: String(p.grid_id) });
 	return list;
 }
 
@@ -224,6 +225,15 @@ function featureLinks(p: Record<string, unknown>): FeatureLink[] {
 	return links;
 }
 </script>
+
+{#snippet metadataRow(label: string, content: Snippet)}
+	<div class="flex justify-between gap-3 py-1">
+		<dt class="text-neutral-500 dark:text-neutral-400">{label}</dt>
+		<dd class="text-right font-medium text-neutral-900 dark:text-neutral-100">
+			{@render content()}
+		</dd>
+	</div>
+{/snippet}
 
 <div
 	class="pointer-events-auto flex max-h-[75vh] w-72 flex-col rounded-xl border border-neutral-200 bg-white/95 text-xs text-neutral-800 shadow-lg backdrop-blur-md dark:border-neutral-800 dark:bg-neutral-950/95 dark:text-neutral-200 dark:shadow-2xl"
@@ -275,41 +285,57 @@ function featureLinks(p: Record<string, unknown>): FeatureLink[] {
 
 				<dl class="divide-y divide-neutral-200/80 dark:divide-neutral-800/70">
 					{#each rows as row}
-						<div class="flex justify-between gap-3 py-1">
-							<dt class="text-neutral-500 dark:text-neutral-400">{row.label}</dt>
-							<dd class="text-right font-medium text-neutral-900 dark:text-neutral-100">
-								{#if row.links}
-									<span class="inline-flex flex-wrap justify-end gap-1.5">
-										{#each row.links as link}
-											<a
-												href={link.href}
-												target="_blank"
-												rel="noopener noreferrer"
-												class="inline-flex items-center gap-0.5 text-amber-600 hover:underline dark:text-amber-400"
-											>
-												<span>{link.label}</span>
-												<ExternalLink class="h-2.5 w-2.5 shrink-0" />
-											</a>
-										{/each}
-									</span>
-								{:else}
-									{row.value}
-								{/if}
-							</dd>
-						</div>
+						{#snippet rowContent()}
+							{#if row.links}
+								<span class="inline-flex flex-wrap justify-end gap-1.5">
+									{#each row.links as link}
+										<a
+											href={link.href}
+											target="_blank"
+											rel="noopener noreferrer"
+											class="inline-flex items-center gap-0.5 text-amber-600 hover:underline dark:text-amber-400"
+										>
+											<span>{link.label}</span>
+											<ExternalLink class="h-2.5 w-2.5 shrink-0" />
+										</a>
+									{/each}
+								</span>
+							{:else}
+								{row.value}
+							{/if}
+						{/snippet}
+						{@render metadataRow(row.label, rowContent)}
 					{/each}
-				</dl>
 
-				{#if p.grid_id && onIsolateGrid}
-					<button
-						type="button"
-						onclick={() => onIsolateGrid(String(p.grid_id))}
-						class="mt-2.5 flex w-full items-center justify-center gap-1.5 rounded-lg border border-amber-500/40 bg-amber-500/10 px-2.5 py-1.5 font-medium text-amber-700 hover:bg-amber-500/20 dark:text-amber-300"
-					>
-						<Filter class="h-3 w-3" />
-						Isolate grid ({p.grid_id})
-					</button>
-				{/if}
+					{#if p.grid_id}
+						{@const gridId = String(p.grid_id)}
+						{@const isIsolated = activeGridId === gridId}
+						{#snippet gridContent()}
+							<span class="inline-flex items-center justify-end gap-1">
+								<span>{gridId}</span>
+								{#if onIsolateGrid}
+									<button
+										type="button"
+										onclick={() => onIsolateGrid(gridId)}
+										aria-label={isIsolated
+											? `Clear grid filter (${gridId})`
+											: `Isolate grid (${gridId})`}
+										aria-pressed={isIsolated}
+										title={isIsolated
+											? `Clear grid filter (${gridId})`
+											: `Isolate grid (${gridId})`}
+										class={isIsolated
+											? 'inline-flex items-center rounded bg-amber-500/20 p-0.5 text-amber-700 hover:bg-amber-500/30 dark:text-amber-300'
+											: 'inline-flex items-center rounded p-0.5 text-amber-600 hover:bg-amber-500/15 hover:text-amber-700 dark:text-amber-400 dark:hover:text-amber-300'}
+									>
+										<Filter class="h-3 w-3" />
+									</button>
+								{/if}
+							</span>
+						{/snippet}
+						{@render metadataRow('Grid', gridContent)}
+					{/if}
+				</dl>
 
 				{#if links.length > 0}
 					<div
