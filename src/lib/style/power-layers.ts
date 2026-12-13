@@ -32,6 +32,7 @@ export interface LineLayerSpec {
 	dasharray?: number[];
 	width?: ExpressionSpecification | number;
 	offset?: ExpressionSpecification | number;
+	sortKey?: ExpressionSpecification | number;
 	minzoom?: number;
 }
 
@@ -80,28 +81,152 @@ function parallelOffset(multiplier: number): ExpressionSpecification {
 }
 
 const CIRCUIT_COUNT: ExpressionSpecification = ['to-number', ['get', 'circuits'], 1];
+const VOLTAGE_COUNT: ExpressionSpecification = ['coalesce', ['get', 'voltage_count'], 0];
+const IS_DC: ExpressionSpecification = ['==', ['get', 'is_dc'], true];
 
-const SINGLE_CIRCUIT_FILTER: FilterSpecification = ['<=', CIRCUIT_COUNT, 1];
-
-const TWO_TRACK_FILTER: FilterSpecification = [
-	'all',
-	['==', ['get', 'kind'], 'line'],
-	[
-		'any',
-		['==', ['coalesce', ['get', 'voltage_count'], 0], 2],
-		['all', ['<=', ['coalesce', ['get', 'voltage_count'], 0], 1], ['==', CIRCUIT_COUNT, 2]]
-	]
+const IS_TWO_TRACK: ExpressionSpecification = [
+	'any',
+	['==', VOLTAGE_COUNT, 2],
+	['all', ['<=', VOLTAGE_COUNT, 1], ['==', CIRCUIT_COUNT, 2]]
 ];
 
-const THREE_TRACK_FILTER: FilterSpecification = [
-	'all',
-	['==', ['get', 'kind'], 'line'],
-	[
-		'any',
-		['>=', ['coalesce', ['get', 'voltage_count'], 0], 3],
-		['all', ['<=', ['coalesce', ['get', 'voltage_count'], 0], 1], ['>=', CIRCUIT_COUNT, 3]]
-	]
+const IS_THREE_TRACK: ExpressionSpecification = [
+	'any',
+	['>=', VOLTAGE_COUNT, 3],
+	['all', ['<=', VOLTAGE_COUNT, 1], ['>=', CIRCUIT_COUNT, 3]]
 ];
+
+const IS_MULTI_TRACK: ExpressionSpecification = ['any', IS_TWO_TRACK, IS_THREE_TRACK];
+
+const TRACK_1_WIDTH: ExpressionSpecification = [
+	'interpolate',
+	['linear'],
+	['zoom'],
+	2,
+	['case', IS_MULTI_TRACK, 1.0, 1.2],
+	8,
+	['case', IS_MULTI_TRACK, 1.3, 1.8],
+	12,
+	['case', IS_MULTI_TRACK, 1.9, 2.5],
+	14,
+	['case', IS_MULTI_TRACK, 2.37, 3.5],
+	15,
+	['case', IS_MULTI_TRACK, 2.6, 3.5]
+];
+
+const TRACK_1_OFFSET: ExpressionSpecification = [
+	'interpolate',
+	['linear'],
+	['zoom'],
+	6,
+	0,
+	8,
+	['case', IS_THREE_TRACK, -1.8, IS_TWO_TRACK, -0.9, 0],
+	11,
+	['case', IS_THREE_TRACK, -3.0, IS_TWO_TRACK, -1.5, 0],
+	14,
+	['case', IS_THREE_TRACK, -4.4, IS_TWO_TRACK, -2.2, 0],
+	16,
+	['case', IS_THREE_TRACK, -5.6, IS_TWO_TRACK, -2.8, 0]
+];
+
+const TRACK_2_OFFSET: ExpressionSpecification = [
+	'interpolate',
+	['linear'],
+	['zoom'],
+	6,
+	0,
+	8,
+	['case', IS_THREE_TRACK, 0, 0.9],
+	11,
+	['case', IS_THREE_TRACK, 0, 1.5],
+	14,
+	['case', IS_THREE_TRACK, 0, 2.2],
+	16,
+	['case', IS_THREE_TRACK, 0, 2.8]
+];
+
+function trackVoltageExpr(voltageProperty: string | string[]): ExpressionSpecification {
+	const props = Array.isArray(voltageProperty) ? voltageProperty : [voltageProperty];
+	return ['coalesce', ...props.map((p): ExpressionSpecification => ['get', p]), 0];
+}
+
+function voltageSortKey(voltageProperty: string | string[]): ExpressionSpecification {
+	const v = trackVoltageExpr(voltageProperty);
+	// Boost HVDC so untagged-voltage HVDC lines stay above lower-voltage AC lines.
+	return ['case', IS_DC, ['max', v, 500_000], v];
+}
+
+interface VoltageBandSpec {
+	id: string;
+	minzoom?: number;
+	filter: (v: ExpressionSpecification) => ExpressionSpecification;
+}
+
+// Overhead lines are banded by voltage group (distribution < subtransmission < transmission/HVDC)
+// and within each band stacked track 3 -> track 2 -> track 1 with line-sort-key = track voltage,
+// so higher-voltage lines always render above lower-voltage single- or multi-circuit lines.
+const OVERHEAD_VOLTAGE_BANDS: ReadonlyArray<VoltageBandSpec> = [
+	{
+		id: 'dist',
+		minzoom: 8,
+		filter: (v) => ['all', ['!', IS_DC], ['<', v, 40_000]]
+	},
+	{
+		id: 'subtx',
+		minzoom: 5,
+		filter: (v) => ['all', ['!', IS_DC], ['>=', v, 40_000], ['<', v, 200_000]]
+	},
+	{
+		id: 'tx',
+		filter: (v) => ['any', IS_DC, ['>=', v, 200_000]]
+	}
+];
+
+const TRACK_1_PROPS = ['voltage1', 'max_voltage'];
+const TRACK_2_PROPS = ['voltage2', 'voltage1', 'max_voltage'];
+const TRACK_3_PROPS = ['voltage3', 'voltage1', 'max_voltage'];
+
+function buildOverheadLineLayers(): LineLayerSpec[] {
+	const layers: LineLayerSpec[] = [];
+	const v1 = trackVoltageExpr(TRACK_1_PROPS);
+	const v2 = trackVoltageExpr(TRACK_2_PROPS);
+	const v3 = trackVoltageExpr(TRACK_3_PROPS);
+
+	for (const band of OVERHEAD_VOLTAGE_BANDS) {
+		const multiMinzoom = Math.max(band.minzoom ?? 0, 8);
+		layers.push(
+			{
+				id: `line_${band.id}_3`,
+				filter: ['all', ['==', ['get', 'kind'], 'line'], IS_THREE_TRACK, band.filter(v3)],
+				voltageProperty: TRACK_3_PROPS,
+				width: PARALLEL_LINE_WIDTH,
+				offset: parallelOffset(2),
+				sortKey: voltageSortKey(TRACK_3_PROPS),
+				minzoom: multiMinzoom
+			},
+			{
+				id: `line_${band.id}_2`,
+				filter: ['all', ['==', ['get', 'kind'], 'line'], IS_MULTI_TRACK, band.filter(v2)],
+				voltageProperty: TRACK_2_PROPS,
+				width: PARALLEL_LINE_WIDTH,
+				offset: TRACK_2_OFFSET,
+				sortKey: voltageSortKey(TRACK_2_PROPS),
+				minzoom: multiMinzoom
+			},
+			{
+				id: `line_${band.id}_1`,
+				filter: ['all', ['==', ['get', 'kind'], 'line'], band.filter(v1)],
+				voltageProperty: TRACK_1_PROPS,
+				width: TRACK_1_WIDTH,
+				offset: TRACK_1_OFFSET,
+				sortKey: voltageSortKey(TRACK_1_PROPS),
+				...(band.minzoom !== undefined ? { minzoom: band.minzoom } : {})
+			}
+		);
+	}
+	return layers;
+}
 
 export const POWER_LINE_LAYERS: LineLayerSpec[] = [
 	{
@@ -109,6 +234,7 @@ export const POWER_LINE_LAYERS: LineLayerSpec[] = [
 		filter: ['==', ['get', 'kind'], 'minor_line'],
 		voltageProperty: 'max_voltage',
 		width: 1.5,
+		sortKey: voltageSortKey('max_voltage'),
 		minzoom: 12
 	},
 	{
@@ -117,6 +243,7 @@ export const POWER_LINE_LAYERS: LineLayerSpec[] = [
 		voltageProperty: 'max_voltage',
 		dasharray: [2, 2],
 		width: 1.5,
+		sortKey: voltageSortKey('max_voltage'),
 		minzoom: 12
 	},
 	{
@@ -124,66 +251,10 @@ export const POWER_LINE_LAYERS: LineLayerSpec[] = [
 		filter: ['==', ['get', 'kind'], 'cable'],
 		voltageProperty: 'max_voltage',
 		dasharray: [2, 2],
-		width: DEFAULT_LINE_WIDTH
+		width: DEFAULT_LINE_WIDTH,
+		sortKey: voltageSortKey('max_voltage')
 	},
-	{
-		id: 'line_0v',
-		filter: [
-			'all',
-			['==', ['get', 'kind'], 'line'],
-			['==', ['coalesce', ['get', 'voltage_count'], 0], 0],
-			SINGLE_CIRCUIT_FILTER
-		],
-		width: DEFAULT_LINE_WIDTH
-	},
-	{
-		id: 'line_1v',
-		filter: [
-			'all',
-			['==', ['get', 'kind'], 'line'],
-			['==', ['coalesce', ['get', 'voltage_count'], 1], 1],
-			SINGLE_CIRCUIT_FILTER
-		],
-		voltageProperty: 'max_voltage',
-		width: DEFAULT_LINE_WIDTH
-	},
-	// 2-circuit / 2-voltage parallel lines
-	{
-		id: 'line_2c_1',
-		filter: TWO_TRACK_FILTER,
-		voltageProperty: ['voltage1', 'max_voltage'],
-		width: PARALLEL_LINE_WIDTH,
-		offset: parallelOffset(-1)
-	},
-	{
-		id: 'line_2c_2',
-		filter: TWO_TRACK_FILTER,
-		voltageProperty: ['voltage2', 'voltage1', 'max_voltage'],
-		width: PARALLEL_LINE_WIDTH,
-		offset: parallelOffset(1)
-	},
-	// 3+-circuit / 3+-voltage parallel lines
-	{
-		id: 'line_3c_1',
-		filter: THREE_TRACK_FILTER,
-		voltageProperty: ['voltage1', 'max_voltage'],
-		width: PARALLEL_LINE_WIDTH,
-		offset: parallelOffset(-2)
-	},
-	{
-		id: 'line_3c_2',
-		filter: THREE_TRACK_FILTER,
-		voltageProperty: ['voltage2', 'voltage1', 'max_voltage'],
-		width: PARALLEL_LINE_WIDTH,
-		offset: 0
-	},
-	{
-		id: 'line_3c_3',
-		filter: THREE_TRACK_FILTER,
-		voltageProperty: ['voltage3', 'voltage1', 'max_voltage'],
-		width: PARALLEL_LINE_WIDTH,
-		offset: parallelOffset(2)
-	}
+	...buildOverheadLineLayers()
 ];
 
 export function lineColorPaint(
@@ -291,16 +362,7 @@ export const CLICKABLE_LAYER_IDS = [
 	'substation_label',
 	'substation_point',
 	'line_label',
-	'line_1v',
-	'line_2c_1',
-	'line_2c_2',
-	'line_3c_1',
-	'line_3c_2',
-	'line_3c_3',
-	'line_0v',
-	'line_cable',
-	'line_minor',
-	'line_minor_cable',
+	...[...POWER_LINE_LAYERS].reverse().map((l) => l.id),
 	'generator_polygon',
 	'substation_fill',
 	'plant_fill'
@@ -507,6 +569,7 @@ export function buildPowerLayers({
 			layout: {
 				'line-join': 'round',
 				'line-cap': 'round',
+				...(layer.sortKey !== undefined ? { 'line-sort-key': layer.sortKey } : {}),
 				visibility: vis(visibility.lines)
 			},
 			paint: {
@@ -627,6 +690,7 @@ export function buildPowerLayers({
 				visibility: vis(visibility.lines),
 				'symbol-placement': 'line',
 				'symbol-spacing': 160,
+				'symbol-sort-key': ['-', 0, voltageSortKey('max_voltage')],
 				'text-max-angle': 30,
 				'text-size': ['interpolate', ['linear'], ['zoom'], 10, 10, 16, 14],
 				'text-field': [
@@ -652,6 +716,7 @@ export function buildPowerLayers({
 			filter: filter(SUBSTATION_POINT_FILTER),
 			layout: {
 				visibility: vis(visibility.substations),
+				'symbol-sort-key': ['-', 0, voltageSortKey('max_voltage')],
 				'text-size': ['interpolate', ['linear'], ['zoom'], 10, 10, 16, 14],
 				'text-offset': [0, 1.4],
 				'text-anchor': 'top',
