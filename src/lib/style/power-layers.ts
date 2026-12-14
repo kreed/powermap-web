@@ -313,7 +313,7 @@ const PLANT_OUTLINE_BASE_OPACITY: ExpressionSpecification = [
 	0.4,
 	1
 ];
-const PLANT_ICON_BASE_OPACITY: ExpressionSpecification = [
+const GENERATION_ICON_BASE_OPACITY: ExpressionSpecification = [
 	'case',
 	['==', ['get', 'disused'], true],
 	0.45,
@@ -321,16 +321,10 @@ const PLANT_ICON_BASE_OPACITY: ExpressionSpecification = [
 	0.7,
 	1
 ];
-const PLANT_TEXT_BASE_OPACITY: ExpressionSpecification = [
+const GENERATION_TEXT_BASE_OPACITY: ExpressionSpecification = [
 	'case',
 	['==', ['get', 'disused'], true],
 	0.75,
-	1
-];
-const GENERATOR_ICON_BASE_OPACITY: ExpressionSpecification = [
-	'case',
-	['==', ['get', 'disused'], true],
-	0.45,
 	1
 ];
 
@@ -579,7 +573,7 @@ export function buildPowerLayers({
 	}
 
 	const lineLabelFilter = filter();
-	const plantSortKey: ExpressionSpecification = [
+	const generationSortKey: ExpressionSpecification = [
 		'case',
 		['==', ['get', 'disused'], true],
 		2,
@@ -587,8 +581,12 @@ export function buildPowerLayers({
 		1,
 		0
 	];
-	const plantIconOpacity = gridOpacityPaint(PLANT_ICON_BASE_OPACITY, highlightGridId, 0.15);
-	const plantTextColor: ExpressionSpecification = [
+	const generationIconOpacity = gridOpacityPaint(
+		GENERATION_ICON_BASE_OPACITY,
+		highlightGridId,
+		0.15
+	);
+	const generationTextColor: ExpressionSpecification = [
 		'case',
 		['==', ['get', 'disused'], true],
 		disusedLabelColor,
@@ -596,7 +594,19 @@ export function buildPowerLayers({
 		constructionLabelColor,
 		labelColor
 	];
-	const plantTextOpacity = gridOpacityPaint(PLANT_TEXT_BASE_OPACITY, highlightGridId, 0.15);
+	const generationTextOpacity = gridOpacityPaint(
+		GENERATION_TEXT_BASE_OPACITY,
+		highlightGridId,
+		0.15
+	);
+	const generationStatusNameField: ExpressionSpecification = [
+		'case',
+		['all', ['==', ['get', 'disused'], true], ['has', 'name']],
+		['concat', ['get', 'name'], ' (disused)'],
+		['all', ['==', ['get', 'construction'], true], ['has', 'name']],
+		['concat', ['get', 'name'], ' (under construction)'],
+		['coalesce', ['get', 'name'], '']
+	];
 
 	// Symbol layer order (bottom -> top) controls MapLibre collision priority in reverse:
 	// layers added later are placed first and win space over earlier symbol layers.
@@ -659,18 +669,27 @@ export function buildPowerLayers({
 			filter: filter(GENERATOR_LABEL_FILTER),
 			layout: {
 				visibility: vis(visibility.plants),
+				'symbol-sort-key': generationSortKey,
 				'icon-image': generatorIconExpression(),
-				'icon-size': ['interpolate', ['linear'], ['zoom'], 10, 0.3, 15, 0.9],
+				'icon-size': [
+					'interpolate',
+					['linear'],
+					['zoom'],
+					10,
+					['case', ['==', ['get', 'disused'], true], 0.25, 0.3],
+					15,
+					['case', ['==', ['get', 'disused'], true], 0.8, 0.9]
+				],
 				'icon-allow-overlap': false,
 				'icon-padding': 4,
 				'text-offset': [0, 1.8],
 				'text-size': 11,
-				'text-field': ['step', ['zoom'], '', 15, ['coalesce', ['get', 'name'], '']]
+				'text-field': ['step', ['zoom'], '', 15, generationStatusNameField]
 			},
 			paint: {
-				'icon-opacity': gridOpacityPaint(GENERATOR_ICON_BASE_OPACITY, highlightGridId, 0.15),
-				'text-opacity': gridOpacityPaint(1, highlightGridId, 0.15),
-				'text-color': labelColor,
+				'icon-opacity': generationIconOpacity,
+				'text-opacity': generationTextOpacity,
+				'text-color': generationTextColor,
 				'text-halo-color': labelHalo,
 				'text-halo-width': 1.5
 			}
@@ -740,7 +759,7 @@ export function buildPowerLayers({
 			filter: filter(PLANT_LABEL_MINOR_FILTER),
 			layout: {
 				visibility: vis(visibility.plants),
-				'symbol-sort-key': plantSortKey,
+				'symbol-sort-key': generationSortKey,
 				'icon-image': plantIconExpression(),
 				'icon-size': [
 					'interpolate',
@@ -759,19 +778,12 @@ export function buildPowerLayers({
 				'text-max-width': 8,
 				'text-optional': true,
 				'text-size': ['interpolate', ['linear'], ['zoom'], 12, 11, 14, 13],
-				'text-field': [
-					'case',
-					['all', ['==', ['get', 'disused'], true], ['has', 'name']],
-					['concat', ['get', 'name'], ' (disused)'],
-					['all', ['==', ['get', 'construction'], true], ['has', 'name']],
-					['concat', ['get', 'name'], ' (under construction)'],
-					['coalesce', ['get', 'name'], '']
-				]
+				'text-field': generationStatusNameField
 			},
 			paint: {
-				'icon-opacity': plantIconOpacity,
-				'text-color': plantTextColor,
-				'text-opacity': plantTextOpacity,
+				'icon-opacity': generationIconOpacity,
+				'text-color': generationTextColor,
+				'text-opacity': generationTextOpacity,
 				'text-halo-color': labelHalo,
 				'text-halo-width': 1.5
 			}
@@ -785,7 +797,7 @@ export function buildPowerLayers({
 			filter: filter(PLANT_LABEL_FILTER),
 			layout: {
 				visibility: vis(visibility.plants),
-				'symbol-sort-key': plantSortKey,
+				'symbol-sort-key': generationSortKey,
 				'icon-image': [
 					'step',
 					['zoom'],
@@ -840,9 +852,9 @@ export function buildPowerLayers({
 				]
 			},
 			paint: {
-				'icon-opacity': plantIconOpacity,
-				'text-color': plantTextColor,
-				'text-opacity': plantTextOpacity,
+				'icon-opacity': generationIconOpacity,
+				'text-color': generationTextColor,
+				'text-opacity': generationTextOpacity,
 				'text-halo-color': labelHalo,
 				'text-halo-width': 1.5
 			}
@@ -911,12 +923,12 @@ export function updatePowerGridHighlight(
 	setOpacity('substation_point', 'circle-stroke-opacity', 1);
 	setOpacity('substation_label', 'text-opacity', 1);
 	setOpacity('plant_outline', 'line-opacity', PLANT_OUTLINE_BASE_OPACITY);
-	setOpacity('plant_label', 'icon-opacity', PLANT_ICON_BASE_OPACITY);
-	setOpacity('plant_label', 'text-opacity', PLANT_TEXT_BASE_OPACITY);
-	setOpacity('plant_label_minor', 'icon-opacity', PLANT_ICON_BASE_OPACITY);
-	setOpacity('plant_label_minor', 'text-opacity', PLANT_TEXT_BASE_OPACITY);
-	setOpacity('generator_label', 'icon-opacity', GENERATOR_ICON_BASE_OPACITY);
-	setOpacity('generator_label', 'text-opacity', 1);
+	setOpacity('plant_label', 'icon-opacity', GENERATION_ICON_BASE_OPACITY);
+	setOpacity('plant_label', 'text-opacity', GENERATION_TEXT_BASE_OPACITY);
+	setOpacity('plant_label_minor', 'icon-opacity', GENERATION_ICON_BASE_OPACITY);
+	setOpacity('plant_label_minor', 'text-opacity', GENERATION_TEXT_BASE_OPACITY);
+	setOpacity('generator_label', 'icon-opacity', GENERATION_ICON_BASE_OPACITY);
+	setOpacity('generator_label', 'text-opacity', GENERATION_TEXT_BASE_OPACITY);
 }
 
 export function updatePowerTimeFilter(
