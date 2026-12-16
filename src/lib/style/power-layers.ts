@@ -257,6 +257,14 @@ export const POWER_LINE_LAYERS: LineLayerSpec[] = [
 	...buildOverheadLineLayers()
 ];
 
+function gridMatchExpression(highlightGridId: string): ExpressionSpecification {
+	return [
+		'any',
+		['==', ['get', 'grid_id'], highlightGridId],
+		['all', ['has', 'grid_ids'], ['in', `;${highlightGridId};`, ['get', 'grid_ids']]]
+	] as ExpressionSpecification;
+}
+
 export function lineColorPaint(
 	voltageProperty: string | string[] | undefined,
 	highlightGridId: string | null,
@@ -270,12 +278,7 @@ export function lineColorPaint(
 		return base;
 	}
 
-	return [
-		'case',
-		['==', ['get', 'grid_id'], highlightGridId],
-		base,
-		'#4b5563'
-	] as ExpressionSpecification;
+	return ['case', gridMatchExpression(highlightGridId), base, '#4b5563'] as ExpressionSpecification;
 }
 
 export function lineOpacityPaint(highlightGridId: string | null): ExpressionSpecification | number {
@@ -283,12 +286,7 @@ export function lineOpacityPaint(highlightGridId: string | null): ExpressionSpec
 	if (!highlightGridId) {
 		return base;
 	}
-	return [
-		'case',
-		['==', ['get', 'grid_id'], highlightGridId],
-		0.95,
-		0.2
-	] as ExpressionSpecification;
+	return ['case', gridMatchExpression(highlightGridId), 0.95, 0.2] as ExpressionSpecification;
 }
 
 function gridOpacityPaint(
@@ -299,12 +297,7 @@ function gridOpacityPaint(
 	if (!highlightGridId) {
 		return base;
 	}
-	return [
-		'case',
-		['==', ['get', 'grid_id'], highlightGridId],
-		base,
-		dimmed
-	] as ExpressionSpecification;
+	return ['case', gridMatchExpression(highlightGridId), base, dimmed] as ExpressionSpecification;
 }
 
 const PLANT_OUTLINE_BASE_OPACITY: ExpressionSpecification = [
