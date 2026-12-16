@@ -76,6 +76,16 @@ interface Props {
 
 let { features, onClose, activeGridId = null, onIsolateGrid }: Props = $props();
 
+function parseGridIds(props: Record<string, unknown>): string[] {
+	if (props.grid_ids) {
+		const parsed = String(props.grid_ids)
+			.split(';')
+			.filter(Boolean);
+		if (parsed.length > 0) return parsed;
+	}
+	return props.grid_id ? [String(props.grid_id)] : [];
+}
+
 function osmTypePath(osmType: unknown): string {
 	if (osmType === 'N') return 'node';
 	if (osmType === 'R') return 'relation';
@@ -263,6 +273,7 @@ function featureLinks(p: Record<string, unknown>): FeatureLink[] {
 			{@const title = p.name ? String(p.name) : prettyKind(p.kind)}
 			{@const rows = featureRows(p)}
 			{@const links = featureLinks(p)}
+			{@const gridIds = parseGridIds(p)}
 
 			<section class="p-3.5">
 				<div class="mb-2 flex items-start justify-between gap-2">
@@ -308,33 +319,36 @@ function featureLinks(p: Record<string, unknown>): FeatureLink[] {
 						{@render metadataRow(row.label, rowContent)}
 					{/each}
 
-					{#if p.grid_id}
-						{@const gridId = String(p.grid_id)}
-						{@const isIsolated = activeGridId === gridId}
+					{#if gridIds.length > 0}
 						{#snippet gridContent()}
-							<span class="inline-flex items-center justify-end gap-1">
-								<span>{gridId}</span>
-								{#if onIsolateGrid}
-									<button
-										type="button"
-										onclick={() => onIsolateGrid(gridId)}
-										aria-label={isIsolated
-											? `Clear grid filter (${gridId})`
-											: `Isolate grid (${gridId})`}
-										aria-pressed={isIsolated}
-										title={isIsolated
-											? `Clear grid filter (${gridId})`
-											: `Isolate grid (${gridId})`}
-										class={isIsolated
-											? 'inline-flex items-center rounded bg-amber-500/20 p-0.5 text-amber-700 hover:bg-amber-500/30 dark:text-amber-300'
-											: 'inline-flex items-center rounded p-0.5 text-amber-600 hover:bg-amber-500/15 hover:text-amber-700 dark:text-amber-400 dark:hover:text-amber-300'}
-									>
-										<Filter class="h-3 w-3" />
-									</button>
-								{/if}
+							<span class="inline-flex flex-wrap items-center justify-end gap-x-2 gap-y-0.5">
+								{#each gridIds as gridId}
+									{@const isIsolated = activeGridId === gridId}
+									<span class="inline-flex items-center gap-1">
+										<span>{gridId}</span>
+										{#if onIsolateGrid}
+											<button
+												type="button"
+												onclick={() => onIsolateGrid(gridId)}
+												aria-label={isIsolated
+													? `Clear grid filter (${gridId})`
+													: `Isolate grid (${gridId})`}
+												aria-pressed={isIsolated}
+												title={isIsolated
+													? `Clear grid filter (${gridId})`
+													: `Isolate grid (${gridId})`}
+												class={isIsolated
+													? 'inline-flex items-center rounded bg-amber-500/20 p-0.5 text-amber-700 hover:bg-amber-500/30 dark:text-amber-300'
+													: 'inline-flex items-center rounded p-0.5 text-amber-600 hover:bg-amber-500/15 hover:text-amber-700 dark:text-amber-400 dark:hover:text-amber-300'}
+											>
+												<Filter class="h-3 w-3" />
+											</button>
+										{/if}
+									</span>
+								{/each}
 							</span>
 						{/snippet}
-						{@render metadataRow('Grid', gridContent)}
+						{@render metadataRow(gridIds.length > 1 ? 'Grids' : 'Grid', gridContent)}
 					{/if}
 				</dl>
 
