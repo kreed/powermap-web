@@ -42,6 +42,7 @@ let visibility = $state<LayerVisibility>({
 	equipment: true
 });
 let highlightGridId = $state<string | null>(null);
+let invertGridHighlight = $state(false);
 let selectedFeatures = $state<InspectedFeature[]>([]);
 
 let container: HTMLDivElement | undefined;
@@ -67,7 +68,8 @@ function attachPowerOverlay(map: maplibregl.Map) {
 	const layers = buildPowerLayers({
 		visibility,
 		isDarkBg,
-		highlightGridId
+		highlightGridId,
+		invertGridHighlight
 	});
 	for (const layer of layers) {
 		if (!map.getLayer(layer.id)) {
@@ -169,9 +171,20 @@ $effect(() => {
 $effect(() => {
 	const map = mapInstance;
 	const gridId = highlightGridId;
+	const inverted = invertGridHighlight;
 	if (!map?.getSource('power')) return;
-	updatePowerGridHighlight(map, gridId, isDarkBg);
+	updatePowerGridHighlight(map, gridId, isDarkBg, inverted);
 });
+
+function handleIsolateGrid(id: string) {
+	highlightGridId = highlightGridId === id ? null : id;
+	invertGridHighlight = false;
+}
+
+function handleClearGridHighlight() {
+	highlightGridId = null;
+	invertGridHighlight = false;
+}
 
 function handleImageryChange(next: ImageryMode) {
 	imagery = next;
@@ -196,9 +209,11 @@ function toggleLayer(key: keyof LayerVisibility) {
 			{isDarkBg}
 			{visibility}
 			{highlightGridId}
+			{invertGridHighlight}
 			onImageryChange={handleImageryChange}
 			onVisibilityChange={toggleLayer}
-			onClearGridHighlight={() => (highlightGridId = null)}
+			onToggleInvertGridHighlight={() => (invertGridHighlight = !invertGridHighlight)}
+			onClearGridHighlight={handleClearGridHighlight}
 		/>
 	</div>
 
@@ -209,7 +224,7 @@ function toggleLayer(key: keyof LayerVisibility) {
 				features={selectedFeatures}
 				onClose={() => (selectedFeatures = [])}
 				activeGridId={highlightGridId}
-				onIsolateGrid={(id) => (highlightGridId = highlightGridId === id ? null : id)}
+				onIsolateGrid={handleIsolateGrid}
 			/>
 		</div>
 	{/if}
