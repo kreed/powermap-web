@@ -154,7 +154,7 @@ function trackVoltageExpr(voltageProperty: string | string[]): ExpressionSpecifi
 
 function voltageSortKey(voltageProperty: string | string[]): ExpressionSpecification {
 	const v = trackVoltageExpr(voltageProperty);
-	// Boost HVDC (>= 200 kV) so HVDC transmission lines stay above lower-voltage AC lines.
+	// Boost HVDC (>= 40 kV) so HVDC links stay above lower-voltage AC lines.
 	return ['case', ['all', IS_DC, ['>=', v, HVDC_MIN_VOLTS]], ['max', v, 500_000], v];
 }
 
@@ -164,25 +164,25 @@ interface VoltageBandSpec {
 	filter: (v: ExpressionSpecification) => ExpressionSpecification;
 }
 
-// Overhead lines and cables are banded by voltage group (distribution < subtransmission < transmission/HVDC)
+// Overhead lines and cables are banded by voltage group (distribution < subtransmission < transmission)
 // and within each band stacked track 3 -> track 2 -> track 1 with line-sort-key = track voltage,
 // so higher-voltage lines always render above lower-voltage single- or multi-circuit lines.
-// Low-voltage DC lines (< 200 kV, e.g. railway traction) stay in their voltage band rather than
-// being promoted to transmission/HVDC.
+// Low-voltage/untagged DC lines (< 40 kV, e.g. railway traction & electrode lines) stay in the
+// distribution band rather than being promoted to transmission/HVDC.
 const VOLTAGE_BANDS: ReadonlyArray<VoltageBandSpec> = [
 	{
 		id: 'dist',
 		minzoom: 8,
-		filter: (v) => ['<', v, 40_000]
+		filter: (v) => ['<', v, HVDC_MIN_VOLTS]
 	},
 	{
 		id: 'subtx',
 		minzoom: 5,
-		filter: (v) => ['all', ['>=', v, 40_000], ['<', v, HVDC_MIN_VOLTS]]
+		filter: (v) => ['all', ['>=', v, HVDC_MIN_VOLTS], ['<', v, 200_000]]
 	},
 	{
 		id: 'tx',
-		filter: (v) => ['>=', v, HVDC_MIN_VOLTS]
+		filter: (v) => ['>=', v, 200_000]
 	}
 ];
 

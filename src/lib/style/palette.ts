@@ -17,8 +17,8 @@ export const VOLTAGE_GROUPS: ReadonlyArray<{ id: VoltageGroup; label: string }> 
 ];
 
 export const MISSING_VOLTAGE_COLOR = '#9ca3af';
-/** Minimum voltage (200 kV) styled as HVDC transmission, avoiding low-voltage DC traction/solar lines. */
-export const HVDC_MIN_VOLTS = 200_000;
+/** Minimum voltage (40 kV) styled as HVDC, avoiding low-voltage DC traction/solar/electrode lines. */
+export const HVDC_MIN_VOLTS = 40_000;
 export const HVDC_COLORS = {
 	light: '#18181b',
 	dark: '#f8fafc'
