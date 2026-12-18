@@ -257,68 +257,87 @@ export const POWER_LINE_LAYERS: LineLayerSpec[] = [
 	...buildOverheadLineLayers()
 ];
 
-function gridMatchExpression(highlightGridId: string, invert = false): ExpressionSpecification {
-	const match: ExpressionSpecification = [
+export interface GridFilter {
+	include: readonly string[];
+	exclude: readonly string[];
+}
+
+export const EMPTY_GRID_FILTER: GridFilter = { include: [], exclude: [] };
+
+export function hasGridFilter(filter: GridFilter | null | undefined): boolean {
+	return Boolean(filter && (filter.include.length > 0 || filter.exclude.length > 0));
+}
+
+function gridMatchAny(gridIds: readonly string[]): ExpressionSpecification {
+	if (gridIds.length === 1) {
+		const id = gridIds[0];
+		return [
+			'any',
+			['==', ['get', 'grid_id'], id],
+			['all', ['has', 'grid_ids'], ['in', `;${id};`, ['get', 'grid_ids']]]
+		];
+	}
+	return [
 		'any',
-		['==', ['get', 'grid_id'], highlightGridId],
-		['all', ['has', 'grid_ids'], ['in', `;${highlightGridId};`, ['get', 'grid_ids']]]
+		['in', ['coalesce', ['get', 'grid_id'], ''], ['literal', [...gridIds]]],
+		...gridIds.map(
+			(id): ExpressionSpecification => [
+				'all',
+				['has', 'grid_ids'],
+				['in', `;${id};`, ['get', 'grid_ids']]
+			]
+		)
 	];
-	return invert ? (['!', match] as ExpressionSpecification) : match;
+}
+
+function gridFilterMatchExpression(
+	gridFilter: GridFilter | null | undefined
+): ExpressionSpecification | null {
+	if (!gridFilter) return null;
+	const hasInclude = gridFilter.include.length > 0;
+	const hasExclude = gridFilter.exclude.length > 0;
+	if (!hasInclude && !hasExclude) return null;
+	if (hasInclude && !hasExclude) return gridMatchAny(gridFilter.include);
+	if (!hasInclude && hasExclude) return ['!', gridMatchAny(gridFilter.exclude)];
+	return ['all', gridMatchAny(gridFilter.include), ['!', gridMatchAny(gridFilter.exclude)]];
 }
 
 export function lineColorPaint(
 	voltageProperty: string | string[] | undefined,
-	highlightGridId: string | null,
-	isDarkBg = false,
-	invertGridHighlight = false
+	gridFilter: GridFilter | null,
+	isDarkBg = false
 ): ExpressionSpecification | string {
 	const base = voltageProperty
 		? (voltageColorExpression(voltageProperty, isDarkBg) as ExpressionSpecification)
 		: MISSING_VOLTAGE_COLOR;
 
-	if (!highlightGridId) {
+	const match = gridFilterMatchExpression(gridFilter);
+	if (!match) {
 		return base;
 	}
 
-	return [
-		'case',
-		gridMatchExpression(highlightGridId, invertGridHighlight),
-		base,
-		'#4b5563'
-	] as ExpressionSpecification;
+	return ['case', match, base, '#4b5563'] as ExpressionSpecification;
 }
 
-export function lineOpacityPaint(
-	highlightGridId: string | null,
-	invertGridHighlight = false
-): ExpressionSpecification | number {
+export function lineOpacityPaint(gridFilter: GridFilter | null): ExpressionSpecification | number {
 	const base: ExpressionSpecification = ['case', ['==', ['get', 'disused'], true], 0.45, 0.95];
-	if (!highlightGridId) {
+	const match = gridFilterMatchExpression(gridFilter);
+	if (!match) {
 		return base;
 	}
-	return [
-		'case',
-		gridMatchExpression(highlightGridId, invertGridHighlight),
-		base,
-		0.2
-	] as ExpressionSpecification;
+	return ['case', match, base, 0.2] as ExpressionSpecification;
 }
 
 function gridOpacityPaint(
 	base: ExpressionSpecification | number,
-	highlightGridId: string | null,
-	dimmed = 0.15,
-	invertGridHighlight = false
+	gridFilter: GridFilter | null,
+	dimmed = 0.15
 ): ExpressionSpecification | number {
-	if (!highlightGridId) {
+	const match = gridFilterMatchExpression(gridFilter);
+	if (!match) {
 		return base;
 	}
-	return [
-		'case',
-		gridMatchExpression(highlightGridId, invertGridHighlight),
-		base,
-		dimmed
-	] as ExpressionSpecification;
+	return ['case', match, base, dimmed] as ExpressionSpecification;
 }
 
 const PLANT_OUTLINE_BASE_OPACITY: ExpressionSpecification = [
@@ -461,8 +480,7 @@ function withTimeFilter(
 export interface PowerLayerOptions {
 	visibility: LayerVisibility;
 	isDarkBg: boolean;
-	highlightGridId: string | null;
-	invertGridHighlight?: boolean;
+	gridFilter?: GridFilter | null;
 	source?: string;
 	idPrefix?: string;
 	/** When set, wraps every layer's filter with `vf <= ts < vt`. */
@@ -474,8 +492,7 @@ export interface PowerLayerOptions {
 export function buildPowerLayers({
 	visibility,
 	isDarkBg,
-	highlightGridId,
-	invertGridHighlight = false,
+	gridFilter = null,
 	source = 'power',
 	idPrefix = '',
 	timeFilter,
@@ -513,7 +530,7 @@ export function buildPowerLayers({
 			layout: { visibility: vis(visibility.substations) },
 			paint: {
 				'fill-color': voltageColorExpression('max_voltage', isDarkBg) as ExpressionSpecification,
-				'fill-opacity': gridOpacityPaint(0.22, highlightGridId, 0.05, invertGridHighlight)
+				'fill-opacity': gridOpacityPaint(0.22, gridFilter, 0.05)
 			}
 		},
 		{
@@ -545,7 +562,7 @@ export function buildPowerLayers({
 					'outline_is_dc'
 				) as ExpressionSpecification,
 				'line-width': ['interpolate', ['linear'], ['zoom'], 11, 1.2, 15, 2.2],
-				'line-opacity': gridOpacityPaint(0.85, highlightGridId, 0.15, invertGridHighlight)
+				'line-opacity': gridOpacityPaint(0.85, gridFilter, 0.15)
 			}
 		},
 		{
@@ -559,12 +576,7 @@ export function buildPowerLayers({
 			paint: {
 				'line-color': isDarkBg ? '#a3a3a3' : '#525252',
 				'line-width': 1.2,
-				'line-opacity': gridOpacityPaint(
-					PLANT_OUTLINE_BASE_OPACITY,
-					highlightGridId,
-					0.15,
-					invertGridHighlight
-				)
+				'line-opacity': gridOpacityPaint(PLANT_OUTLINE_BASE_OPACITY, gridFilter, 0.15)
 			}
 		}
 	];
@@ -584,14 +596,9 @@ export function buildPowerLayers({
 				visibility: vis(visibility.lines)
 			},
 			paint: {
-				'line-color': lineColorPaint(
-					layer.voltageProperty,
-					highlightGridId,
-					isDarkBg,
-					invertGridHighlight
-				),
+				'line-color': lineColorPaint(layer.voltageProperty, gridFilter, isDarkBg),
 				'line-width': layer.width ?? 2,
-				'line-opacity': lineOpacityPaint(highlightGridId, invertGridHighlight),
+				'line-opacity': lineOpacityPaint(gridFilter),
 				...(layer.offset !== undefined ? { 'line-offset': layer.offset } : {}),
 				...(layer.dasharray ? { 'line-dasharray': layer.dasharray } : {})
 			}
@@ -607,12 +614,7 @@ export function buildPowerLayers({
 		1,
 		0
 	];
-	const generationIconOpacity = gridOpacityPaint(
-		GENERATION_ICON_BASE_OPACITY,
-		highlightGridId,
-		0.15,
-		invertGridHighlight
-	);
+	const generationIconOpacity = gridOpacityPaint(GENERATION_ICON_BASE_OPACITY, gridFilter, 0.15);
 	const generationTextColor: ExpressionSpecification = [
 		'case',
 		['==', ['get', 'disused'], true],
@@ -621,12 +623,7 @@ export function buildPowerLayers({
 		constructionLabelColor,
 		labelColor
 	];
-	const generationTextOpacity = gridOpacityPaint(
-		GENERATION_TEXT_BASE_OPACITY,
-		highlightGridId,
-		0.15,
-		invertGridHighlight
-	);
+	const generationTextOpacity = gridOpacityPaint(GENERATION_TEXT_BASE_OPACITY, gridFilter, 0.15);
 	const generationStatusNameField: ExpressionSpecification = [
 		'case',
 		['all', ['==', ['get', 'disused'], true], ['has', 'name']],
@@ -651,7 +648,7 @@ export function buildPowerLayers({
 			paint: {
 				'line-color': '#ffffff',
 				'line-width': 2.5,
-				'line-opacity': gridOpacityPaint(0.8, highlightGridId, 0.15, invertGridHighlight),
+				'line-opacity': gridOpacityPaint(0.8, gridFilter, 0.15),
 				'line-dasharray': [4, 4]
 			}
 		},
@@ -669,8 +666,8 @@ export function buildPowerLayers({
 				'circle-stroke-color': isDarkBg ? '#09090b' : '#ffffff',
 				'circle-stroke-width': ['interpolate', ['linear'], ['zoom'], 5, 0.5, 12, 2],
 				'circle-radius': ['interpolate', ['linear'], ['zoom'], 5, 2, 12, 6],
-				'circle-opacity': gridOpacityPaint(1, highlightGridId, 0.15, invertGridHighlight),
-				'circle-stroke-opacity': gridOpacityPaint(1, highlightGridId, 0.15, invertGridHighlight)
+				'circle-opacity': gridOpacityPaint(1, gridFilter, 0.15),
+				'circle-stroke-opacity': gridOpacityPaint(1, gridFilter, 0.15)
 			}
 		},
 		{
@@ -744,7 +741,7 @@ export function buildPowerLayers({
 				]
 			},
 			paint: {
-				'text-opacity': gridOpacityPaint(1, highlightGridId, 0.15, invertGridHighlight),
+				'text-opacity': gridOpacityPaint(1, gridFilter, 0.15),
 				'text-color': labelColor,
 				'text-halo-color': labelHalo,
 				'text-halo-width': 1.5
@@ -772,7 +769,7 @@ export function buildPowerLayers({
 				]
 			},
 			paint: {
-				'text-opacity': gridOpacityPaint(1, highlightGridId, 0.15, invertGridHighlight),
+				'text-opacity': gridOpacityPaint(1, gridFilter, 0.15),
 				'text-color': labelColor,
 				'text-halo-color': labelHalo,
 				'text-halo-width': 1.5
@@ -912,17 +909,16 @@ export function updatePowerLayerVisibility(
 
 export function updatePowerGridHighlight(
 	map: MapLibreMap,
-	highlightGridId: string | null,
-	isDarkBg: boolean,
-	invertGridHighlight = false
+	gridFilter: GridFilter | null,
+	isDarkBg: boolean
 ): void {
-	const lineOpacity = lineOpacityPaint(highlightGridId, invertGridHighlight);
+	const lineOpacity = lineOpacityPaint(gridFilter);
 	for (const layer of POWER_LINE_LAYERS) {
 		if (!map.getLayer(layer.id)) continue;
 		map.setPaintProperty(
 			layer.id,
 			'line-color',
-			lineColorPaint(layer.voltageProperty, highlightGridId, isDarkBg, invertGridHighlight)
+			lineColorPaint(layer.voltageProperty, gridFilter, isDarkBg)
 		);
 		map.setPaintProperty(layer.id, 'line-opacity', lineOpacity);
 	}
@@ -940,11 +936,7 @@ export function updatePowerGridHighlight(
 		dimmed = 0.15
 	) => {
 		if (map.getLayer(layerId)) {
-			map.setPaintProperty(
-				layerId,
-				prop,
-				gridOpacityPaint(base, highlightGridId, dimmed, invertGridHighlight)
-			);
+			map.setPaintProperty(layerId, prop, gridOpacityPaint(base, gridFilter, dimmed));
 		}
 	};
 

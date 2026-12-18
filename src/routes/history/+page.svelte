@@ -1,9 +1,9 @@
 <script lang="ts">
-import HistoryMap from '#lib/components/HistoryMap.svelte';
+import PowerMap from '#lib/components/PowerMap.svelte';
 </script>
 
 <svelte:head>
 	<title>History: ΩSM</title>
 </svelte:head>
 
-<HistoryMap />
+<PowerMap initialTool="history" />

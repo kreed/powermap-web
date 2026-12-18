@@ -2,7 +2,6 @@
 import '../app.css';
 import {
 	Check,
-	History,
 	Info,
 	Map as MapIcon,
 	Monitor,
@@ -75,22 +74,12 @@ function handleWindowKeydown(e: KeyboardEvent) {
 				<a
 					href="/"
 					class="flex items-center gap-1.5 rounded-md px-2 py-1.5 transition-colors sm:px-2.5 sm:py-1 {page
-						.url.pathname === '/'
+						.url.pathname === '/' || page.url.pathname === '/history'
 						? 'bg-neutral-200 text-neutral-950 dark:bg-neutral-800 dark:text-white'
 						: 'text-neutral-600 hover:bg-neutral-100 hover:text-neutral-900 dark:text-neutral-400 dark:hover:bg-neutral-900 dark:hover:text-neutral-200'}"
 				>
 					<MapIcon class="hidden h-3.5 w-3.5 sm:block" aria-hidden="true" />
 					Map
-				</a>
-				<a
-					href="/history"
-					class="flex items-center gap-1.5 rounded-md px-2 py-1.5 transition-colors sm:px-2.5 sm:py-1 {page
-						.url.pathname === '/history'
-						? 'bg-neutral-200 text-neutral-950 dark:bg-neutral-800 dark:text-white'
-						: 'text-neutral-600 hover:bg-neutral-100 hover:text-neutral-900 dark:text-neutral-400 dark:hover:bg-neutral-900 dark:hover:text-neutral-200'}"
-				>
-					<History class="hidden h-3.5 w-3.5 sm:block" aria-hidden="true" />
-					History
 				</a>
 				<a
 					href="/edit"

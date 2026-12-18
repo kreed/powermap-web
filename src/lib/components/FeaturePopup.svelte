@@ -70,11 +70,11 @@ import { resolveRefUrl } from '#lib/ref-links.js';
 interface Props {
 	features: InspectedFeature[];
 	onClose: () => void;
-	activeGridId?: string | null;
+	activeGridIds?: readonly string[];
 	onIsolateGrid?: (gridId: string) => void;
 }
 
-let { features, onClose, activeGridId = null, onIsolateGrid }: Props = $props();
+let { features, onClose, activeGridIds = [], onIsolateGrid }: Props = $props();
 
 function parseGridIds(props: Record<string, unknown>): string[] {
 	if (props.grid_ids) {
@@ -323,7 +323,7 @@ function featureLinks(p: Record<string, unknown>): FeatureLink[] {
 						{#snippet gridContent()}
 							<span class="inline-flex flex-wrap items-center justify-end gap-x-2 gap-y-0.5">
 								{#each gridIds as gridId}
-									{@const isIsolated = activeGridId === gridId}
+									{@const isIsolated = activeGridIds.includes(gridId)}
 									<span class="inline-flex items-center gap-1">
 										<span>{gridId}</span>
 										{#if onIsolateGrid}
