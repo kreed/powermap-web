@@ -10,6 +10,36 @@ export { EMPTY_GRID_FILTER, type GridFilter, hasGridFilter };
 
 export type GridSelectionState = 'none' | 'include' | 'exclude';
 
+export interface GridFilterEntry {
+	id: string;
+	mode: 'include' | 'exclude';
+}
+
+export function activeGridEntries(filter: GridFilter): GridFilterEntry[] {
+	return [
+		...filter.include.map((id) => ({ id, mode: 'include' as const })),
+		...filter.exclude.map((id) => ({ id, mode: 'exclude' as const }))
+	];
+}
+
+export function toggleIncludedGrid(filter: GridFilter, id: string): GridFilter {
+	if (filter.include.includes(id)) {
+		return { include: filter.include.filter((g) => g !== id), exclude: filter.exclude };
+	}
+	return {
+		include: [...filter.include, id],
+		exclude: filter.exclude.filter((g) => g !== id)
+	};
+}
+
+export function parseFeatureGridIds(props: Record<string, unknown>): string[] {
+	if (typeof props.grid_ids === 'string' && props.grid_ids.length > 0) {
+		const parsed = props.grid_ids.split(';').filter(Boolean);
+		if (parsed.length > 0) return parsed;
+	}
+	return typeof props.grid_id === 'string' && props.grid_id.length > 0 ? [props.grid_id] : [];
+}
+
 export function getGridSelectionState(filter: GridFilter, id: string): GridSelectionState {
 	if (filter.include.includes(id)) return 'include';
 	if (filter.exclude.includes(id)) return 'exclude';
@@ -77,12 +107,7 @@ export function extractViewportGrids(features: Iterable<GridFeatureLike>): Viewp
 
 		const primaryId =
 			typeof props.grid_id === 'string' && props.grid_id.length > 0 ? props.grid_id : null;
-		const multiIds =
-			typeof props.grid_ids === 'string' && props.grid_ids.length > 0
-				? props.grid_ids.split(';').filter(Boolean)
-				: [];
-
-		const ids = multiIds.length > 0 ? multiIds : primaryId ? [primaryId] : [];
+		const ids = parseFeatureGridIds(props);
 		if (ids.length === 0) continue;
 
 		const rawKm = props.grid_km;

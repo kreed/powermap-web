@@ -1,4 +1,5 @@
 <script lang="ts">
+import { formatMonthYear } from '#lib/map.js';
 import { HISTORY_MIN_TS } from '#lib/style/power-layers.js';
 
 interface Props {
@@ -22,14 +23,6 @@ const todaySnapIn = $derived(maxTs + Math.round(detentSpan * 0.85));
 const todaySnapOut = $derived(maxTs + Math.round(detentSpan * 0.35));
 const sliderValue = $derived(timestamp === null ? sliderMax : timestamp);
 const historyEndPct = $derived((historySpan / (historySpan + detentSpan)) * 100);
-
-function formatMonthYear(ts: number): string {
-	return new Date(ts * 1000).toLocaleDateString('en-US', {
-		month: 'short',
-		year: 'numeric',
-		timeZone: 'UTC'
-	});
-}
 
 function handleInput(e: Event & { currentTarget: HTMLInputElement }) {
 	onFocusSide?.();

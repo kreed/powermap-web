@@ -14,7 +14,7 @@ let workerInitialized = false;
 
 /**
  * Configures MapLibre's web worker bundle and scales the worker pool to the host
- * device once per page load (shared by live and history map routes).
+ * device once per page load.
  */
 export function ensureMapLibreWorker(): void {
 	if (typeof window === 'undefined' || workerInitialized) return;
@@ -34,6 +34,14 @@ export function resolveBasemap(imagery: ImageryMode, themeMode: string | undefin
 
 export function isDarkBasemap(basemap: BasemapId): boolean {
 	return basemap === 'dark' || basemap === 'imagery' || basemap === 'none-dark';
+}
+
+export function formatMonthYear(ts: number): string {
+	return new Date(ts * 1000).toLocaleDateString('en-US', {
+		month: 'short',
+		year: 'numeric',
+		timeZone: 'UTC'
+	});
 }
 
 export function toAbsoluteUrl(path: string): string {
