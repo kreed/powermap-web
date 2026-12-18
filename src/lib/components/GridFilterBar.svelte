@@ -3,6 +3,7 @@ import { Check, ChevronDown, ChevronUp, Minus, Plus, Search, X } from '@lucide/s
 import { tick } from 'svelte';
 import { slide } from 'svelte/transition';
 import {
+	activeGridEntries,
 	cycleGridSelection,
 	EMPTY_GRID_FILTER,
 	formatGridKm,
@@ -14,6 +15,7 @@ import {
 	hasGridFilter,
 	type ViewportGrid
 } from '#lib/grids.js';
+import PaneIcon from './PaneIcon.svelte';
 
 interface Props {
 	splitView: boolean;
@@ -89,13 +91,6 @@ function clearGrid(side: 'left' | 'right') {
 	if (openSide === side) closeMenu();
 }
 
-function activeEntries(filter: GridFilter): { id: string; mode: 'include' | 'exclude' }[] {
-	return [
-		...filter.include.map((id) => ({ id, mode: 'include' as const })),
-		...filter.exclude.map((id) => ({ id, mode: 'exclude' as const }))
-	];
-}
-
 function stateHint(label: string, state: GridSelectionState): string {
 	if (state === 'include') return `${label}: included (click to exclude)`;
 	if (state === 'exclude') return `${label}: excluded (click to clear)`;
@@ -124,26 +119,7 @@ function handleWindowKeydown(e: KeyboardEvent) {
 			? 'border-amber-500/40 bg-amber-500/10 text-amber-600 dark:border-amber-400/35 dark:bg-amber-400/10 dark:text-amber-400'
 			: 'border-emerald-500/35 bg-emerald-500/10 text-emerald-600 dark:border-emerald-400/30 dark:bg-emerald-400/10 dark:text-emerald-400'}"
 	>
-		<svg viewBox="0 0 14 14" class="h-3.5 w-3.5" aria-hidden="true">
-			<rect
-				x="1.25"
-				y="2"
-				width="11.5"
-				height="10"
-				rx="2"
-				fill="none"
-				stroke="currentColor"
-				stroke-width="1.3"
-			/>
-			<rect
-				x={side === 'left' ? 1.25 : 7}
-				y="2"
-				width="5.75"
-				height="10"
-				rx="1.5"
-				fill="currentColor"
-			/>
-		</svg>
+		<PaneIcon {side} />
 	</span>
 {/snippet}
 
@@ -166,7 +142,7 @@ function handleWindowKeydown(e: KeyboardEvent) {
 {/snippet}
 
 {#snippet filterRow(side: 'left' | 'right', filter: GridFilter)}
-	{@const entries = activeEntries(filter)}
+	{@const entries = activeGridEntries(filter)}
 	{@const isActive = hasGridFilter(filter)}
 	{@const singleEntry = entries.length === 1 ? entries[0] : null}
 	{@const singleInfo = singleEntry ? gridById.get(singleEntry.id) : undefined}

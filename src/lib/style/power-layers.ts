@@ -346,7 +346,23 @@ const PLANT_OUTLINE_BASE_OPACITY: ExpressionSpecification = [
 	0.4,
 	1
 ];
-const GENERATION_ICON_BASE_OPACITY: ExpressionSpecification = [
+const SUBSTATION_FILL_BASE_OPACITY: ExpressionSpecification = [
+	'case',
+	['==', ['get', 'disused'], true],
+	0.12,
+	['==', ['get', 'construction'], true],
+	0.16,
+	0.22
+];
+const SUBSTATION_OUTLINE_BASE_OPACITY: ExpressionSpecification = [
+	'case',
+	['==', ['get', 'outline_disused'], true],
+	0.4,
+	['==', ['get', 'outline_construction'], true],
+	0.75,
+	0.85
+];
+const STATUS_ICON_BASE_OPACITY: ExpressionSpecification = [
 	'case',
 	['==', ['get', 'disused'], true],
 	0.45,
@@ -354,7 +370,7 @@ const GENERATION_ICON_BASE_OPACITY: ExpressionSpecification = [
 	0.7,
 	1
 ];
-const GENERATION_TEXT_BASE_OPACITY: ExpressionSpecification = [
+const STATUS_TEXT_BASE_OPACITY: ExpressionSpecification = [
 	'case',
 	['==', ['get', 'disused'], true],
 	0.75,
@@ -502,9 +518,23 @@ export function buildPowerLayers({
 	const vis = (enabled: boolean): 'visible' | 'none' => (visible && enabled ? 'visible' : 'none');
 	const filter = (base?: FilterSpecification) => withTimeFilter(base, timeFilter);
 	const labelColor = isDarkBg ? '#f3f4f6' : '#374151';
-	const disusedLabelColor = isDarkBg ? '#9ca3af' : '#6b7280';
-	const constructionLabelColor = isDarkBg ? '#fcd34d' : '#b45309';
+	const disusedColor = isDarkBg ? '#9ca3af' : '#6b7280';
+	const constructionColor = isDarkBg ? '#fcd34d' : '#b45309';
 	const labelHalo = isDarkBg ? '#09090b' : '#ffffff';
+
+	const substationColor = (
+		voltageProperty: string,
+		dcProperty = 'is_dc',
+		disusedProperty = 'disused',
+		constructionProperty = 'construction'
+	): ExpressionSpecification => [
+		'case',
+		['==', ['get', disusedProperty], true],
+		disusedColor,
+		['==', ['get', constructionProperty], true],
+		constructionColor,
+		voltageColorExpression(voltageProperty, isDarkBg, dcProperty) as ExpressionSpecification
+	];
 
 	const layers: LayerSpecification[] = [
 		{
@@ -529,8 +559,8 @@ export function buildPowerLayers({
 			filter: filter(SUBSTATION_FILL_FILTER),
 			layout: { visibility: vis(visibility.substations) },
 			paint: {
-				'fill-color': voltageColorExpression('max_voltage', isDarkBg) as ExpressionSpecification,
-				'fill-opacity': gridOpacityPaint(0.22, gridFilter, 0.05)
+				'fill-color': substationColor('max_voltage'),
+				'fill-opacity': gridOpacityPaint(SUBSTATION_FILL_BASE_OPACITY, gridFilter, 0.05)
 			}
 		},
 		{
@@ -556,13 +586,14 @@ export function buildPowerLayers({
 			filter: filter(SUBSTATION_OUTLINE_FILTER),
 			layout: { visibility: vis(visibility.substations) },
 			paint: {
-				'line-color': voltageColorExpression(
+				'line-color': substationColor(
 					'outline_max_voltage',
-					isDarkBg,
-					'outline_is_dc'
-				) as ExpressionSpecification,
+					'outline_is_dc',
+					'outline_disused',
+					'outline_construction'
+				),
 				'line-width': ['interpolate', ['linear'], ['zoom'], 11, 1.2, 15, 2.2],
-				'line-opacity': gridOpacityPaint(0.85, gridFilter, 0.15)
+				'line-opacity': gridOpacityPaint(SUBSTATION_OUTLINE_BASE_OPACITY, gridFilter, 0.15)
 			}
 		},
 		{
@@ -614,17 +645,17 @@ export function buildPowerLayers({
 		1,
 		0
 	];
-	const generationIconOpacity = gridOpacityPaint(GENERATION_ICON_BASE_OPACITY, gridFilter, 0.15);
-	const generationTextColor: ExpressionSpecification = [
+	const statusIconOpacity = gridOpacityPaint(STATUS_ICON_BASE_OPACITY, gridFilter, 0.15);
+	const statusTextColor: ExpressionSpecification = [
 		'case',
 		['==', ['get', 'disused'], true],
-		disusedLabelColor,
+		disusedColor,
 		['==', ['get', 'construction'], true],
-		constructionLabelColor,
+		constructionColor,
 		labelColor
 	];
-	const generationTextOpacity = gridOpacityPaint(GENERATION_TEXT_BASE_OPACITY, gridFilter, 0.15);
-	const generationStatusNameField: ExpressionSpecification = [
+	const statusTextOpacity = gridOpacityPaint(STATUS_TEXT_BASE_OPACITY, gridFilter, 0.15);
+	const statusNameField: ExpressionSpecification = [
 		'case',
 		['all', ['==', ['get', 'disused'], true], ['has', 'name']],
 		['concat', ['get', 'name'], ' (disused)'],
@@ -662,12 +693,12 @@ export function buildPowerLayers({
 			filter: filter(SUBSTATION_POINT_FILTER),
 			layout: { visibility: vis(visibility.substations) },
 			paint: {
-				'circle-color': voltageColorExpression('max_voltage', isDarkBg) as ExpressionSpecification,
+				'circle-color': substationColor('max_voltage'),
 				'circle-stroke-color': isDarkBg ? '#09090b' : '#ffffff',
 				'circle-stroke-width': ['interpolate', ['linear'], ['zoom'], 5, 0.5, 12, 2],
 				'circle-radius': ['interpolate', ['linear'], ['zoom'], 5, 2, 12, 6],
-				'circle-opacity': gridOpacityPaint(1, gridFilter, 0.15),
-				'circle-stroke-opacity': gridOpacityPaint(1, gridFilter, 0.15)
+				'circle-opacity': statusIconOpacity,
+				'circle-stroke-opacity': statusIconOpacity
 			}
 		},
 		{
@@ -709,12 +740,12 @@ export function buildPowerLayers({
 				'icon-padding': 4,
 				'text-offset': [0, 1.8],
 				'text-size': 11,
-				'text-field': ['step', ['zoom'], '', 15, generationStatusNameField]
+				'text-field': ['step', ['zoom'], '', 15, statusNameField]
 			},
 			paint: {
-				'icon-opacity': generationIconOpacity,
-				'text-opacity': generationTextOpacity,
-				'text-color': generationTextColor,
+				'icon-opacity': statusIconOpacity,
+				'text-opacity': statusTextOpacity,
+				'text-color': statusTextColor,
 				'text-halo-color': labelHalo,
 				'text-halo-width': 1.5
 			}
@@ -764,13 +795,15 @@ export function buildPowerLayers({
 				'text-field': [
 					'case',
 					['all', ['has', 'name'], ['has', 'voltage_pretty']],
-					['concat', ['get', 'name'], '\n', ['get', 'voltage_pretty']],
-					['coalesce', ['get', 'name'], ['get', 'voltage_pretty'], '']
+					['concat', statusNameField, '\n', ['get', 'voltage_pretty']],
+					['has', 'name'],
+					statusNameField,
+					['coalesce', ['get', 'voltage_pretty'], '']
 				]
 			},
 			paint: {
-				'text-opacity': gridOpacityPaint(1, gridFilter, 0.15),
-				'text-color': labelColor,
+				'text-opacity': statusTextOpacity,
+				'text-color': statusTextColor,
 				'text-halo-color': labelHalo,
 				'text-halo-width': 1.5
 			}
@@ -803,12 +836,12 @@ export function buildPowerLayers({
 				'text-max-width': 8,
 				'text-optional': true,
 				'text-size': ['interpolate', ['linear'], ['zoom'], 12, 11, 14, 13],
-				'text-field': generationStatusNameField
+				'text-field': statusNameField
 			},
 			paint: {
-				'icon-opacity': generationIconOpacity,
-				'text-color': generationTextColor,
-				'text-opacity': generationTextOpacity,
+				'icon-opacity': statusIconOpacity,
+				'text-color': statusTextColor,
+				'text-opacity': statusTextOpacity,
 				'text-halo-color': labelHalo,
 				'text-halo-width': 1.5
 			}
@@ -877,9 +910,9 @@ export function buildPowerLayers({
 				]
 			},
 			paint: {
-				'icon-opacity': generationIconOpacity,
-				'text-color': generationTextColor,
-				'text-opacity': generationTextOpacity,
+				'icon-opacity': statusIconOpacity,
+				'text-color': statusTextColor,
+				'text-opacity': statusTextOpacity,
 				'text-halo-color': labelHalo,
 				'text-halo-width': 1.5
 			}
@@ -942,18 +975,18 @@ export function updatePowerGridHighlight(
 
 	setOpacity('line_construction', 'line-opacity', 0.8);
 	setOpacity('line_label', 'text-opacity', 1);
-	setOpacity('substation_fill', 'fill-opacity', 0.22, 0.05);
-	setOpacity('substation_outline', 'line-opacity', 0.85);
-	setOpacity('substation_point', 'circle-opacity', 1);
-	setOpacity('substation_point', 'circle-stroke-opacity', 1);
-	setOpacity('substation_label', 'text-opacity', 1);
+	setOpacity('substation_fill', 'fill-opacity', SUBSTATION_FILL_BASE_OPACITY, 0.05);
+	setOpacity('substation_outline', 'line-opacity', SUBSTATION_OUTLINE_BASE_OPACITY);
+	setOpacity('substation_point', 'circle-opacity', STATUS_ICON_BASE_OPACITY);
+	setOpacity('substation_point', 'circle-stroke-opacity', STATUS_ICON_BASE_OPACITY);
+	setOpacity('substation_label', 'text-opacity', STATUS_TEXT_BASE_OPACITY);
 	setOpacity('plant_outline', 'line-opacity', PLANT_OUTLINE_BASE_OPACITY);
-	setOpacity('plant_label', 'icon-opacity', GENERATION_ICON_BASE_OPACITY);
-	setOpacity('plant_label', 'text-opacity', GENERATION_TEXT_BASE_OPACITY);
-	setOpacity('plant_label_minor', 'icon-opacity', GENERATION_ICON_BASE_OPACITY);
-	setOpacity('plant_label_minor', 'text-opacity', GENERATION_TEXT_BASE_OPACITY);
-	setOpacity('generator_label', 'icon-opacity', GENERATION_ICON_BASE_OPACITY);
-	setOpacity('generator_label', 'text-opacity', GENERATION_TEXT_BASE_OPACITY);
+	setOpacity('plant_label', 'icon-opacity', STATUS_ICON_BASE_OPACITY);
+	setOpacity('plant_label', 'text-opacity', STATUS_TEXT_BASE_OPACITY);
+	setOpacity('plant_label_minor', 'icon-opacity', STATUS_ICON_BASE_OPACITY);
+	setOpacity('plant_label_minor', 'text-opacity', STATUS_TEXT_BASE_OPACITY);
+	setOpacity('generator_label', 'icon-opacity', STATUS_ICON_BASE_OPACITY);
+	setOpacity('generator_label', 'text-opacity', STATUS_TEXT_BASE_OPACITY);
 }
 
 export function updatePowerTimeFilter(

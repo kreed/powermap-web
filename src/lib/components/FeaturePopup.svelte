@@ -65,6 +65,7 @@ export function attachFeatureInspector(
 <script lang="ts">
 import { ExternalLink, Filter, X } from '@lucide/svelte';
 import type { Snippet } from 'svelte';
+import { parseFeatureGridIds } from '#lib/grids.js';
 import { resolveRefUrl } from '#lib/ref-links.js';
 
 interface Props {
@@ -75,16 +76,6 @@ interface Props {
 }
 
 let { features, onClose, activeGridIds = [], onIsolateGrid }: Props = $props();
-
-function parseGridIds(p: Record<string, unknown>): string[] {
-	if (p.grid_ids) {
-		const parsed = String(p.grid_ids)
-			.split(';')
-			.filter(Boolean);
-		if (parsed.length > 0) return parsed;
-	}
-	return p.grid_id ? [String(p.grid_id)] : [];
-}
 
 function osmTypePath(osmType: unknown): string {
 	if (osmType === 'N') return 'node';
@@ -273,7 +264,7 @@ function featureLinks(p: Record<string, unknown>): FeatureLink[] {
 			{@const title = p.name ? String(p.name) : prettyKind(p.kind)}
 			{@const rows = featureRows(p)}
 			{@const links = featureLinks(p)}
-			{@const gridIds = parseGridIds(p)}
+			{@const gridIds = parseFeatureGridIds(p)}
 
 			<section class="p-3.5">
 				<div class="mb-2 flex items-start justify-between gap-2">
