@@ -23,25 +23,11 @@ interface Props {
 	imagery: ImageryMode;
 	isDarkBg: boolean;
 	visibility: LayerVisibility;
-	highlightGridId?: string | null;
-	invertGridHighlight?: boolean;
 	onImageryChange: (mode: ImageryMode) => void;
 	onVisibilityChange: (key: keyof LayerVisibility) => void;
-	onToggleInvertGridHighlight?: () => void;
-	onClearGridHighlight?: () => void;
 }
 
-let {
-	imagery,
-	isDarkBg,
-	visibility,
-	highlightGridId = null,
-	invertGridHighlight = false,
-	onImageryChange,
-	onVisibilityChange,
-	onToggleInvertGridHighlight,
-	onClearGridHighlight
-}: Props = $props();
+let { imagery, isDarkBg, visibility, onImageryChange, onVisibilityChange }: Props = $props();
 
 let open = $state(false);
 let layersOpen = $state(false);
@@ -174,44 +160,6 @@ const legendGroups = $derived(
 					</div>
 				{/if}
 			</div>
-
-			{#if highlightGridId}
-				<div
-					class="flex items-center justify-between rounded-lg border border-amber-500/40 bg-amber-500/10 px-2.5 py-1.5"
-				>
-					<span
-						class="truncate text-amber-800 dark:text-amber-200"
-						title={invertGridHighlight
-							? `Excluding grid: ${highlightGridId}`
-							: `Grid: ${highlightGridId}`}
-						>Grid: <strong>{highlightGridId}</strong></span
-					>
-					<div class="ml-2 flex shrink-0 items-center gap-1.5">
-						{#if onToggleInvertGridHighlight}
-							<button
-								type="button"
-								onclick={onToggleInvertGridHighlight}
-								aria-pressed={invertGridHighlight}
-								title={invertGridHighlight
-									? `Show only ${highlightGridId}`
-									: `Highlight everything except ${highlightGridId}`}
-								class="rounded px-1.5 py-0.5 text-[11px] font-medium transition-colors {invertGridHighlight
-									? 'bg-amber-500 text-white dark:bg-amber-400 dark:text-neutral-950'
-									: 'text-amber-700 hover:bg-amber-500/20 hover:text-neutral-950 dark:text-amber-300 dark:hover:text-white'}"
-							>
-								Invert
-							</button>
-						{/if}
-						<button
-							type="button"
-							onclick={onClearGridHighlight}
-							class="text-[11px] text-amber-700 underline hover:text-neutral-950 dark:text-amber-300 dark:hover:text-white"
-						>
-							Clear
-						</button>
-					</div>
-				</div>
-			{/if}
 
 			<!-- Collapsible voltage legend -->
 			<div class="border-t border-neutral-200/80 pt-2 dark:border-neutral-800/80">
