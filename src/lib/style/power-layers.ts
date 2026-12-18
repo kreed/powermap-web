@@ -8,6 +8,7 @@ import {
 	EQUIPMENT_KINDS,
 	FUEL_ICONS,
 	GENERATOR_POLYGON_COLORS,
+	HVDC_MIN_VOLTS,
 	MISSING_VOLTAGE_COLOR,
 	voltageColorExpression
 } from './palette.js';
@@ -153,8 +154,8 @@ function trackVoltageExpr(voltageProperty: string | string[]): ExpressionSpecifi
 
 function voltageSortKey(voltageProperty: string | string[]): ExpressionSpecification {
 	const v = trackVoltageExpr(voltageProperty);
-	// Boost HVDC so untagged-voltage HVDC lines stay above lower-voltage AC lines.
-	return ['case', IS_DC, ['max', v, 500_000], v];
+	// Boost HVDC (>= 40 kV) so HVDC links stay above lower-voltage AC lines.
+	return ['case', ['all', IS_DC, ['>=', v, HVDC_MIN_VOLTS]], ['max', v, 500_000], v];
 }
 
 interface VoltageBandSpec {
@@ -163,23 +164,25 @@ interface VoltageBandSpec {
 	filter: (v: ExpressionSpecification) => ExpressionSpecification;
 }
 
-// Overhead lines are banded by voltage group (distribution < subtransmission < transmission/HVDC)
+// Overhead lines and cables are banded by voltage group (distribution < subtransmission < transmission)
 // and within each band stacked track 3 -> track 2 -> track 1 with line-sort-key = track voltage,
 // so higher-voltage lines always render above lower-voltage single- or multi-circuit lines.
-const OVERHEAD_VOLTAGE_BANDS: ReadonlyArray<VoltageBandSpec> = [
+// Low-voltage/untagged DC lines (< 40 kV, e.g. railway traction & electrode lines) stay in the
+// distribution band rather than being promoted to transmission/HVDC.
+const VOLTAGE_BANDS: ReadonlyArray<VoltageBandSpec> = [
 	{
 		id: 'dist',
 		minzoom: 8,
-		filter: (v) => ['all', ['!', IS_DC], ['<', v, 40_000]]
+		filter: (v) => ['<', v, HVDC_MIN_VOLTS]
 	},
 	{
 		id: 'subtx',
 		minzoom: 5,
-		filter: (v) => ['all', ['!', IS_DC], ['>=', v, 40_000], ['<', v, 200_000]]
+		filter: (v) => ['all', ['>=', v, HVDC_MIN_VOLTS], ['<', v, 200_000]]
 	},
 	{
 		id: 'tx',
-		filter: (v) => ['any', IS_DC, ['>=', v, 200_000]]
+		filter: (v) => ['>=', v, 200_000]
 	}
 ];
 
@@ -187,13 +190,30 @@ const TRACK_1_PROPS = ['voltage1', 'max_voltage'];
 const TRACK_2_PROPS = ['voltage2', 'voltage1', 'max_voltage'];
 const TRACK_3_PROPS = ['voltage3', 'voltage1', 'max_voltage'];
 
+function buildCableLineLayers(): LineLayerSpec[] {
+	const v = trackVoltageExpr('max_voltage');
+	return VOLTAGE_BANDS.map((band) => ({
+		id: `line_cable_${band.id}`,
+		filter: ['all', ['==', ['get', 'kind'], 'cable'], band.filter(v)],
+		voltageProperty: 'max_voltage',
+		dasharray: [2, 2],
+		width: DEFAULT_LINE_WIDTH,
+		sortKey: voltageSortKey('max_voltage'),
+		...(band.id === 'dist'
+			? { minzoom: 12 }
+			: band.minzoom !== undefined
+				? { minzoom: band.minzoom }
+				: {})
+	}));
+}
+
 function buildOverheadLineLayers(): LineLayerSpec[] {
 	const layers: LineLayerSpec[] = [];
 	const v1 = trackVoltageExpr(TRACK_1_PROPS);
 	const v2 = trackVoltageExpr(TRACK_2_PROPS);
 	const v3 = trackVoltageExpr(TRACK_3_PROPS);
 
-	for (const band of OVERHEAD_VOLTAGE_BANDS) {
+	for (const band of VOLTAGE_BANDS) {
 		const multiMinzoom = Math.max(band.minzoom ?? 0, 8);
 		layers.push(
 			{
@@ -246,14 +266,7 @@ export const POWER_LINE_LAYERS: LineLayerSpec[] = [
 		sortKey: voltageSortKey('max_voltage'),
 		minzoom: 12
 	},
-	{
-		id: 'line_cable',
-		filter: ['==', ['get', 'kind'], 'cable'],
-		voltageProperty: 'max_voltage',
-		dasharray: [2, 2],
-		width: DEFAULT_LINE_WIDTH,
-		sortKey: voltageSortKey('max_voltage')
-	},
+	...buildCableLineLayers(),
 	...buildOverheadLineLayers()
 ];
 

@@ -17,6 +17,8 @@ export const VOLTAGE_GROUPS: ReadonlyArray<{ id: VoltageGroup; label: string }> 
 ];
 
 export const MISSING_VOLTAGE_COLOR = '#9ca3af';
+/** Minimum voltage (40 kV) styled as HVDC, avoiding low-voltage DC traction/solar/electrode lines. */
+export const HVDC_MIN_VOLTS = 40_000;
 export const HVDC_COLORS = {
 	light: '#18181b',
 	dark: '#f8fafc'
@@ -139,5 +141,10 @@ export function voltageColorExpression(
 		stepExpr.push(tier.minVolts, tier.color);
 	}
 	const hvdcColor = isDarkBg ? HVDC_COLORS.dark : HVDC_COLORS.light;
-	return ['case', ['==', ['get', dcProperty], true], hvdcColor, stepExpr];
+	const isHvdc: unknown[] = [
+		'all',
+		['==', ['get', dcProperty], true],
+		['>=', valueExpr, HVDC_MIN_VOLTS]
+	];
+	return ['case', isHvdc, hvdcColor, stepExpr];
 }
