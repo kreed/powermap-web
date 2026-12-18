@@ -45,14 +45,14 @@ export function attachFeatureInspector(
 
 		const byKey = new Map<string, InspectedFeature>();
 		for (const f of features) {
-			const props = (f.properties ?? {}) as Record<string, unknown>;
-			const key = props.osm_id
-				? `${props.osm_type ?? 'W'}:${props.osm_id}`
-				: `${f.layer.id}:${props.kind ?? ''}:${props.name ?? ''}`;
+			const properties = (f.properties ?? {}) as Record<string, unknown>;
+			const key = properties.osm_id
+				? `${properties.osm_type ?? 'W'}:${properties.osm_id}`
+				: `${f.layer.id}:${properties.kind ?? ''}:${properties.name ?? ''}`;
 			const existing = byKey.get(key);
-			if (!existing || Object.keys(props).length > Object.keys(existing.props).length) {
+			if (!existing || Object.keys(properties).length > Object.keys(existing.props).length) {
 				byKey.set(key, {
-					props,
+					props: properties,
 					lngLat: [e.lngLat.lng, e.lngLat.lat]
 				});
 			}
@@ -76,14 +76,14 @@ interface Props {
 
 let { features, onClose, activeGridId = null, onIsolateGrid }: Props = $props();
 
-function parseGridIds(props: Record<string, unknown>): string[] {
-	if (props.grid_ids) {
-		const parsed = String(props.grid_ids)
+function parseGridIds(p: Record<string, unknown>): string[] {
+	if (p.grid_ids) {
+		const parsed = String(p.grid_ids)
 			.split(';')
 			.filter(Boolean);
 		if (parsed.length > 0) return parsed;
 	}
-	return props.grid_id ? [String(props.grid_id)] : [];
+	return p.grid_id ? [String(p.grid_id)] : [];
 }
 
 function osmTypePath(osmType: unknown): string {
