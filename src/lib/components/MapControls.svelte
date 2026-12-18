@@ -17,8 +17,6 @@ import {
 } from '#lib/style/palette.js';
 import type { LayerVisibility } from '#lib/style/power-layers.js';
 
-export type { ImageryMode };
-
 interface Props {
 	imagery: ImageryMode;
 	isDarkBg: boolean;
