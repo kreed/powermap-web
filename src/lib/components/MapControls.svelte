@@ -201,6 +201,41 @@ const legendGroups = $derived(
 								</div>
 							</div>
 						{/each}
+						<div class="border-t border-neutral-200/80 pt-2 dark:border-neutral-800/80">
+							<div
+								class="mb-1 text-[10px] font-medium uppercase tracking-wider text-neutral-400 dark:text-neutral-500"
+							>
+								Line Styles
+							</div>
+							<div class="grid grid-cols-2 gap-x-2 gap-y-1">
+								<div class="flex items-center gap-1.5">
+									<svg class="h-2.5 w-5 shrink-0 text-neutral-700 dark:text-neutral-200" viewBox="0 0 20 10" aria-hidden="true">
+										<line x1="1" y1="5" x2="19" y2="5" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" />
+									</svg>
+									<span class="truncate">Line</span>
+								</div>
+								<div class="flex items-center gap-1.5">
+									<svg class="h-2.5 w-5 shrink-0 text-neutral-700 dark:text-neutral-200" viewBox="0 0 20 10" aria-hidden="true">
+										<line x1="1" y1="5" x2="19" y2="5" stroke="currentColor" stroke-width="2.5" stroke-dasharray="3.5 3.5" />
+									</svg>
+									<span class="truncate">Cable</span>
+								</div>
+								<div class="flex items-center gap-1.5">
+									<svg class="h-2.5 w-5 shrink-0 text-neutral-700 dark:text-neutral-200" viewBox="0 0 20 10" aria-hidden="true">
+										<line x1="1" y1="5" x2="19" y2="5" class="stroke-white dark:stroke-neutral-950" stroke-width="7" />
+										<line x1="1" y1="5" x2="19" y2="5" stroke="currentColor" stroke-width="4.5" />
+									</svg>
+									<span class="truncate">Busbar</span>
+								</div>
+								<div class="flex items-center gap-1.5">
+									<svg class="h-2.5 w-5 shrink-0 text-neutral-700 dark:text-neutral-200" viewBox="0 0 20 10" aria-hidden="true">
+										<line x1="1" y1="5" x2="19" y2="5" class="stroke-white dark:stroke-neutral-950" stroke-width="4" />
+										<line x1="1" y1="5" x2="19" y2="5" stroke="currentColor" stroke-width="1.8" />
+									</svg>
+									<span class="truncate">Bay</span>
+								</div>
+							</div>
+						</div>
 					</div>
 				{/if}
 			</div>
