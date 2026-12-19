@@ -8,3 +8,4 @@ node_modules
 static/sprites/
 static/tiles/
 static/power-overlay.json
+static/ohmsm.mapcss
