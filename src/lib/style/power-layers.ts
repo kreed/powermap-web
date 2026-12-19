@@ -32,7 +32,9 @@ export interface LineLayerSpec {
 	voltageProperty?: string | string[];
 	dasharray?: number[];
 	width?: ExpressionSpecification | number;
+	casingWidth?: ExpressionSpecification | number;
 	offset?: ExpressionSpecification | number;
+	cap?: 'butt' | 'round' | 'square';
 	sortKey?: ExpressionSpecification | number;
 	minzoom?: number;
 }
@@ -84,6 +86,60 @@ function parallelOffset(multiplier: number): ExpressionSpecification {
 const CIRCUIT_COUNT: ExpressionSpecification = ['to-number', ['get', 'circuits'], 1];
 const VOLTAGE_COUNT: ExpressionSpecification = ['coalesce', ['get', 'voltage_count'], 0];
 const IS_DC: ExpressionSpecification = ['==', ['get', 'is_dc'], true];
+const IS_BUSBAR: ExpressionSpecification = ['==', ['get', 'line_subtype'], 'busbar'];
+const IS_BAY: ExpressionSpecification = ['==', ['get', 'line_subtype'], 'bay'];
+const IS_OVERHEAD_REGULAR: ExpressionSpecification = [
+	'all',
+	['==', ['get', 'kind'], 'line'],
+	['!', IS_BUSBAR],
+	['!', IS_BAY]
+];
+
+const BUSBAR_LINE_WIDTH: ExpressionSpecification = [
+	'interpolate',
+	['linear'],
+	['zoom'],
+	8,
+	1.5,
+	12,
+	2.6,
+	14,
+	4.6,
+	16,
+	6.4,
+	18,
+	7.5
+];
+
+const BUSBAR_CASING_WIDTH: ExpressionSpecification = [
+	'interpolate',
+	['linear'],
+	['zoom'],
+	8,
+	2.5,
+	12,
+	4.2,
+	14,
+	6.8,
+	16,
+	9.0,
+	18,
+	10.5
+];
+
+const BAY_LINE_WIDTH: ExpressionSpecification = [
+	'interpolate',
+	['linear'],
+	['zoom'],
+	8,
+	1.0,
+	12,
+	1.4,
+	14,
+	1.8,
+	16,
+	2.2
+];
 
 const IS_TWO_TRACK: ExpressionSpecification = [
 	'any',
@@ -218,7 +274,7 @@ function buildOverheadLineLayers(): LineLayerSpec[] {
 		layers.push(
 			{
 				id: `line_${band.id}_3`,
-				filter: ['all', ['==', ['get', 'kind'], 'line'], IS_THREE_TRACK, band.filter(v3)],
+				filter: ['all', IS_OVERHEAD_REGULAR, IS_THREE_TRACK, band.filter(v3)],
 				voltageProperty: TRACK_3_PROPS,
 				width: PARALLEL_LINE_WIDTH,
 				offset: parallelOffset(2),
@@ -227,7 +283,7 @@ function buildOverheadLineLayers(): LineLayerSpec[] {
 			},
 			{
 				id: `line_${band.id}_2`,
-				filter: ['all', ['==', ['get', 'kind'], 'line'], IS_MULTI_TRACK, band.filter(v2)],
+				filter: ['all', IS_OVERHEAD_REGULAR, IS_MULTI_TRACK, band.filter(v2)],
 				voltageProperty: TRACK_2_PROPS,
 				width: PARALLEL_LINE_WIDTH,
 				offset: TRACK_2_OFFSET,
@@ -236,7 +292,7 @@ function buildOverheadLineLayers(): LineLayerSpec[] {
 			},
 			{
 				id: `line_${band.id}_1`,
-				filter: ['all', ['==', ['get', 'kind'], 'line'], band.filter(v1)],
+				filter: ['all', IS_OVERHEAD_REGULAR, band.filter(v1)],
 				voltageProperty: TRACK_1_PROPS,
 				width: TRACK_1_WIDTH,
 				offset: TRACK_1_OFFSET,
@@ -248,10 +304,16 @@ function buildOverheadLineLayers(): LineLayerSpec[] {
 	return layers;
 }
 
+const OVERHEAD_KIND_FILTER: ExpressionSpecification = [
+	'in',
+	['get', 'kind'],
+	['literal', ['line', 'minor_line']]
+];
+
 export const POWER_LINE_LAYERS: LineLayerSpec[] = [
 	{
 		id: 'line_minor',
-		filter: ['==', ['get', 'kind'], 'minor_line'],
+		filter: ['all', ['==', ['get', 'kind'], 'minor_line'], ['!', IS_BUSBAR], ['!', IS_BAY]],
 		voltageProperty: 'max_voltage',
 		width: 1.5,
 		sortKey: voltageSortKey('max_voltage'),
@@ -267,7 +329,27 @@ export const POWER_LINE_LAYERS: LineLayerSpec[] = [
 		minzoom: 12
 	},
 	...buildCableLineLayers(),
-	...buildOverheadLineLayers()
+	{
+		id: 'line_bay',
+		filter: ['all', OVERHEAD_KIND_FILTER, IS_BAY],
+		voltageProperty: 'max_voltage',
+		dasharray: [4, 1.5],
+		width: BAY_LINE_WIDTH,
+		cap: 'butt',
+		sortKey: voltageSortKey('max_voltage'),
+		minzoom: 8
+	},
+	...buildOverheadLineLayers(),
+	{
+		id: 'line_busbar',
+		filter: ['all', OVERHEAD_KIND_FILTER, IS_BUSBAR],
+		voltageProperty: 'max_voltage',
+		width: BUSBAR_LINE_WIDTH,
+		casingWidth: BUSBAR_CASING_WIDTH,
+		cap: 'butt',
+		sortKey: voltageSortKey('max_voltage'),
+		minzoom: 8
+	}
 ];
 
 export interface GridFilter {
@@ -438,6 +520,7 @@ const SUBSTATION_OUTLINE_FILTER: FilterSpecification = [
 ];
 const PLANT_OUTLINE_FILTER: FilterSpecification = ['==', ['get', 'outline_kind'], 'plant'];
 const LINE_CONSTRUCTION_FILTER: FilterSpecification = ['==', ['get', 'construction'], true];
+const LINE_LABEL_FILTER: FilterSpecification = ['!=', ['get', 'line_subtype'], 'bay'];
 const SUBSTATION_POINT_FILTER: FilterSpecification = ['==', ['get', 'kind'], 'substation'];
 const EQUIPMENT_SYMBOLS_FILTER: FilterSpecification = [
 	'in',
@@ -462,7 +545,10 @@ const LAYER_CATEGORIES: ReadonlyArray<{ id: string; category: keyof LayerVisibil
 	{ id: 'generator_polygon', category: 'plants' },
 	{ id: 'substation_outline', category: 'substations' },
 	{ id: 'plant_outline', category: 'plants' },
-	...POWER_LINE_LAYERS.map((l) => ({ id: l.id, category: 'lines' as const })),
+	...POWER_LINE_LAYERS.flatMap((l) => [
+		...(l.casingWidth !== undefined ? [{ id: `${l.id}_casing`, category: 'lines' as const }] : []),
+		{ id: l.id, category: 'lines' as const }
+	]),
 	{ id: 'line_construction', category: 'lines' },
 	{ id: 'substation_point', category: 'substations' },
 	{ id: 'equipment_symbols', category: 'equipment' },
@@ -479,12 +565,15 @@ const LAYER_BASE_FILTERS: ReadonlyArray<{ id: string; filter?: FilterSpecificati
 	{ id: 'generator_polygon', filter: GENERATOR_POLYGON_FILTER },
 	{ id: 'substation_outline', filter: SUBSTATION_OUTLINE_FILTER },
 	{ id: 'plant_outline', filter: PLANT_OUTLINE_FILTER },
-	...POWER_LINE_LAYERS.map((l) => ({ id: l.id, filter: l.filter })),
+	...POWER_LINE_LAYERS.flatMap((l) => [
+		...(l.casingWidth !== undefined ? [{ id: `${l.id}_casing`, filter: l.filter }] : []),
+		{ id: l.id, filter: l.filter }
+	]),
 	{ id: 'line_construction', filter: LINE_CONSTRUCTION_FILTER },
 	{ id: 'substation_point', filter: SUBSTATION_POINT_FILTER },
 	{ id: 'equipment_symbols', filter: EQUIPMENT_SYMBOLS_FILTER },
 	{ id: 'generator_label', filter: GENERATOR_LABEL_FILTER },
-	{ id: 'line_label' },
+	{ id: 'line_label', filter: LINE_LABEL_FILTER },
 	{ id: 'substation_label', filter: SUBSTATION_POINT_FILTER },
 	{ id: 'plant_label_minor', filter: PLANT_LABEL_MINOR_FILTER },
 	{ id: 'plant_label', filter: PLANT_LABEL_FILTER }
@@ -626,6 +715,28 @@ export function buildPowerLayers({
 	];
 
 	for (const layer of POWER_LINE_LAYERS) {
+		if (layer.casingWidth !== undefined) {
+			layers.push({
+				id: id(`${layer.id}_casing`),
+				type: 'line',
+				source,
+				'source-layer': 'power-line',
+				minzoom: layer.minzoom ?? 0,
+				filter: filter(layer.filter),
+				layout: {
+					'line-join': 'round',
+					'line-cap': layer.cap ?? 'round',
+					...(layer.sortKey !== undefined ? { 'line-sort-key': layer.sortKey } : {}),
+					visibility: vis(visibility.lines)
+				},
+				paint: {
+					'line-color': labelHalo,
+					'line-width': layer.casingWidth,
+					'line-opacity': lineOpacityPaint(gridFilter),
+					...(layer.offset !== undefined ? { 'line-offset': layer.offset } : {})
+				}
+			});
+		}
 		layers.push({
 			id: id(layer.id),
 			type: 'line',
@@ -635,7 +746,7 @@ export function buildPowerLayers({
 			filter: filter(layer.filter),
 			layout: {
 				'line-join': 'round',
-				'line-cap': 'round',
+				'line-cap': layer.cap ?? 'round',
 				...(layer.sortKey !== undefined ? { 'line-sort-key': layer.sortKey } : {}),
 				visibility: vis(visibility.lines)
 			},
@@ -649,7 +760,7 @@ export function buildPowerLayers({
 		});
 	}
 
-	const lineLabelFilter = filter();
+	const lineLabelFilter = filter(LINE_LABEL_FILTER);
 	const generationSortKey: ExpressionSpecification = [
 		'case',
 		['==', ['get', 'disused'], true],
@@ -960,6 +1071,9 @@ export function updatePowerGridHighlight(
 ): void {
 	const lineOpacity = lineOpacityPaint(gridFilter);
 	for (const layer of POWER_LINE_LAYERS) {
+		if (layer.casingWidth !== undefined && map.getLayer(`${layer.id}_casing`)) {
+			map.setPaintProperty(`${layer.id}_casing`, 'line-opacity', lineOpacity);
+		}
 		if (!map.getLayer(layer.id)) continue;
 		map.setPaintProperty(
 			layer.id,

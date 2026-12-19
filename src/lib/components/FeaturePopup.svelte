@@ -163,6 +163,7 @@ function parseRefs(raw: unknown): Record<string, string> {
 function featureRows(p: Record<string, unknown>): FeatureRow[] {
 	const list: FeatureRow[] = [];
 	if (p.kind) list.push({ label: 'Type', value: prettyKind(p.kind) });
+	if (p.line_subtype) list.push({ label: 'Line type', value: prettyKind(p.line_subtype) });
 	if (p.substation) list.push({ label: 'Substation', value: prettyKind(p.substation) });
 	if (p.voltage_pretty) list.push({ label: 'Voltage', value: String(p.voltage_pretty) });
 	if (p.is_dc === true) {
@@ -261,7 +262,7 @@ function featureLinks(p: Record<string, unknown>): FeatureLink[] {
 	<div class="divide-y divide-neutral-200 overflow-y-auto dark:divide-neutral-800">
 		{#each features as feature, i}
 			{@const p = feature.props}
-			{@const title = p.name ? String(p.name) : prettyKind(p.kind)}
+			{@const title = p.name ? String(p.name) : prettyKind(p.line_subtype || p.kind)}
 			{@const rows = featureRows(p)}
 			{@const links = featureLinks(p)}
 			{@const gridIds = parseFeatureGridIds(p)}
