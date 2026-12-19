@@ -229,7 +229,8 @@ const legendGroups = $derived(
 								</div>
 								<div class="flex items-center gap-1.5">
 									<svg class="h-2.5 w-5 shrink-0 text-neutral-700 dark:text-neutral-200" viewBox="0 0 20 10" aria-hidden="true">
-										<line x1="1" y1="5" x2="19" y2="5" stroke="currentColor" stroke-width="1.6" stroke-dasharray="5 2" />
+										<line x1="1" y1="5" x2="19" y2="5" class="stroke-white dark:stroke-neutral-950" stroke-width="4" />
+										<line x1="1" y1="5" x2="19" y2="5" stroke="currentColor" stroke-width="1.8" />
 									</svg>
 									<span class="truncate">Bay</span>
 								</div>
