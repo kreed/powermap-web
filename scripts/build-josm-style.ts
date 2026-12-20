@@ -94,6 +94,13 @@ const replacements: Record<string, string> = {
 		dcExpr: 'prop("_is_dc", "default")',
 		props: lineColorProps
 	}),
+	TRACK4_VOLTAGE_COLORS: buildVoltageColorRules({
+		selector: 'way[prop("_tracks", "default") >= 4]',
+		subpart: '::ohmsm_t4',
+		vExpr: 'prop("_t4_v", "default")',
+		dcExpr: 'prop("_is_dc", "default")',
+		props: lineColorProps
+	}),
 	SUBSTATION_VOLTAGE_COLORS: buildVoltageColorRules({
 		selector: 'area.ohmsm_substation',
 		vExpr: 'prop("_v1")',
