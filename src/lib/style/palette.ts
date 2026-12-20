@@ -126,16 +126,14 @@ export const FUEL_ICONS = [
 ] as const;
 
 /**
- * Builds a MapLibre `case` + `step` color expression for a given voltage property name.
+ * Builds a MapLibre `case` + `step` color expression from a numeric voltage expression.
  * Uses `step` so non-standard voltages (e.g. 135 kV or 500 kV) still map smoothly to their band.
  */
-export function voltageColorExpression(
-	voltageProperty: string | string[],
+export function voltageColorFromExpr(
+	valueExpr: readonly unknown[],
 	isDarkBg = false,
 	dcProperty = 'is_dc'
 ): unknown[] {
-	const props = Array.isArray(voltageProperty) ? voltageProperty : [voltageProperty];
-	const valueExpr: unknown[] = ['coalesce', ...props.map((p) => ['get', p]), 0];
 	const stepExpr: unknown[] = ['step', valueExpr, MISSING_VOLTAGE_COLOR];
 	for (const tier of VOLTAGE_TIERS) {
 		stepExpr.push(tier.minVolts, tier.color);
@@ -147,4 +145,20 @@ export function voltageColorExpression(
 		['>=', valueExpr, HVDC_MIN_VOLTS]
 	];
 	return ['case', isHvdc, hvdcColor, stepExpr];
+}
+
+/**
+ * Builds a MapLibre `case` + `step` color expression for a given voltage property name.
+ */
+export function voltageColorExpression(
+	voltageProperty: string | string[],
+	isDarkBg = false,
+	dcProperty = 'is_dc'
+): unknown[] {
+	const props = Array.isArray(voltageProperty) ? voltageProperty : [voltageProperty];
+	return voltageColorFromExpr(
+		['coalesce', ...props.map((p) => ['get', p]), 0],
+		isDarkBg,
+		dcProperty
+	);
 }

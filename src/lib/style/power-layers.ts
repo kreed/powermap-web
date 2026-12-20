@@ -10,7 +10,8 @@ import {
 	GENERATOR_POLYGON_COLORS,
 	HVDC_MIN_VOLTS,
 	MISSING_VOLTAGE_COLOR,
-	voltageColorExpression
+	voltageColorExpression,
+	voltageColorFromExpr
 } from './palette.js';
 
 /** Archive lower bound: 2012-01-01T00:00:00Z */
@@ -30,6 +31,7 @@ export interface LineLayerSpec {
 	id: string;
 	filter: FilterSpecification;
 	voltageProperty?: string | string[];
+	voltageExpr?: ExpressionSpecification;
 	dasharray?: number[];
 	width?: ExpressionSpecification | number;
 	offset?: ExpressionSpecification | number;
@@ -64,22 +66,19 @@ const PARALLEL_LINE_WIDTH: ExpressionSpecification = [
 	2.6
 ];
 
+const PARALLEL_OFFSET_STOPS: ReadonlyArray<readonly [number, number]> = [
+	[8, 0.9],
+	[11, 1.5],
+	[14, 2.2],
+	[16, 2.8]
+];
+
 function parallelOffset(multiplier: number): ExpressionSpecification {
-	return [
-		'interpolate',
-		['linear'],
-		['zoom'],
-		6,
-		0,
-		8,
-		0.9 * multiplier,
-		11,
-		1.5 * multiplier,
-		14,
-		2.2 * multiplier,
-		16,
-		2.8 * multiplier
-	];
+	const stops: unknown[] = [6, 0];
+	for (const [zoom, unit] of PARALLEL_OFFSET_STOPS) {
+		stops.push(zoom, Number((unit * multiplier).toFixed(2)));
+	}
+	return ['interpolate', ['linear'], ['zoom'], ...stops] as ExpressionSpecification;
 }
 
 const CIRCUIT_COUNT: ExpressionSpecification = ['to-number', ['get', 'circuits'], 1];
@@ -142,19 +141,37 @@ const SUBSTATION_CASING_WIDTH: ExpressionSpecification = [
 	['case', IS_BUSBAR, 10.8, 5.2]
 ];
 
-const IS_TWO_TRACK: ExpressionSpecification = [
-	'any',
-	['==', VOLTAGE_COUNT, 2],
-	['all', ['<=', VOLTAGE_COUNT, 1], ['==', CIRCUIT_COUNT, 2]]
-];
+const TRACK_COUNT: ExpressionSpecification = ['min', 4, ['max', 1, VOLTAGE_COUNT, CIRCUIT_COUNT]];
+const IS_TWO_TRACK: ExpressionSpecification = ['==', TRACK_COUNT, 2];
+const IS_THREE_TRACK: ExpressionSpecification = ['==', TRACK_COUNT, 3];
+const IS_FOUR_TRACK: ExpressionSpecification = ['>=', TRACK_COUNT, 4];
+const IS_THREE_OR_MORE: ExpressionSpecification = ['>=', TRACK_COUNT, 3];
+const IS_MULTI_TRACK: ExpressionSpecification = ['>=', TRACK_COUNT, 2];
 
-const IS_THREE_TRACK: ExpressionSpecification = [
-	'any',
-	['>=', VOLTAGE_COUNT, 3],
-	['all', ['<=', VOLTAGE_COUNT, 1], ['>=', CIRCUIT_COUNT, 3]]
-];
-
-const IS_MULTI_TRACK: ExpressionSpecification = ['any', IS_TWO_TRACK, IS_THREE_TRACK];
+function multiTrackOffset(multipliers: {
+	four: number;
+	three: number;
+	two?: number;
+	one?: number;
+}): ExpressionSpecification {
+	const stops: unknown[] = [6, 0];
+	for (const [zoom, unit] of PARALLEL_OFFSET_STOPS) {
+		const val = (m: number) => Number((unit * m).toFixed(2));
+		const expr: unknown[] = ['case', IS_FOUR_TRACK, val(multipliers.four)];
+		if (multipliers.two !== undefined) {
+			expr.push(IS_THREE_TRACK, val(multipliers.three));
+			if (multipliers.one !== undefined) {
+				expr.push(IS_TWO_TRACK, val(multipliers.two), val(multipliers.one));
+			} else {
+				expr.push(val(multipliers.two));
+			}
+		} else {
+			expr.push(val(multipliers.three));
+		}
+		stops.push(zoom, expr);
+	}
+	return ['interpolate', ['linear'], ['zoom'], ...stops] as ExpressionSpecification;
+}
 
 const TRACK_1_WIDTH: ExpressionSpecification = [
 	'interpolate',
@@ -172,47 +189,23 @@ const TRACK_1_WIDTH: ExpressionSpecification = [
 	['case', IS_MULTI_TRACK, 2.6, 3.5]
 ];
 
-const TRACK_1_OFFSET: ExpressionSpecification = [
-	'interpolate',
-	['linear'],
-	['zoom'],
-	6,
-	0,
-	8,
-	['case', IS_THREE_TRACK, -1.8, IS_TWO_TRACK, -0.9, 0],
-	11,
-	['case', IS_THREE_TRACK, -3.0, IS_TWO_TRACK, -1.5, 0],
-	14,
-	['case', IS_THREE_TRACK, -4.4, IS_TWO_TRACK, -2.2, 0],
-	16,
-	['case', IS_THREE_TRACK, -5.6, IS_TWO_TRACK, -2.8, 0]
-];
-
-const TRACK_2_OFFSET: ExpressionSpecification = [
-	'interpolate',
-	['linear'],
-	['zoom'],
-	6,
-	0,
-	8,
-	['case', IS_THREE_TRACK, 0, 0.9],
-	11,
-	['case', IS_THREE_TRACK, 0, 1.5],
-	14,
-	['case', IS_THREE_TRACK, 0, 2.2],
-	16,
-	['case', IS_THREE_TRACK, 0, 2.8]
-];
+const TRACK_1_OFFSET = multiTrackOffset({ four: -3, three: -2, two: -1, one: 0 });
+const TRACK_2_OFFSET = multiTrackOffset({ four: -1, three: 0, two: 1 });
+const TRACK_3_OFFSET = multiTrackOffset({ four: 1, three: 2 });
+const TRACK_4_OFFSET = parallelOffset(3);
 
 function trackVoltageExpr(voltageProperty: string | string[]): ExpressionSpecification {
 	const props = Array.isArray(voltageProperty) ? voltageProperty : [voltageProperty];
 	return ['coalesce', ...props.map((p): ExpressionSpecification => ['get', p]), 0];
 }
 
-function voltageSortKey(voltageProperty: string | string[]): ExpressionSpecification {
-	const v = trackVoltageExpr(voltageProperty);
+function voltageSortKeyFromExpr(v: ExpressionSpecification): ExpressionSpecification {
 	// Boost HVDC (>= 40 kV) so HVDC links stay above lower-voltage AC lines.
 	return ['case', ['all', IS_DC, ['>=', v, HVDC_MIN_VOLTS]], ['max', v, 500_000], v];
+}
+
+function voltageSortKey(voltageProperty: string | string[]): ExpressionSpecification {
+	return voltageSortKeyFromExpr(trackVoltageExpr(voltageProperty));
 }
 
 interface VoltageBandSpec {
@@ -243,9 +236,26 @@ const VOLTAGE_BANDS: ReadonlyArray<VoltageBandSpec> = [
 	}
 ];
 
-const TRACK_1_PROPS = ['voltage1', 'max_voltage'];
-const TRACK_2_PROPS = ['voltage2', 'voltage1', 'max_voltage'];
-const TRACK_3_PROPS = ['voltage3', 'voltage1', 'max_voltage'];
+const TRACK_1_VOLTAGE = trackVoltageExpr(['voltage1', 'max_voltage']);
+const TRACK_2_VOLTAGE: ExpressionSpecification = [
+	'case',
+	['>=', VOLTAGE_COUNT, TRACK_COUNT],
+	trackVoltageExpr(['voltage2', 'voltage1', 'max_voltage']),
+	TRACK_1_VOLTAGE
+];
+const TRACK_3_VOLTAGE: ExpressionSpecification = [
+	'case',
+	['>=', VOLTAGE_COUNT, TRACK_COUNT],
+	trackVoltageExpr(['voltage3', 'voltage2', 'voltage1', 'max_voltage']),
+	trackVoltageExpr(['voltage2', 'voltage1', 'max_voltage'])
+];
+const TRACK_4_VOLTAGE = trackVoltageExpr([
+	'voltage4',
+	'voltage3',
+	'voltage2',
+	'voltage1',
+	'max_voltage'
+]);
 
 function buildCableLineLayers(): LineLayerSpec[] {
 	const v = trackVoltageExpr('max_voltage');
@@ -266,38 +276,44 @@ function buildCableLineLayers(): LineLayerSpec[] {
 
 function buildOverheadLineLayers(): LineLayerSpec[] {
 	const layers: LineLayerSpec[] = [];
-	const v1 = trackVoltageExpr(TRACK_1_PROPS);
-	const v2 = trackVoltageExpr(TRACK_2_PROPS);
-	const v3 = trackVoltageExpr(TRACK_3_PROPS);
 
 	for (const band of VOLTAGE_BANDS) {
 		const multiMinzoom = Math.max(band.minzoom ?? 0, 8);
 		layers.push(
 			{
-				id: `line_${band.id}_3`,
-				filter: ['all', IS_OVERHEAD_REGULAR, IS_THREE_TRACK, band.filter(v3)],
-				voltageProperty: TRACK_3_PROPS,
+				id: `line_${band.id}_4`,
+				filter: ['all', IS_OVERHEAD_REGULAR, IS_FOUR_TRACK, band.filter(TRACK_4_VOLTAGE)],
+				voltageExpr: TRACK_4_VOLTAGE,
 				width: PARALLEL_LINE_WIDTH,
-				offset: parallelOffset(2),
-				sortKey: voltageSortKey(TRACK_3_PROPS),
+				offset: TRACK_4_OFFSET,
+				sortKey: voltageSortKeyFromExpr(TRACK_4_VOLTAGE),
+				minzoom: multiMinzoom
+			},
+			{
+				id: `line_${band.id}_3`,
+				filter: ['all', IS_OVERHEAD_REGULAR, IS_THREE_OR_MORE, band.filter(TRACK_3_VOLTAGE)],
+				voltageExpr: TRACK_3_VOLTAGE,
+				width: PARALLEL_LINE_WIDTH,
+				offset: TRACK_3_OFFSET,
+				sortKey: voltageSortKeyFromExpr(TRACK_3_VOLTAGE),
 				minzoom: multiMinzoom
 			},
 			{
 				id: `line_${band.id}_2`,
-				filter: ['all', IS_OVERHEAD_REGULAR, IS_MULTI_TRACK, band.filter(v2)],
-				voltageProperty: TRACK_2_PROPS,
+				filter: ['all', IS_OVERHEAD_REGULAR, IS_MULTI_TRACK, band.filter(TRACK_2_VOLTAGE)],
+				voltageExpr: TRACK_2_VOLTAGE,
 				width: PARALLEL_LINE_WIDTH,
 				offset: TRACK_2_OFFSET,
-				sortKey: voltageSortKey(TRACK_2_PROPS),
+				sortKey: voltageSortKeyFromExpr(TRACK_2_VOLTAGE),
 				minzoom: multiMinzoom
 			},
 			{
 				id: `line_${band.id}_1`,
-				filter: ['all', IS_OVERHEAD_REGULAR, band.filter(v1)],
-				voltageProperty: TRACK_1_PROPS,
+				filter: ['all', IS_OVERHEAD_REGULAR, band.filter(TRACK_1_VOLTAGE)],
+				voltageExpr: TRACK_1_VOLTAGE,
 				width: TRACK_1_WIDTH,
 				offset: TRACK_1_OFFSET,
-				sortKey: voltageSortKey(TRACK_1_PROPS),
+				sortKey: voltageSortKeyFromExpr(TRACK_1_VOLTAGE),
 				...(band.minzoom !== undefined ? { minzoom: band.minzoom } : {})
 			}
 		);
@@ -405,13 +421,15 @@ function gridFilterMatchExpression(
 }
 
 export function lineColorPaint(
-	voltageProperty: string | string[] | undefined,
+	layer: Pick<LineLayerSpec, 'voltageProperty' | 'voltageExpr'>,
 	gridFilter: GridFilter | null,
 	isDarkBg = false
 ): ExpressionSpecification | string {
-	const base = voltageProperty
-		? (voltageColorExpression(voltageProperty, isDarkBg) as ExpressionSpecification)
-		: MISSING_VOLTAGE_COLOR;
+	const base = layer.voltageExpr
+		? (voltageColorFromExpr(layer.voltageExpr, isDarkBg) as ExpressionSpecification)
+		: layer.voltageProperty
+			? (voltageColorExpression(layer.voltageProperty, isDarkBg) as ExpressionSpecification)
+			: MISSING_VOLTAGE_COLOR;
 
 	const match = gridFilterMatchExpression(gridFilter);
 	if (!match) {
@@ -754,7 +772,7 @@ export function buildPowerLayers({
 				visibility: vis(visibility.lines)
 			},
 			paint: {
-				'line-color': lineColorPaint(layer.voltageProperty, gridFilter, isDarkBg),
+				'line-color': lineColorPaint(layer, gridFilter, isDarkBg),
 				'line-width': layer.width ?? 2,
 				'line-opacity': lineOpacityPaint(gridFilter),
 				...(layer.offset !== undefined ? { 'line-offset': layer.offset } : {}),
@@ -1078,11 +1096,7 @@ export function updatePowerGridHighlight(
 	}
 	for (const layer of POWER_LINE_LAYERS) {
 		if (!map.getLayer(layer.id)) continue;
-		map.setPaintProperty(
-			layer.id,
-			'line-color',
-			lineColorPaint(layer.voltageProperty, gridFilter, isDarkBg)
-		);
+		map.setPaintProperty(layer.id, 'line-color', lineColorPaint(layer, gridFilter, isDarkBg));
 		map.setPaintProperty(layer.id, 'line-opacity', lineOpacity);
 	}
 

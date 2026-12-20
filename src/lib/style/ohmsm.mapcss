@@ -34,15 +34,25 @@ area[power=disused][disused=substation] {
 	_r0s: eval(cond(count(prop("_v_list")) >= 1, trim(get(prop("_v_list"), 0)), ""));
 	_r1s: eval(cond(count(prop("_v_list")) >= 2, trim(get(prop("_v_list"), 1)), ""));
 	_r2s: eval(cond(count(prop("_v_list")) >= 3, trim(get(prop("_v_list"), 2)), ""));
+	_r3s: eval(cond(count(prop("_v_list")) >= 4, trim(get(prop("_v_list"), 3)), ""));
 	_u0: eval(cond(regexp_test("^[0-9]+$", prop("_r0s")), to_int(prop("_r0s")), 0));
 	_r1: eval(cond(regexp_test("^[0-9]+$", prop("_r1s")), to_int(prop("_r1s")), 0));
 	_r2: eval(cond(regexp_test("^[0-9]+$", prop("_r2s")), to_int(prop("_r2s")), 0));
+	_r3: eval(cond(regexp_test("^[0-9]+$", prop("_r3s")), to_int(prop("_r3s")), 0));
 	_u1: eval(cond(prop("_r1") >= prop("_u0") && prop("_r1") <= prop("_u0"), 0, prop("_r1")));
 	_u2: eval(cond((prop("_r2") >= prop("_u0") && prop("_r2") <= prop("_u0")) || (prop("_r2") >= prop("_u1") && prop("_r2") <= prop("_u1")), 0, prop("_r2")));
-	_v1: eval(max(prop("_u0"), max(prop("_u1"), prop("_u2"))));
-	_v3: eval(min(prop("_u0"), min(prop("_u1"), prop("_u2"))));
-	_v2: eval(prop("_u0") + prop("_u1") + prop("_u2") - prop("_v1") - prop("_v3"));
-	_vcount: eval(cond(prop("_v3") > 0, 3, cond(prop("_v2") > 0, 2, cond(prop("_v1") > 0, 1, 0))));
+	_u3: eval(cond((prop("_r3") >= prop("_u0") && prop("_r3") <= prop("_u0")) || (prop("_r3") >= prop("_u1") && prop("_r3") <= prop("_u1")) || (prop("_r3") >= prop("_u2") && prop("_r3") <= prop("_u2")), 0, prop("_r3")));
+	_a0: eval(max(prop("_u0"), prop("_u1")));
+	_a1: eval(min(prop("_u0"), prop("_u1")));
+	_b0: eval(max(prop("_u2"), prop("_u3")));
+	_b1: eval(min(prop("_u2"), prop("_u3")));
+	_v1: eval(max(prop("_a0"), prop("_b0")));
+	_v4: eval(min(prop("_a1"), prop("_b1")));
+	_m0: eval(min(prop("_a0"), prop("_b0")));
+	_m1: eval(max(prop("_a1"), prop("_b1")));
+	_v2: eval(max(prop("_m0"), prop("_m1")));
+	_v3: eval(min(prop("_m0"), prop("_m1")));
+	_vcount: eval(cond(prop("_v4") > 0, 4, cond(prop("_v3") > 0, 3, cond(prop("_v2") > 0, 2, cond(prop("_v1") > 0, 1, 0)))));
 	_is_dc: eval(cond(has_tag_key("frequency") && regexp_test("(^|;)\\s*0\\s*($|;)", tag("frequency")), 1, 0));
 }
 
@@ -54,8 +64,6 @@ way[power=disused][disused=~/^(line|minor_line|cable|minor_cable)$/] {
 	set ohmsm_line;
 	_circuits: eval(cond(has_tag_key("circuits") && regexp_test("^[0-9]+$", trim(tag("circuits"))), to_int(trim(tag("circuits"))), 1));
 	_tracks: 1;
-	_t2_v: eval(cond(prop("_v2") > 0, prop("_v2"), prop("_v1")));
-	_t3_v: eval(cond(prop("_v3") > 0, prop("_v3"), prop("_v1")));
 	_is_disused: 0;
 	_is_construction: 0;
 	width: 3.5;
@@ -78,15 +86,18 @@ way.ohmsm_line[construction:power=line],
 way.ohmsm_line[disused:power=line],
 way.ohmsm_line[power=construction][construction=line],
 way.ohmsm_line[power=disused][disused=line] {
-	_tracks: eval(cond(
-		prop("_vcount") >= 3 || (prop("_vcount") <= 1 && prop("_circuits") >= 3), 3,
-		cond(prop("_vcount") >= 2 || (prop("_vcount") <= 1 && prop("_circuits") >= 2), 2, 1)
-	));
+	_tracks: eval(min(4, max(1, max(prop("_vcount"), prop("_circuits")))));
 }
 
 way.ohmsm_line[line=busbar],
 way.ohmsm_line[line=bay] {
 	_tracks: 1;
+}
+
+way.ohmsm_line {
+	_t2_v: eval(cond(prop("_vcount") >= prop("_tracks") && prop("_v2") > 0, prop("_v2"), prop("_v1")));
+	_t3_v: eval(cond(prop("_vcount") >= prop("_tracks") && prop("_v3") > 0, prop("_v3"), cond(prop("_v2") > 0, prop("_v2"), prop("_v1"))));
+	_t4_v: eval(cond(prop("_v4") > 0, prop("_v4"), cond(prop("_v3") > 0, prop("_v3"), cond(prop("_v2") > 0, prop("_v2"), prop("_v1")))));
 }
 
 way.ohmsm_line[power=disused],
@@ -152,12 +163,17 @@ way.ohmsm_line[line=busbar] {
 
 way.ohmsm_line[prop("_tracks") >= 2][prop("_tracks") < 3] {
 	width: 2.5;
-	offset: 3;
+	offset: 2.75;
 }
 
-way.ohmsm_line[prop("_tracks") >= 3] {
+way.ohmsm_line[prop("_tracks") >= 3][prop("_tracks") < 4] {
 	width: 2.5;
 	offset: 5.5;
+}
+
+way.ohmsm_line[prop("_tracks") >= 4] {
+	width: 2.5;
+	offset: 8.25;
 }
 
 {{TRACK1_VOLTAGE_COLORS}}
@@ -168,15 +184,23 @@ way.ohmsm_line[prop("_is_disused") >= 1] {
 
 way[prop("_tracks", "default") >= 2][prop("_tracks", "default") < 3]::ohmsm_t2 {
 	width: 2.5;
-	offset: -3;
+	offset: -2.75;
 	linecap: round;
 	z-index: 1;
 	opacity: 0.95;
 }
 
-way[prop("_tracks", "default") >= 3]::ohmsm_t2 {
+way[prop("_tracks", "default") >= 3][prop("_tracks", "default") < 4]::ohmsm_t2 {
 	width: 2.5;
 	offset: 0;
+	linecap: round;
+	z-index: 1;
+	opacity: 0.95;
+}
+
+way[prop("_tracks", "default") >= 4]::ohmsm_t2 {
+	width: 2.5;
+	offset: 2.75;
 	linecap: round;
 	z-index: 1;
 	opacity: 0.95;
@@ -188,9 +212,17 @@ way[prop("_tracks", "default") >= 2][prop("_is_disused", "default") >= 1]::ohmsm
 	opacity: 0.45;
 }
 
-way[prop("_tracks", "default") >= 3]::ohmsm_t3 {
+way[prop("_tracks", "default") >= 3][prop("_tracks", "default") < 4]::ohmsm_t3 {
 	width: 2.5;
 	offset: -5.5;
+	linecap: round;
+	z-index: 1;
+	opacity: 0.95;
+}
+
+way[prop("_tracks", "default") >= 4]::ohmsm_t3 {
+	width: 2.5;
+	offset: -2.75;
 	linecap: round;
 	z-index: 1;
 	opacity: 0.95;
@@ -199,6 +231,20 @@ way[prop("_tracks", "default") >= 3]::ohmsm_t3 {
 {{TRACK3_VOLTAGE_COLORS}}
 
 way[prop("_tracks", "default") >= 3][prop("_is_disused", "default") >= 1]::ohmsm_t3 {
+	opacity: 0.45;
+}
+
+way[prop("_tracks", "default") >= 4]::ohmsm_t4 {
+	width: 2.5;
+	offset: -8.25;
+	linecap: round;
+	z-index: 1;
+	opacity: 0.95;
+}
+
+{{TRACK4_VOLTAGE_COLORS}}
+
+way[prop("_tracks", "default") >= 4][prop("_is_disused", "default") >= 1]::ohmsm_t4 {
 	opacity: 0.45;
 }
 
