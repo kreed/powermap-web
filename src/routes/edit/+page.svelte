@@ -67,5 +67,24 @@
 				immediately.
 			</p>
 		</section>
+
+		<section class="space-y-2">
+			<h2 class="text-lg font-semibold text-neutral-950 dark:text-white">
+				JOSM Paint Style (MapCSS)
+			</h2>
+			<p>
+				To render vector data directly inside JOSM with the ΩSM voltage palette, busbar/bay styling,
+				and matching multi-circuit way-direction offsets, add the MapCSS URL below in
+				<em>Preferences → Map Paint Styles → +</em>:
+			</p>
+			<pre
+				class="overflow-x-auto rounded-lg border border-neutral-200 bg-neutral-100 px-3 py-2 text-[11px] text-amber-700 sm:text-xs dark:border-neutral-800 dark:bg-neutral-900 dark:text-amber-300"
+			>https://ohmsm.org/ohmsm.mapcss</pre>
+			<p class="text-xs text-neutral-500 dark:text-neutral-400">
+				Multi-voltage and multi-circuit lines offset tracks to the exact same left/center/right
+				sides relative to way direction as on ohmsm.org (highest voltage on the left), so reversing
+				a way in JOSM immediately previews how it will render here.
+			</p>
+		</section>
 	</article>
 </div>
