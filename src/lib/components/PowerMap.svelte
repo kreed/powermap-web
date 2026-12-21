@@ -625,8 +625,8 @@ function toggleLayer(key: keyof LayerVisibility) {
 			>
 				<div class="flex items-center gap-1">
 					{#each TOOL_TABS as tab (tab.id)}
-						{@const Icon = tab.icon}
-						{@const isSelected = activeTool === tab.id}
+						{const Icon = $derived(tab.icon)}
+						{const isSelected = $derived(activeTool === tab.id)}
 						<button
 							type="button"
 							onclick={() => selectTool(tab.id)}

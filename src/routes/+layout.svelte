@@ -123,8 +123,8 @@ function handleWindowKeydown(e: KeyboardEvent) {
 						class="absolute right-0 mt-1.5 w-32 rounded-lg border border-neutral-200 bg-white/95 p-1 text-xs shadow-lg backdrop-blur-md dark:border-neutral-800 dark:bg-neutral-950/95 dark:shadow-2xl"
 					>
 						{#each themeOptions as opt}
-							{@const Icon = opt.icon}
-							{@const isSelected = userPrefersMode.current === opt.id}
+							{const Icon = $derived(opt.icon)}
+							{const isSelected = $derived(userPrefersMode.current === opt.id)}
 							<button
 								type="button"
 								role="menuitemradio"

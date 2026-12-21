@@ -261,11 +261,11 @@ function featureLinks(p: Record<string, unknown>): FeatureLink[] {
 
 	<div class="divide-y divide-neutral-200 overflow-y-auto dark:divide-neutral-800">
 		{#each features as feature, i}
-			{@const p = feature.props}
-			{@const title = p.name ? String(p.name) : prettyKind(p.line_subtype || p.kind)}
-			{@const rows = featureRows(p)}
-			{@const links = featureLinks(p)}
-			{@const gridIds = parseFeatureGridIds(p)}
+			{const p = $derived(feature.props)}
+			{const title = $derived(p.name ? String(p.name) : prettyKind(p.line_subtype || p.kind))}
+			{const rows = $derived(featureRows(p))}
+			{const links = $derived(featureLinks(p))}
+			{const gridIds = $derived(parseFeatureGridIds(p))}
 
 			<section class="p-3.5">
 				<div class="mb-2 flex items-start justify-between gap-2">
@@ -315,7 +315,7 @@ function featureLinks(p: Record<string, unknown>): FeatureLink[] {
 						{#snippet gridContent()}
 							<span class="inline-flex flex-wrap items-center justify-end gap-x-2 gap-y-0.5">
 								{#each gridIds as gridId}
-									{@const isIsolated = activeGridIds.includes(gridId)}
+									{const isIsolated = $derived(activeGridIds.includes(gridId))}
 									<span class="inline-flex items-center gap-1">
 										<span>{gridId}</span>
 										{#if onIsolateGrid}

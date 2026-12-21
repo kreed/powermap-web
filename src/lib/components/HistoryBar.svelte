@@ -106,8 +106,8 @@ $effect(() => {
 </script>
 
 {#snippet datePill(ts: number | null, side?: 'left' | 'right')}
-	{@const isActive = side ? activeSide === side : false}
-	{@const isToday = ts === null}
+	{const isActive = $derived(side ? activeSide === side : false)}
+	{const isToday = $derived(ts === null)}
 	{#if side}
 		<button
 			type="button"
@@ -130,7 +130,7 @@ $effect(() => {
 						: 'text-amber-600 dark:text-amber-400'
 					: 'text-neutral-400 dark:text-neutral-500'}"
 			/>
-			{#if isToday}
+			{#if ts === null}
 				<span class="inline-flex items-center gap-1">
 					<span class="h-1.5 w-1.5 rounded-full bg-emerald-500 dark:bg-emerald-400"></span>
 					Today
@@ -145,7 +145,7 @@ $effect(() => {
 				? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:border-emerald-400/35 dark:bg-emerald-400/10 dark:text-emerald-300'
 				: 'border-neutral-200/90 bg-neutral-100/80 text-neutral-900 dark:border-neutral-800 dark:bg-neutral-900/80 dark:text-neutral-100'}"
 		>
-			{#if isToday}
+			{#if ts === null}
 				<span class="inline-flex items-center gap-1">
 					<span class="h-1.5 w-1.5 rounded-full bg-emerald-500 dark:bg-emerald-400"></span>
 					Today
