@@ -107,14 +107,14 @@ $effect(() => {
 
 {#snippet datePill(ts: number | null, side?: 'left' | 'right')}
 	{const isActive = $derived(side ? activeSide === side : false)}
-	{const isToday = $derived(ts === null)}
 	{#if side}
 		<button
 			type="button"
 			onclick={() => (activeSide = side)}
 			title={side === 'left' ? 'Left map date' : 'Right map date'}
 			aria-label={side === 'left' ? 'Select left map timeline' : 'Select right map timeline'}
-			class="flex h-5 w-[5.5rem] shrink-0 items-center justify-between gap-1 rounded-md border px-1.5 font-mono text-[11px] font-semibold tabular-nums transition-colors {isToday
+			class="flex h-5 w-[5.5rem] shrink-0 items-center justify-between gap-1 rounded-md border px-1.5 font-mono text-[11px] font-semibold tabular-nums transition-colors {ts ===
+			null
 				? isActive
 					? 'border-emerald-500/60 bg-emerald-500/15 text-emerald-700 dark:border-emerald-400/50 dark:bg-emerald-400/15 dark:text-emerald-300'
 					: 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 hover:border-emerald-500/50 dark:border-emerald-400/25 dark:bg-emerald-400/10 dark:text-emerald-300'
@@ -125,7 +125,7 @@ $effect(() => {
 			<PaneIcon
 				{side}
 				class="h-3 w-3 shrink-0 {isActive
-					? isToday
+					? ts === null
 						? 'text-emerald-600 dark:text-emerald-400'
 						: 'text-amber-600 dark:text-amber-400'
 					: 'text-neutral-400 dark:text-neutral-500'}"
@@ -141,7 +141,8 @@ $effect(() => {
 		</button>
 	{:else}
 		<div
-			class="flex h-5 w-[5.5rem] shrink-0 items-center justify-center rounded-md border px-1.5 font-mono text-[11px] font-semibold tabular-nums transition-colors {isToday
+			class="flex h-5 w-[5.5rem] shrink-0 items-center justify-center rounded-md border px-1.5 font-mono text-[11px] font-semibold tabular-nums transition-colors {ts ===
+			null
 				? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:border-emerald-400/35 dark:bg-emerald-400/10 dark:text-emerald-300'
 				: 'border-neutral-200/90 bg-neutral-100/80 text-neutral-900 dark:border-neutral-800 dark:bg-neutral-900/80 dark:text-neutral-100'}"
 		>
