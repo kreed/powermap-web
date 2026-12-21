@@ -142,17 +142,19 @@ function handleWindowKeydown(e: KeyboardEvent) {
 {/snippet}
 
 {#snippet filterRow(side: 'left' | 'right', filter: GridFilter)}
-	{@const entries = activeGridEntries(filter)}
-	{@const isActive = hasGridFilter(filter)}
-	{@const singleEntry = entries.length === 1 ? entries[0] : null}
-	{@const singleInfo = singleEntry ? gridById.get(singleEntry.id) : undefined}
-	{@const singleKm = singleInfo ? formatGridKm(singleInfo.approxKm) : null}
-	{@const offscreenEntries = entries.filter(
-		(e) =>
-			!gridById.has(e.id) &&
-			(!normalizedQuery || e.id.toLowerCase().includes(normalizedQuery))
+	{const entries = $derived(activeGridEntries(filter))}
+	{const isActive = $derived(hasGridFilter(filter))}
+	{const singleEntry = $derived(entries.length === 1 ? entries[0] : null)}
+	{const singleInfo = $derived(singleEntry ? gridById.get(singleEntry.id) : undefined)}
+	{const singleKm = $derived(singleInfo ? formatGridKm(singleInfo.approxKm) : null)}
+	{const offscreenEntries = $derived(
+		entries.filter(
+			(e) =>
+				!gridById.has(e.id) &&
+				(!normalizedQuery || e.id.toLowerCase().includes(normalizedQuery))
+		)
 	)}
-	{@const isOpen = openSide === side}
+	{const isOpen = $derived(openSide === side)}
 	<div class="flex items-center gap-1.5">
 		{#if splitView}
 			{@render paneIcon(side, isActive)}
@@ -339,10 +341,10 @@ function handleWindowKeydown(e: KeyboardEvent) {
 							</p>
 						{:else}
 							{#each filteredGrids as grid (grid.id)}
-								{@const state = getGridSelectionState(filter, grid.id)}
-								{@const label = gridDisplayLabel(grid)}
-								{@const sub = gridSubLabel(grid)}
-								{@const kmLabel = formatGridKm(grid.approxKm)}
+								{const state = $derived(getGridSelectionState(filter, grid.id))}
+								{const label = $derived(gridDisplayLabel(grid))}
+								{const sub = $derived(gridSubLabel(grid))}
+								{const kmLabel = $derived(formatGridKm(grid.approxKm))}
 								<button
 									type="button"
 									role="option"

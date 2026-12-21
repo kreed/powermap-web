@@ -52,7 +52,7 @@ function onPointerUp() {
 </script>
 
 {#snippet sideBadge(side: 'left' | 'right', ts: number | null, grid: GridFilter)}
-	{@const entries = activeGridEntries(grid)}
+	{const entries = $derived(activeGridEntries(grid))}
 	<div
 		class="pointer-events-none absolute top-3 whitespace-nowrap rounded-md border border-neutral-200/90 bg-white/90 px-2 py-0.5 font-mono text-[11px] font-semibold shadow-sm backdrop-blur-sm dark:border-neutral-800 dark:bg-neutral-950/90 {side ===
 		'left'
