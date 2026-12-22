@@ -89,6 +89,37 @@ function prettyKind(raw: unknown): string {
 		.replace(/^\w/, (c) => c.toUpperCase());
 }
 
+const COMPENSATOR_LABELS: Record<string, string> = {
+	filter: 'Harmonic filter',
+	static_var: 'Static VAR compensator',
+	statcom: 'STATCOM',
+	sssc: 'SSSC',
+	mscdn: 'MSCDN'
+};
+
+function prettyCompensator(raw: unknown): string {
+	return String(raw)
+		.split(';')
+		.map((part) => {
+			const trimmed = part.trim();
+			const lower = trimmed.toLowerCase();
+			if (!trimmed || lower === 'yes') return '';
+			return COMPENSATOR_LABELS[lower] ?? prettyKind(trimmed);
+		})
+		.filter(Boolean)
+		.join('; ');
+}
+
+function featureTitle(p: Record<string, unknown>): string {
+	if (p.name) return String(p.name);
+	if (p.compensator) {
+		const comp = prettyCompensator(p.compensator);
+		if (comp) return comp;
+	}
+	if (p.line_subtype) return prettyKind(p.line_subtype);
+	return prettyKind(p.kind);
+}
+
 function wikipediaUrl(raw: string): string | null {
 	const [lang, ...rest] = raw.trim().split(':');
 	const page = rest.join(':').trim();
@@ -165,6 +196,10 @@ function featureRows(p: Record<string, unknown>): FeatureRow[] {
 	if (p.kind) list.push({ label: 'Type', value: prettyKind(p.kind) });
 	if (p.line_subtype) list.push({ label: 'Line type', value: prettyKind(p.line_subtype) });
 	if (p.substation) list.push({ label: 'Substation', value: prettyKind(p.substation) });
+	if (p.compensator) {
+		const comp = prettyCompensator(p.compensator);
+		if (comp) list.push({ label: 'Compensator', value: comp });
+	}
 	if (p.voltage_pretty) list.push({ label: 'Voltage', value: String(p.voltage_pretty) });
 	if (p.is_dc === true) {
 		list.push({ label: 'Frequency', value: 'DC (0 Hz)' });
@@ -262,7 +297,7 @@ function featureLinks(p: Record<string, unknown>): FeatureLink[] {
 	<div class="divide-y divide-neutral-200 overflow-y-auto dark:divide-neutral-800">
 		{#each features as feature, i}
 			{const p = $derived(feature.props)}
-			{const title = $derived(p.name ? String(p.name) : prettyKind(p.line_subtype || p.kind))}
+			{const title = $derived(featureTitle(p))}
 			{const rows = $derived(featureRows(p))}
 			{const links = $derived(featureLinks(p))}
 			{const gridIds = $derived(parseFeatureGridIds(p))}
