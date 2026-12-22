@@ -90,28 +90,11 @@ function prettyKind(raw: unknown): string {
 }
 
 const COMPENSATOR_LABELS: Record<string, string> = {
-	statcom: 'STATCOM',
-	static_var: 'Static VAR compensator',
-	svc: 'Static VAR compensator',
-	synchronous_condenser: 'Synchronous condenser',
-	shunt_capacitor: 'Shunt capacitor',
-	series_capacitor: 'Series capacitor',
-	shunt_reactor: 'Shunt reactor',
-	series_reactor: 'Series reactor',
-	shunt_filter: 'Shunt filter',
-	series_filter: 'Series filter',
 	filter: 'Harmonic filter',
-	harmonic_filter: 'Harmonic filter',
-	petersen_coil: 'Petersen coil',
-	voltage_regulator: 'Voltage regulator',
-	capacitor: 'Capacitor',
-	reactor: 'Reactor',
-	tcsc: 'TCSC',
-	thyristor_controlled_series_capacitor: 'TCSC',
-	upfc: 'UPFC',
-	unified_power_flow_controller: 'UPFC',
+	static_var: 'Static VAR compensator',
+	statcom: 'STATCOM',
 	sssc: 'SSSC',
-	static_synchronous_series_compensator: 'SSSC'
+	mscdn: 'MSCDN'
 };
 
 function prettyCompensator(raw: unknown): string {
@@ -119,8 +102,9 @@ function prettyCompensator(raw: unknown): string {
 		.split(';')
 		.map((part) => {
 			const trimmed = part.trim();
-			if (!trimmed) return '';
-			return COMPENSATOR_LABELS[trimmed.toLowerCase()] ?? prettyKind(trimmed);
+			const lower = trimmed.toLowerCase();
+			if (!trimmed || lower === 'yes') return '';
+			return COMPENSATOR_LABELS[lower] ?? prettyKind(trimmed);
 		})
 		.filter(Boolean)
 		.join('; ');
@@ -128,7 +112,10 @@ function prettyCompensator(raw: unknown): string {
 
 function featureTitle(p: Record<string, unknown>): string {
 	if (p.name) return String(p.name);
-	if (p.compensator) return prettyCompensator(p.compensator);
+	if (p.compensator) {
+		const comp = prettyCompensator(p.compensator);
+		if (comp) return comp;
+	}
 	if (p.line_subtype) return prettyKind(p.line_subtype);
 	return prettyKind(p.kind);
 }
@@ -209,7 +196,10 @@ function featureRows(p: Record<string, unknown>): FeatureRow[] {
 	if (p.kind) list.push({ label: 'Type', value: prettyKind(p.kind) });
 	if (p.line_subtype) list.push({ label: 'Line type', value: prettyKind(p.line_subtype) });
 	if (p.substation) list.push({ label: 'Substation', value: prettyKind(p.substation) });
-	if (p.compensator) list.push({ label: 'Compensator', value: prettyCompensator(p.compensator) });
+	if (p.compensator) {
+		const comp = prettyCompensator(p.compensator);
+		if (comp) list.push({ label: 'Compensator', value: comp });
+	}
 	if (p.voltage_pretty) list.push({ label: 'Voltage', value: String(p.voltage_pretty) });
 	if (p.is_dc === true) {
 		list.push({ label: 'Frequency', value: 'DC (0 Hz)' });
