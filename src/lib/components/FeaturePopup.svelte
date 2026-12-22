@@ -89,6 +89,50 @@ function prettyKind(raw: unknown): string {
 		.replace(/^\w/, (c) => c.toUpperCase());
 }
 
+const COMPENSATOR_LABELS: Record<string, string> = {
+	statcom: 'STATCOM',
+	static_var: 'Static VAR compensator',
+	svc: 'Static VAR compensator',
+	synchronous_condenser: 'Synchronous condenser',
+	shunt_capacitor: 'Shunt capacitor',
+	series_capacitor: 'Series capacitor',
+	shunt_reactor: 'Shunt reactor',
+	series_reactor: 'Series reactor',
+	shunt_filter: 'Shunt filter',
+	series_filter: 'Series filter',
+	filter: 'Harmonic filter',
+	harmonic_filter: 'Harmonic filter',
+	petersen_coil: 'Petersen coil',
+	voltage_regulator: 'Voltage regulator',
+	capacitor: 'Capacitor',
+	reactor: 'Reactor',
+	tcsc: 'TCSC',
+	thyristor_controlled_series_capacitor: 'TCSC',
+	upfc: 'UPFC',
+	unified_power_flow_controller: 'UPFC',
+	sssc: 'SSSC',
+	static_synchronous_series_compensator: 'SSSC'
+};
+
+function prettyCompensator(raw: unknown): string {
+	return String(raw)
+		.split(';')
+		.map((part) => {
+			const trimmed = part.trim();
+			if (!trimmed) return '';
+			return COMPENSATOR_LABELS[trimmed.toLowerCase()] ?? prettyKind(trimmed);
+		})
+		.filter(Boolean)
+		.join('; ');
+}
+
+function featureTitle(p: Record<string, unknown>): string {
+	if (p.name) return String(p.name);
+	if (p.compensator) return prettyCompensator(p.compensator);
+	if (p.line_subtype) return prettyKind(p.line_subtype);
+	return prettyKind(p.kind);
+}
+
 function wikipediaUrl(raw: string): string | null {
 	const [lang, ...rest] = raw.trim().split(':');
 	const page = rest.join(':').trim();
@@ -165,6 +209,7 @@ function featureRows(p: Record<string, unknown>): FeatureRow[] {
 	if (p.kind) list.push({ label: 'Type', value: prettyKind(p.kind) });
 	if (p.line_subtype) list.push({ label: 'Line type', value: prettyKind(p.line_subtype) });
 	if (p.substation) list.push({ label: 'Substation', value: prettyKind(p.substation) });
+	if (p.compensator) list.push({ label: 'Compensator', value: prettyCompensator(p.compensator) });
 	if (p.voltage_pretty) list.push({ label: 'Voltage', value: String(p.voltage_pretty) });
 	if (p.is_dc === true) {
 		list.push({ label: 'Frequency', value: 'DC (0 Hz)' });
@@ -262,7 +307,7 @@ function featureLinks(p: Record<string, unknown>): FeatureLink[] {
 	<div class="divide-y divide-neutral-200 overflow-y-auto dark:divide-neutral-800">
 		{#each features as feature, i}
 			{const p = $derived(feature.props)}
-			{const title = $derived(p.name ? String(p.name) : prettyKind(p.line_subtype || p.kind))}
+			{const title = $derived(featureTitle(p))}
 			{const rows = $derived(featureRows(p))}
 			{const links = $derived(featureLinks(p))}
 			{const gridIds = $derived(parseFeatureGridIds(p))}
