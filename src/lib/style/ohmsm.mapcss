@@ -24,11 +24,11 @@ way[construction:power=~/^(line|minor_line|cable|minor_cable)$/],
 way[disused:power=~/^(line|minor_line|cable|minor_cable)$/],
 way[power=construction][construction=~/^(line|minor_line|cable|minor_cable)$/],
 way[power=disused][disused=~/^(line|minor_line|cable|minor_cable)$/],
-area[power=substation],
-area[construction:power=substation],
-area[disused:power=substation],
-area[power=construction][construction=substation],
-area[power=disused][disused=substation] {
+area[power=~/^(substation|switchgear)$/],
+area[construction:power=~/^(substation|switchgear)$/],
+area[disused:power=~/^(substation|switchgear)$/],
+area[power=construction][construction=~/^(substation|switchgear)$/],
+area[power=disused][disused=~/^(substation|switchgear)$/] {
 	_v_raw: eval(cond(has_tag_key("voltage"), replace(tag("voltage"), "/", ";"), ""));
 	_v_list: eval(split(";", prop("_v_raw")));
 	_r0s: eval(cond(count(prop("_v_list")) >= 1, trim(get(prop("_v_list"), 0)), ""));
@@ -277,21 +277,30 @@ node[jumper=no]::ohmsm_open {
 	z-index: 10;
 }
 
-area[power=substation],
-area[construction:power=substation],
-area[disused:power=substation],
-area[power=construction][construction=substation],
-area[power=disused][disused=substation] {
+area[power=~/^(substation|switchgear)$/],
+area[construction:power=~/^(substation|switchgear)$/],
+area[disused:power=~/^(substation|switchgear)$/],
+area[power=construction][construction=~/^(substation|switchgear)$/],
+area[power=disused][disused=~/^(substation|switchgear)$/] {
 	set ohmsm_substation;
 	width: 2;
 	opacity: 0.85;
 	fill-opacity: 0.22;
 }
 
+area.ohmsm_substation[power=switchgear],
+area.ohmsm_substation[construction:power=switchgear],
+area.ohmsm_substation[disused:power=switchgear],
+area.ohmsm_substation[power=construction][construction=switchgear],
+area.ohmsm_substation[power=disused][disused=switchgear] {
+	width: 1.5;
+	fill-opacity: 0.32;
+}
+
 {{SUBSTATION_VOLTAGE_COLORS}}
 
 area.ohmsm_substation[power=construction],
-area.ohmsm_substation[construction:power=substation] {
+area.ohmsm_substation[construction:power=~/^(substation|switchgear)$/] {
 	color: #fcd34d;
 	fill-color: #fcd34d;
 	opacity: 0.75;
@@ -299,7 +308,7 @@ area.ohmsm_substation[construction:power=substation] {
 }
 
 area.ohmsm_substation[power=disused],
-area.ohmsm_substation[disused:power=substation],
+area.ohmsm_substation[disused:power=~/^(substation|switchgear)$/],
 area.ohmsm_substation[disused=yes] {
 	color: #9ca3af;
 	fill-color: #9ca3af;

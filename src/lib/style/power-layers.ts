@@ -474,6 +474,14 @@ const SUBSTATION_FILL_BASE_OPACITY: ExpressionSpecification = [
 	0.16,
 	0.22
 ];
+const SWITCHGEAR_FILL_BASE_OPACITY: ExpressionSpecification = [
+	'case',
+	['==', ['get', 'disused'], true],
+	0.14,
+	['==', ['get', 'construction'], true],
+	0.2,
+	0.32
+];
 const SUBSTATION_OUTLINE_BASE_OPACITY: ExpressionSpecification = [
 	'case',
 	['==', ['get', 'outline_disused'], true],
@@ -527,6 +535,7 @@ export const CLICKABLE_LAYER_IDS = [
 	'line_label',
 	...[...POWER_LINE_LAYERS].reverse().map((l) => l.id),
 	'generator_polygon',
+	'switchgear_fill',
 	'substation_fill',
 	'plant_fill'
 ];
@@ -537,11 +546,17 @@ export function clickableLayerIds(idPrefix = ''): string[] {
 
 const PLANT_FILL_FILTER: FilterSpecification = ['==', ['get', 'kind'], 'plant'];
 const SUBSTATION_FILL_FILTER: FilterSpecification = ['==', ['get', 'kind'], 'substation'];
+const SWITCHGEAR_FILL_FILTER: FilterSpecification = ['==', ['get', 'kind'], 'switchgear'];
 const GENERATOR_POLYGON_FILTER: FilterSpecification = ['==', ['get', 'kind'], 'generator'];
 const SUBSTATION_OUTLINE_FILTER: FilterSpecification = [
 	'==',
 	['get', 'outline_kind'],
 	'substation'
+];
+const SWITCHGEAR_OUTLINE_FILTER: FilterSpecification = [
+	'==',
+	['get', 'outline_kind'],
+	'switchgear'
 ];
 const PLANT_OUTLINE_FILTER: FilterSpecification = ['==', ['get', 'outline_kind'], 'plant'];
 const LINE_CONSTRUCTION_FILTER: FilterSpecification = ['==', ['get', 'construction'], true];
@@ -567,8 +582,10 @@ const GENERATOR_LABEL_FILTER: FilterSpecification = ['==', ['get', 'kind'], 'gen
 const LAYER_CATEGORIES: ReadonlyArray<{ id: string; category: keyof LayerVisibility }> = [
 	{ id: 'plant_fill', category: 'plants' },
 	{ id: 'substation_fill', category: 'substations' },
+	{ id: 'switchgear_fill', category: 'substations' },
 	{ id: 'generator_polygon', category: 'plants' },
 	{ id: 'substation_outline', category: 'substations' },
+	{ id: 'switchgear_outline', category: 'substations' },
 	{ id: 'plant_outline', category: 'plants' },
 	{ id: 'line_substation_casing', category: 'lines' },
 	...POWER_LINE_LAYERS.map((l) => ({ id: l.id, category: 'lines' as const })),
@@ -585,8 +602,10 @@ const LAYER_CATEGORIES: ReadonlyArray<{ id: string; category: keyof LayerVisibil
 const LAYER_BASE_FILTERS: ReadonlyArray<{ id: string; filter?: FilterSpecification }> = [
 	{ id: 'plant_fill', filter: PLANT_FILL_FILTER },
 	{ id: 'substation_fill', filter: SUBSTATION_FILL_FILTER },
+	{ id: 'switchgear_fill', filter: SWITCHGEAR_FILL_FILTER },
 	{ id: 'generator_polygon', filter: GENERATOR_POLYGON_FILTER },
 	{ id: 'substation_outline', filter: SUBSTATION_OUTLINE_FILTER },
+	{ id: 'switchgear_outline', filter: SWITCHGEAR_OUTLINE_FILTER },
 	{ id: 'plant_outline', filter: PLANT_OUTLINE_FILTER },
 	{ id: 'line_substation_casing', filter: SUBSTATION_LINE_CASING_FILTER },
 	...POWER_LINE_LAYERS.map((l) => ({ id: l.id, filter: l.filter })),
@@ -687,6 +706,19 @@ export function buildPowerLayers({
 			}
 		},
 		{
+			id: id('switchgear_fill'),
+			type: 'fill',
+			source,
+			'source-layer': 'power-polygon',
+			minzoom: 13,
+			filter: filter(SWITCHGEAR_FILL_FILTER),
+			layout: { visibility: vis(visibility.substations) },
+			paint: {
+				'fill-color': substationColor('max_voltage'),
+				'fill-opacity': SWITCHGEAR_FILL_BASE_OPACITY
+			}
+		},
+		{
 			id: id('generator_polygon'),
 			type: 'fill',
 			source,
@@ -717,6 +749,25 @@ export function buildPowerLayers({
 				),
 				'line-width': ['interpolate', ['linear'], ['zoom'], 11, 1.2, 15, 2.2],
 				'line-opacity': gridOpacityPaint(SUBSTATION_OUTLINE_BASE_OPACITY, gridFilter, 0.15)
+			}
+		},
+		{
+			id: id('switchgear_outline'),
+			type: 'line',
+			source,
+			'source-layer': 'power-polygon-outline',
+			minzoom: 13,
+			filter: filter(SWITCHGEAR_OUTLINE_FILTER),
+			layout: { visibility: vis(visibility.substations) },
+			paint: {
+				'line-color': substationColor(
+					'outline_max_voltage',
+					'outline_is_dc',
+					'outline_disused',
+					'outline_construction'
+				),
+				'line-width': ['interpolate', ['linear'], ['zoom'], 13, 1.0, 16, 1.6],
+				'line-opacity': SUBSTATION_OUTLINE_BASE_OPACITY
 			}
 		},
 		{
