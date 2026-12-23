@@ -138,18 +138,17 @@ export const FUEL_ICONS = [
 export function voltageColorFromExpr(
 	valueExpr: readonly unknown[],
 	isDarkBg = false,
-	dcProperty = 'is_dc'
+	dcProperty: string | string[] = 'is_dc'
 ): unknown[] {
 	const stepExpr: unknown[] = ['step', valueExpr, MISSING_VOLTAGE_COLOR];
 	for (const tier of VOLTAGE_TIERS) {
 		stepExpr.push(tier.minVolts, tier.color);
 	}
 	const hvdcColor = isDarkBg ? HVDC_COLORS.dark : HVDC_COLORS.light;
-	const isHvdc: unknown[] = [
-		'all',
-		['==', ['get', dcProperty], true],
-		['>=', valueExpr, HVDC_MIN_VOLTS]
-	];
+	const dcExpr = Array.isArray(dcProperty)
+		? ['coalesce', ...dcProperty.map((p) => ['get', p]), false]
+		: ['get', dcProperty];
+	const isHvdc: unknown[] = ['all', ['==', dcExpr, true], ['>=', valueExpr, HVDC_MIN_VOLTS]];
 	return ['case', isHvdc, hvdcColor, stepExpr];
 }
 
@@ -159,7 +158,7 @@ export function voltageColorFromExpr(
 export function voltageColorExpression(
 	voltageProperty: string | string[],
 	isDarkBg = false,
-	dcProperty = 'is_dc'
+	dcProperty: string | string[] = 'is_dc'
 ): unknown[] {
 	const props = Array.isArray(voltageProperty) ? voltageProperty : [voltageProperty];
 	return voltageColorFromExpr(
