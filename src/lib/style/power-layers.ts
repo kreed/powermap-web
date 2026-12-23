@@ -666,7 +666,7 @@ export function buildPowerLayers({
 
 	const substationColor = (
 		voltageProperty: string,
-		dcProperty = 'is_dc',
+		dcProperty: string | string[] = ['is_hvdc', 'is_dc'],
 		disusedProperty = 'disused',
 		constructionProperty = 'construction'
 	): ExpressionSpecification => [
@@ -743,7 +743,7 @@ export function buildPowerLayers({
 			paint: {
 				'line-color': substationColor(
 					'outline_max_voltage',
-					'outline_is_dc',
+					['outline_is_hvdc', 'outline_is_dc'],
 					'outline_disused',
 					'outline_construction'
 				),
@@ -762,7 +762,7 @@ export function buildPowerLayers({
 			paint: {
 				'line-color': substationColor(
 					'outline_max_voltage',
-					'outline_is_dc',
+					['outline_is_hvdc', 'outline_is_dc'],
 					'outline_disused',
 					'outline_construction'
 				),

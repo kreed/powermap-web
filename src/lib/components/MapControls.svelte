@@ -58,9 +58,7 @@ const legendGroups = $derived(
 		const items =
 			group.id === 'transmission'
 				? [{ color: hvdcColor, label: 'HVDC', bordered: true }, ...tiers]
-				: group.id === 'distribution'
-					? [...tiers, { color: MISSING_VOLTAGE_COLOR, label: '< 20 kV / other', bordered: false }]
-					: tiers;
+				: tiers;
 		return { id: group.id, label: group.label, items };
 	})
 );
@@ -201,6 +199,13 @@ const legendGroups = $derived(
 								</div>
 							</div>
 						{/each}
+						<div class="flex items-center gap-1.5 border-t border-neutral-200/80 pt-2 dark:border-neutral-800/80">
+							<span
+								class="h-2 w-3.5 shrink-0 rounded-sm"
+								style="background: {MISSING_VOLTAGE_COLOR}"
+							></span>
+							<span>Unknown voltage</span>
+						</div>
 						<div class="border-t border-neutral-200/80 pt-2 dark:border-neutral-800/80">
 							<div
 								class="mb-1 text-[10px] font-medium uppercase tracking-wider text-neutral-400 dark:text-neutral-500"
