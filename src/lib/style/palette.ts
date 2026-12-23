@@ -41,6 +41,12 @@ export const EQUIPMENT_KINDS: ReadonlyArray<{ kind: string; minzoom: number }> =
 
 export const VOLTAGE_TIERS: VoltageTier[] = [
 	{
+		minVolts: 1,
+		color: '#c9a679',
+		label: '< 20 kV',
+		group: 'distribution'
+	},
+	{
 		minVolts: 20000,
 		color: '#7e492d',
 		label: '20–35 kV',

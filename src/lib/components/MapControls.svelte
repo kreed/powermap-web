@@ -59,7 +59,7 @@ const legendGroups = $derived(
 			group.id === 'transmission'
 				? [{ color: hvdcColor, label: 'HVDC', bordered: true }, ...tiers]
 				: group.id === 'distribution'
-					? [...tiers, { color: MISSING_VOLTAGE_COLOR, label: '< 20 kV / other', bordered: false }]
+					? [...tiers, { color: MISSING_VOLTAGE_COLOR, label: 'Unknown', bordered: false }]
 					: tiers;
 		return { id: group.id, label: group.label, items };
 	})

@@ -297,6 +297,14 @@ area.ohmsm_substation[power=disused][disused=switchgear] {
 	fill-opacity: 0.32;
 }
 
+area.ohmsm_substation[substation=converter] {
+	_is_dc: eval(cond(has_tag_key("frequency") && regexp_test("(^|;)\\s*(16\\.7|25)\\s*($|;)", tag("frequency")), 0, 1));
+}
+
+area.ohmsm_substation[substation=traction] {
+	_is_dc: 0;
+}
+
 {{SUBSTATION_VOLTAGE_COLORS}}
 
 area.ohmsm_substation[power=construction],

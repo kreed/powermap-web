@@ -201,7 +201,7 @@ function featureRows(p: Record<string, unknown>): FeatureRow[] {
 		if (comp) list.push({ label: 'Compensator', value: comp });
 	}
 	if (p.voltage_pretty) list.push({ label: 'Voltage', value: String(p.voltage_pretty) });
-	if (p.is_dc === true) {
+	if (p.frequency === '0' || (p.is_dc === true && !p.frequency && p.kind !== 'substation')) {
 		list.push({ label: 'Frequency', value: 'DC (0 Hz)' });
 	} else if (p.frequency) {
 		list.push({ label: 'Frequency', value: `${p.frequency} Hz` });
