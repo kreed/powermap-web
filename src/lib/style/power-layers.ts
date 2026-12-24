@@ -525,12 +525,57 @@ export function generatorIconExpression(): ExpressionSpecification {
 	return expr as ExpressionSpecification;
 }
 
+const COMPENSATOR_REACTOR_TYPES = ['shunt_reactor', 'series_reactor', 'reactor', 'petersen_coil'];
+
+const COMPENSATOR_ACTIVE_TYPES = [
+	'synchronous_condenser',
+	'statcom',
+	'static_var',
+	'svc',
+	'upfc',
+	'unified_power_flow_controller',
+	'sssc',
+	'static_synchronous_series_compensator',
+	'voltage_regulator',
+	'mscdn'
+];
+
+export function equipmentIconExpression(): ExpressionSpecification {
+	return [
+		'case',
+		['==', ['get', 'kind'], 'switch'],
+		[
+			'match',
+			['coalesce', ['get', 'switch'], ''],
+			'circuit_breaker',
+			'power:circuit_breaker',
+			'disconnector',
+			'power:disconnector',
+			'power:switch'
+		],
+		['==', ['get', 'kind'], 'compensator'],
+		[
+			'case',
+			['in', ['coalesce', ['get', 'compensator'], ''], ['literal', COMPENSATOR_REACTOR_TYPES]],
+			'power:compensator_reactor',
+			['in', ['coalesce', ['get', 'compensator'], ''], ['literal', COMPENSATOR_ACTIVE_TYPES]],
+			'power:compensator_active',
+			'power:compensator_capacitor'
+		],
+		['concat', 'power:', ['get', 'kind']]
+	];
+}
+
 export const CLICKABLE_LAYER_IDS = [
+	'converter_symbol',
 	'equipment_symbols',
+	'support_symbols',
+	'line_portal',
 	'generator_label',
 	'plant_label',
 	'plant_label_minor',
 	'substation_label',
+	'substation_label_outline',
 	'substation_point',
 	'line_label',
 	...[...POWER_LINE_LAYERS].reverse().map((l) => l.id),
@@ -559,13 +604,45 @@ const SWITCHGEAR_OUTLINE_FILTER: FilterSpecification = [
 	'switchgear'
 ];
 const PLANT_OUTLINE_FILTER: FilterSpecification = ['==', ['get', 'outline_kind'], 'plant'];
-const LINE_CONSTRUCTION_FILTER: FilterSpecification = ['==', ['get', 'construction'], true];
-const LINE_LABEL_FILTER: FilterSpecification = ['!=', ['get', 'line_subtype'], 'bay'];
+const LINE_CONSTRUCTION_FILTER: FilterSpecification = [
+	'all',
+	['==', ['get', 'construction'], true],
+	['!=', ['get', 'kind'], 'portal']
+];
+const LINE_LABEL_FILTER: FilterSpecification = [
+	'all',
+	['!', ['in', ['coalesce', ['get', 'line_subtype'], ''], ['literal', ['bay', 'busbar']]]],
+	['!=', ['get', 'kind'], 'portal']
+];
+const LINE_PORTAL_FILTER: FilterSpecification = ['==', ['get', 'kind'], 'portal'];
+const PORTAL_POST_FILTER: FilterSpecification = ['==', ['get', 'kind'], 'portal_post'];
 const SUBSTATION_POINT_FILTER: FilterSpecification = ['==', ['get', 'kind'], 'substation'];
+const SUPPORT_SYMBOLS_FILTER: FilterSpecification = [
+	'in',
+	['get', 'kind'],
+	['literal', ['tower', 'pole']]
+];
 const EQUIPMENT_SYMBOLS_FILTER: FilterSpecification = [
 	'in',
 	['get', 'kind'],
-	['literal', EQUIPMENT_KINDS.map((e) => e.kind)]
+	[
+		'literal',
+		EQUIPMENT_KINDS.map((e) => e.kind).filter((k) => !['converter', 'tower', 'pole'].includes(k))
+	]
+];
+const CONVERTER_SYMBOL_FILTER: FilterSpecification = ['==', ['get', 'kind'], 'converter'];
+const EQUIPMENT_ROTATE: ExpressionSpecification = [
+	'case',
+	['!', ['has', 'angle']],
+	0,
+	['==', ['get', 'kind'], 'portal'],
+	['get', 'angle'],
+	['-', ['get', 'angle'], 90]
+];
+const EQUIPMENT_LABEL_FILTER: FilterSpecification = [
+	'all',
+	['in', ['get', 'kind'], ['literal', ['transformer', 'compensator']]],
+	['any', ['has', 'rating'], ['has', 'voltage_pretty']]
 ];
 const PLANT_LABEL_FILTER: FilterSpecification = [
 	'all',
@@ -590,10 +667,17 @@ const LAYER_CATEGORIES: ReadonlyArray<{ id: string; category: keyof LayerVisibil
 	{ id: 'line_substation_casing', category: 'lines' },
 	...POWER_LINE_LAYERS.map((l) => ({ id: l.id, category: 'lines' as const })),
 	{ id: 'line_construction', category: 'lines' },
+	{ id: 'line_portal_casing', category: 'equipment' },
+	{ id: 'line_portal', category: 'equipment' },
+	{ id: 'portal_post', category: 'equipment' },
 	{ id: 'substation_point', category: 'substations' },
-	{ id: 'equipment_symbols', category: 'equipment' },
-	{ id: 'generator_label', category: 'plants' },
 	{ id: 'line_label', category: 'lines' },
+	{ id: 'equipment_label', category: 'equipment' },
+	{ id: 'support_symbols', category: 'equipment' },
+	{ id: 'substation_label_outline', category: 'substations' },
+	{ id: 'equipment_symbols', category: 'equipment' },
+	{ id: 'converter_symbol', category: 'equipment' },
+	{ id: 'generator_label', category: 'plants' },
 	{ id: 'substation_label', category: 'substations' },
 	{ id: 'plant_label_minor', category: 'plants' },
 	{ id: 'plant_label', category: 'plants' }
@@ -610,10 +694,17 @@ const LAYER_BASE_FILTERS: ReadonlyArray<{ id: string; filter?: FilterSpecificati
 	{ id: 'line_substation_casing', filter: SUBSTATION_LINE_CASING_FILTER },
 	...POWER_LINE_LAYERS.map((l) => ({ id: l.id, filter: l.filter })),
 	{ id: 'line_construction', filter: LINE_CONSTRUCTION_FILTER },
+	{ id: 'line_portal_casing', filter: LINE_PORTAL_FILTER },
+	{ id: 'line_portal', filter: LINE_PORTAL_FILTER },
+	{ id: 'portal_post', filter: PORTAL_POST_FILTER },
 	{ id: 'substation_point', filter: SUBSTATION_POINT_FILTER },
-	{ id: 'equipment_symbols', filter: EQUIPMENT_SYMBOLS_FILTER },
-	{ id: 'generator_label', filter: GENERATOR_LABEL_FILTER },
 	{ id: 'line_label', filter: LINE_LABEL_FILTER },
+	{ id: 'equipment_label', filter: EQUIPMENT_LABEL_FILTER },
+	{ id: 'support_symbols', filter: SUPPORT_SYMBOLS_FILTER },
+	{ id: 'substation_label_outline', filter: SUBSTATION_FILL_FILTER },
+	{ id: 'equipment_symbols', filter: EQUIPMENT_SYMBOLS_FILTER },
+	{ id: 'converter_symbol', filter: CONVERTER_SYMBOL_FILTER },
+	{ id: 'generator_label', filter: GENERATOR_LABEL_FILTER },
 	{ id: 'substation_label', filter: SUBSTATION_POINT_FILTER },
 	{ id: 'plant_label_minor', filter: PLANT_LABEL_MINOR_FILTER },
 	{ id: 'plant_label', filter: PLANT_LABEL_FILTER }
@@ -862,7 +953,7 @@ export function buildPowerLayers({
 
 	// Symbol layer order (bottom -> top) controls MapLibre collision priority in reverse:
 	// layers added later are placed first and win space over earlier symbol layers.
-	// Order: equipment < generators < lines < substations < minor plants < major plants.
+	// Order: line/equipment/perimeter labels < supports < equipment/converters < generators < centroid substations < minor plants < major plants.
 	layers.push(
 		{
 			id: id('line_construction'),
@@ -877,6 +968,57 @@ export function buildPowerLayers({
 				'line-width': 2.5,
 				'line-opacity': gridOpacityPaint(0.8, gridFilter, 0.15),
 				'line-dasharray': [4, 4]
+			}
+		},
+		{
+			id: id('line_portal_casing'),
+			type: 'line',
+			source,
+			'source-layer': 'power-line',
+			minzoom: 14,
+			filter: filter(LINE_PORTAL_FILTER),
+			layout: {
+				'line-cap': 'round',
+				visibility: vis(visibility.equipment)
+			},
+			paint: {
+				'line-color': 'rgba(244, 244, 245, 0.85)',
+				'line-width': ['interpolate', ['linear'], ['zoom'], 14, 3.4, 18, 5.0],
+				'line-opacity': statusIconOpacity
+			}
+		},
+		{
+			id: id('line_portal'),
+			type: 'line',
+			source,
+			'source-layer': 'power-line',
+			minzoom: 14,
+			filter: filter(LINE_PORTAL_FILTER),
+			layout: {
+				'line-cap': 'round',
+				visibility: vis(visibility.equipment)
+			},
+			paint: {
+				'line-color': '#3f3f46',
+				'line-width': ['interpolate', ['linear'], ['zoom'], 14, 1.6, 18, 2.4],
+				'line-opacity': statusIconOpacity
+			}
+		},
+		{
+			id: id('portal_post'),
+			type: 'circle',
+			source,
+			'source-layer': 'power-point',
+			minzoom: 14,
+			filter: filter(PORTAL_POST_FILTER),
+			layout: { visibility: vis(visibility.equipment) },
+			paint: {
+				'circle-color': '#3f3f46',
+				'circle-stroke-color': 'rgba(244, 244, 245, 0.85)',
+				'circle-stroke-width': ['interpolate', ['linear'], ['zoom'], 14, 0.9, 18, 1.2],
+				'circle-radius': ['interpolate', ['linear'], ['zoom'], 14, 2.0, 18, 3.0],
+				'circle-opacity': statusIconOpacity,
+				'circle-stroke-opacity': statusIconOpacity
 			}
 		},
 		{
@@ -898,6 +1040,111 @@ export function buildPowerLayers({
 			}
 		},
 		{
+			id: id('line_label'),
+			type: 'symbol',
+			source,
+			'source-layer': 'power-line',
+			minzoom: 10,
+			...(lineLabelFilter ? { filter: lineLabelFilter } : {}),
+			layout: {
+				visibility: vis(visibility.lines),
+				'symbol-placement': 'line',
+				'symbol-spacing': 160,
+				'symbol-sort-key': ['-', 0, voltageSortKey('max_voltage')],
+				'text-max-angle': 30,
+				'text-size': ['interpolate', ['linear'], ['zoom'], 10, 10, 16, 14],
+				'text-field': [
+					'case',
+					['all', ['has', 'voltage_pretty'], ['has', 'cables']],
+					['concat', ['get', 'voltage_pretty'], ' (', ['get', 'cables'], ')'],
+					['coalesce', ['get', 'voltage_pretty'], '']
+				]
+			},
+			paint: {
+				'text-opacity': gridOpacityPaint(1, gridFilter, 0.15),
+				'text-color': labelColor,
+				'text-halo-color': labelHalo,
+				'text-halo-width': 1.5
+			}
+		},
+		{
+			id: id('equipment_label'),
+			type: 'symbol',
+			source,
+			'source-layer': 'power-point',
+			minzoom: 16,
+			filter: filter(EQUIPMENT_LABEL_FILTER),
+			layout: {
+				visibility: vis(visibility.equipment),
+				'text-field': [
+					'case',
+					['all', ['has', 'voltage_pretty'], ['has', 'rating']],
+					['concat', ['get', 'voltage_pretty'], '\n', ['get', 'rating']],
+					['coalesce', ['get', 'rating'], ['get', 'voltage_pretty'], '']
+				],
+				'text-size': ['interpolate', ['linear'], ['zoom'], 16, 10, 19, 12],
+				'text-variable-anchor': ['top', 'bottom', 'right', 'left'],
+				'text-radial-offset': ['interpolate', ['linear'], ['zoom'], 16, 1.8, 19, 2.0],
+				'text-allow-overlap': false,
+				'text-padding': 2
+			},
+			paint: {
+				'text-color': statusTextColor,
+				'text-halo-color': labelHalo,
+				'text-halo-width': 1.5,
+				'text-opacity': statusTextOpacity
+			}
+		},
+		{
+			id: id('support_symbols'),
+			type: 'symbol',
+			source,
+			'source-layer': 'power-point',
+			minzoom: 13,
+			filter: filter(SUPPORT_SYMBOLS_FILTER),
+			layout: {
+				visibility: vis(visibility.equipment),
+				'symbol-sort-key': ['match', ['get', 'kind'], 'tower', 0, 1],
+				'icon-image': equipmentIconExpression(),
+				'icon-size': ['interpolate', ['linear'], ['zoom'], 13, 0.5, 15, 0.72, 17, 1.0, 19, 1.25],
+				'icon-rotation-alignment': 'map',
+				'icon-rotate': ['coalesce', ['get', 'angle'], 0],
+				'icon-allow-overlap': false,
+				'icon-padding': 1
+			},
+			paint: {
+				'icon-opacity': statusIconOpacity
+			}
+		},
+		{
+			id: id('substation_label_outline'),
+			type: 'symbol',
+			source,
+			'source-layer': 'power-polygon',
+			minzoom: 16,
+			filter: filter(SUBSTATION_FILL_FILTER),
+			layout: {
+				visibility: vis(visibility.substations),
+				'symbol-placement': 'line',
+				'symbol-spacing': 280,
+				'text-max-angle': 45,
+				'text-size': 12,
+				'text-offset': [0, -1.0],
+				'text-field': [
+					'case',
+					['has', 'name'],
+					statusNameField,
+					['coalesce', ['get', 'voltage_pretty'], '']
+				]
+			},
+			paint: {
+				'text-opacity': statusTextOpacity,
+				'text-color': statusTextColor,
+				'text-halo-color': labelHalo,
+				'text-halo-width': 1.5
+			}
+		},
+		{
 			id: id('equipment_symbols'),
 			type: 'symbol',
 			source,
@@ -906,10 +1153,43 @@ export function buildPowerLayers({
 			filter: filter(EQUIPMENT_SYMBOLS_FILTER),
 			layout: {
 				visibility: vis(visibility.equipment),
-				'icon-image': ['concat', 'power:', ['get', 'kind']],
-				'icon-size': ['interpolate', ['linear'], ['zoom'], 13, 0.5, 16, 1],
-				'icon-allow-overlap': false,
+				'symbol-sort-key': [
+					'match',
+					['get', 'kind'],
+					'transformer',
+					0,
+					['compensator', 'switch'],
+					1,
+					2
+				],
+				'icon-image': equipmentIconExpression(),
+				'icon-size': ['interpolate', ['linear'], ['zoom'], 13, 0.45, 15, 0.68, 17, 1.05, 19, 1.35],
+				'icon-rotation-alignment': 'map',
+				'icon-rotate': EQUIPMENT_ROTATE,
+				'icon-allow-overlap': true,
 				'icon-padding': 2
+			},
+			paint: {
+				'icon-opacity': statusIconOpacity
+			}
+		},
+		{
+			id: id('converter_symbol'),
+			type: 'symbol',
+			source,
+			'source-layer': 'power-point',
+			minzoom: 13,
+			filter: filter(CONVERTER_SYMBOL_FILTER),
+			layout: {
+				visibility: vis(visibility.equipment),
+				'icon-image': 'power:converter',
+				'icon-size': ['interpolate', ['linear'], ['zoom'], 13, 0.45, 15, 0.68, 17, 1.05, 19, 1.35],
+				'icon-rotation-alignment': 'viewport',
+				'icon-allow-overlap': true,
+				'icon-padding': 2
+			},
+			paint: {
+				'icon-opacity': statusIconOpacity
 			}
 		},
 		{
@@ -947,39 +1227,12 @@ export function buildPowerLayers({
 			}
 		},
 		{
-			id: id('line_label'),
-			type: 'symbol',
-			source,
-			'source-layer': 'power-line',
-			minzoom: 10,
-			...(lineLabelFilter ? { filter: lineLabelFilter } : {}),
-			layout: {
-				visibility: vis(visibility.lines),
-				'symbol-placement': 'line',
-				'symbol-spacing': 160,
-				'symbol-sort-key': ['-', 0, voltageSortKey('max_voltage')],
-				'text-max-angle': 30,
-				'text-size': ['interpolate', ['linear'], ['zoom'], 10, 10, 16, 14],
-				'text-field': [
-					'case',
-					['all', ['has', 'voltage_pretty'], ['has', 'cables']],
-					['concat', ['get', 'voltage_pretty'], ' (', ['get', 'cables'], ')'],
-					['coalesce', ['get', 'voltage_pretty'], '']
-				]
-			},
-			paint: {
-				'text-opacity': gridOpacityPaint(1, gridFilter, 0.15),
-				'text-color': labelColor,
-				'text-halo-color': labelHalo,
-				'text-halo-width': 1.5
-			}
-		},
-		{
 			id: id('substation_label'),
 			type: 'symbol',
 			source,
 			'source-layer': 'power-point',
 			minzoom: 10,
+			maxzoom: 16,
 			filter: filter(SUBSTATION_POINT_FILTER),
 			layout: {
 				visibility: vis(visibility.substations),
@@ -1175,6 +1428,7 @@ export function updatePowerGridHighlight(
 	setOpacity('substation_point', 'circle-opacity', STATUS_ICON_BASE_OPACITY);
 	setOpacity('substation_point', 'circle-stroke-opacity', STATUS_ICON_BASE_OPACITY);
 	setOpacity('substation_label', 'text-opacity', STATUS_TEXT_BASE_OPACITY);
+	setOpacity('substation_label_outline', 'text-opacity', STATUS_TEXT_BASE_OPACITY);
 	setOpacity('plant_outline', 'line-opacity', PLANT_OUTLINE_BASE_OPACITY);
 	setOpacity('plant_label', 'icon-opacity', STATUS_ICON_BASE_OPACITY);
 	setOpacity('plant_label', 'text-opacity', STATUS_TEXT_BASE_OPACITY);

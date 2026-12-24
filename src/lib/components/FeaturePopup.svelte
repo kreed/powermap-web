@@ -196,10 +196,17 @@ function featureRows(p: Record<string, unknown>): FeatureRow[] {
 	if (p.kind) list.push({ label: 'Type', value: prettyKind(p.kind) });
 	if (p.line_subtype) list.push({ label: 'Line type', value: prettyKind(p.line_subtype) });
 	if (p.substation) list.push({ label: 'Substation', value: prettyKind(p.substation) });
+	if (p.transformer && String(p.transformer).toLowerCase() !== 'yes') {
+		list.push({ label: 'Transformer', value: prettyKind(p.transformer) });
+	}
+	if (p.switch && String(p.switch).toLowerCase() !== 'yes') {
+		list.push({ label: 'Switch', value: prettyKind(p.switch) });
+	}
 	if (p.compensator) {
 		const comp = prettyCompensator(p.compensator);
 		if (comp) list.push({ label: 'Compensator', value: comp });
 	}
+	if (p.rating) list.push({ label: 'Rating', value: String(p.rating) });
 	if (p.voltage_pretty) list.push({ label: 'Voltage', value: String(p.voltage_pretty) });
 	if (p.is_dc === true) {
 		list.push({ label: 'Frequency', value: 'DC (0 Hz)' });
