@@ -113,11 +113,6 @@
 						href="https://thenounproject.com/"
 						class="text-amber-600 underline hover:text-amber-500 dark:text-amber-400 dark:hover:text-amber-300"
 						>the Noun Project</a
-					>; power equipment symbols from
-					<a
-						href="https://josm.openstreetmap.de/"
-						class="text-amber-600 underline hover:text-amber-500 dark:text-amber-400 dark:hover:text-amber-300"
-						>JOSM</a
 					>.
 				</li>
 				<li>
