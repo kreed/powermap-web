@@ -5,6 +5,8 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 OUT_DIR="${ROOT_DIR}/static/sprites"
 mkdir -p "${OUT_DIR}"
 
+node --experimental-strip-types "${ROOT_DIR}/scripts/build-equipment-icons.ts"
+
 if command -v spreet >/dev/null 2>&1; then
     spreet "${ROOT_DIR}/icons" "${OUT_DIR}/power"
     spreet --retina "${ROOT_DIR}/icons" "${OUT_DIR}/power@2x"

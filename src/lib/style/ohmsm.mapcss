@@ -13,9 +13,9 @@ way[power=portal] {
 }
 
 way[power=portal] > node {
-	symbol-shape: triangle;
-	symbol-size: 9;
-	symbol-fill-color: #ededed;
+	symbol-shape: circle;
+	symbol-size: 7;
+	symbol-fill-color: #f8fafc;
 	symbol-stroke-color: #09090b;
 }
 
