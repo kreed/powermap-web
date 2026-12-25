@@ -63,8 +63,20 @@ export function attachFeatureInspector(
 </script>
 
 <script lang="ts">
-import { ExternalLink, Filter, X } from '@lucide/svelte';
+import { ArrowLeft, ExternalLink, Filter, Maximize2, X } from '@lucide/svelte';
 import type { Snippet } from 'svelte';
+import {
+	type CircuitBbox,
+	type CircuitSummary,
+	circuitDescription,
+	formatCircuitKm,
+	formatCircuitLengthFull,
+	formatCircuitSubstations,
+	parseCircuitBbox,
+	parseCircuitSubstations,
+	parseCircuitSummaries,
+	unionCircuitBboxes
+} from '#lib/circuits.js';
 import { parseFeatureGridIds } from '#lib/grids.js';
 import { resolveRefUrl } from '#lib/ref-links.js';
 
@@ -73,9 +85,33 @@ interface Props {
 	onClose: () => void;
 	activeGridIds?: readonly string[];
 	onIsolateGrid?: (gridId: string) => void;
+	onViewCircuits?: (circuits: readonly CircuitSummary[]) => void;
+	onBack?: () => void;
+	onZoomToBbox?: (bbox: CircuitBbox) => void;
 }
 
-let { features, onClose, activeGridIds = [], onIsolateGrid }: Props = $props();
+let {
+	features,
+	onClose,
+	activeGridIds = [],
+	onIsolateGrid,
+	onViewCircuits,
+	onBack,
+	onZoomToBbox
+}: Props = $props();
+
+const allCircuits = $derived(
+	features.length > 0 && features.every((f) => f.props.kind === 'circuit')
+);
+const multiCircuitBbox = $derived(
+	allCircuits && features.length > 1
+		? unionCircuitBboxes(
+				features
+					.map((f) => parseCircuitBbox(f.props.bbox))
+					.filter((b): b is CircuitBbox => b !== null)
+			)
+		: null
+);
 
 function osmTypePath(osmType: unknown): string {
 	if (osmType === 'N') return 'node';
@@ -112,6 +148,12 @@ function prettyCompensator(raw: unknown): string {
 
 function featureTitle(p: Record<string, unknown>): string {
 	if (p.name) return String(p.name);
+	if (p.kind === 'circuit') {
+		if (p.ref) return String(p.ref);
+		const subs = parseCircuitSubstations(p.substations);
+		if (subs.length > 0) return formatCircuitSubstations(subs);
+		return 'Power circuit';
+	}
 	if (p.compensator) {
 		const comp = prettyCompensator(p.compensator);
 		if (comp) return comp;
@@ -193,7 +235,12 @@ function parseRefs(raw: unknown): Record<string, string> {
 
 function featureRows(p: Record<string, unknown>): FeatureRow[] {
 	const list: FeatureRow[] = [];
-	if (p.kind) list.push({ label: 'Type', value: prettyKind(p.kind) });
+	if (p.kind) {
+		list.push({
+			label: 'Type',
+			value: p.kind === 'circuit' ? 'Power circuit' : prettyKind(p.kind)
+		});
+	}
 	if (p.line_subtype) list.push({ label: 'Line type', value: prettyKind(p.line_subtype) });
 	if (p.substation) list.push({ label: 'Substation', value: prettyKind(p.substation) });
 	if (p.transformer && String(p.transformer).toLowerCase() !== 'yes') {
@@ -241,7 +288,18 @@ function featureRows(p: Record<string, unknown>): FeatureRow[] {
 		}
 	}
 	if (p.location) list.push({ label: 'Location', value: prettyKind(p.location) });
+	if (typeof p.length_km === 'number' && p.length_km > 0) {
+		list.push({ label: 'Length', value: formatCircuitLengthFull(p.length_km) });
+	}
+	const substations = parseCircuitSubstations(p.substations);
+	if (substations.length > 0) {
+		list.push({
+			label: substations.length === 1 ? 'Substation' : 'Substations',
+			value: formatCircuitSubstations(substations)
+		});
+	}
 	if (p.start_date) list.push({ label: 'Start date', value: String(p.start_date) });
+	if (p.normally_open === true) list.push({ label: 'Status', value: 'Normally open' });
 	if (p.construction === true) list.push({ label: 'Status', value: 'Under construction' });
 	if (p.disused === true) list.push({ label: 'Status', value: 'Disused' });
 	return list;
@@ -285,19 +343,46 @@ function featureLinks(p: Record<string, unknown>): FeatureLink[] {
 >
 	{#if features.length > 1}
 		<div
-			class="flex shrink-0 items-center justify-between border-b border-neutral-200/80 px-3.5 py-2 dark:border-neutral-800/80"
+			class="shrink-0 border-b border-neutral-200/80 px-3.5 py-2 dark:border-neutral-800/80"
 		>
-			<span class="text-[11px] font-medium uppercase tracking-wider text-neutral-500 dark:text-neutral-400">
-				{features.length} features
-			</span>
-			<button
-				type="button"
-				onclick={onClose}
-				aria-label="Close inspector"
-				class="rounded-md p-1 text-neutral-500 hover:bg-neutral-100 hover:text-neutral-900 dark:text-neutral-400 dark:hover:bg-neutral-800 dark:hover:text-white"
-			>
-				<X class="h-3.5 w-3.5" />
-			</button>
+			<div class="flex items-center justify-between gap-2">
+				<div class="flex items-center gap-2">
+					{#if onBack}
+						<button
+							type="button"
+							onclick={onBack}
+							class="inline-flex items-center gap-1 text-[11px] font-medium text-neutral-500 transition-colors hover:text-neutral-900 dark:text-neutral-400 dark:hover:text-white"
+						>
+							<ArrowLeft class="h-3 w-3" />
+							<span>Back</span>
+						</button>
+						<span class="text-neutral-300 dark:text-neutral-700" aria-hidden="true">·</span>
+					{/if}
+					<span
+						class="text-[11px] font-medium uppercase tracking-wider text-neutral-500 dark:text-neutral-400"
+					>
+						{allCircuits ? `${features.length} circuits` : `${features.length} features`}
+					</span>
+				</div>
+				<button
+					type="button"
+					onclick={onClose}
+					aria-label="Close inspector"
+					class="rounded-md p-1 text-neutral-500 hover:bg-neutral-100 hover:text-neutral-900 dark:text-neutral-400 dark:hover:bg-neutral-800 dark:hover:text-white"
+				>
+					<X class="h-3.5 w-3.5" />
+				</button>
+			</div>
+			{#if multiCircuitBbox && onZoomToBbox}
+				<button
+					type="button"
+					onclick={() => onZoomToBbox(multiCircuitBbox)}
+					class="mt-2 inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-amber-500/40 bg-amber-500/10 px-2.5 py-1.5 text-[11px] font-medium text-amber-800 transition-colors hover:bg-amber-500/20 dark:border-amber-400/35 dark:bg-amber-400/10 dark:text-amber-300 dark:hover:bg-amber-400/20"
+				>
+					<Maximize2 class="h-3 w-3" />
+					<span>Zoom to fit all</span>
+				</button>
+			{/if}
 		</div>
 	{/if}
 
@@ -308,10 +393,22 @@ function featureLinks(p: Record<string, unknown>): FeatureLink[] {
 			{const rows = $derived(featureRows(p))}
 			{const links = $derived(featureLinks(p))}
 			{const gridIds = $derived(parseFeatureGridIds(p))}
+			{const circuitSummaries = $derived(parseCircuitSummaries(p))}
+			{const circuitBbox = $derived(p.kind === 'circuit' ? parseCircuitBbox(p.bbox) : null)}
 
 			<section class="p-3.5">
 				<div class="mb-2 flex items-start justify-between gap-2">
-					<div>
+					<div class="min-w-0">
+						{#if features.length === 1 && i === 0 && onBack}
+							<button
+								type="button"
+								onclick={onBack}
+								class="mb-1 inline-flex items-center gap-1 text-[11px] font-medium text-neutral-500 transition-colors hover:text-neutral-900 dark:text-neutral-400 dark:hover:text-white"
+							>
+								<ArrowLeft class="h-3 w-3" />
+								<span>Back</span>
+							</button>
+						{/if}
 						<h3 class="text-sm font-semibold text-neutral-950 dark:text-white">{title}</h3>
 						{#if p.voltage_pretty}
 							<p class="text-[11px] text-amber-600 dark:text-amber-400">{p.voltage_pretty}</p>
@@ -322,12 +419,25 @@ function featureLinks(p: Record<string, unknown>): FeatureLink[] {
 							type="button"
 							onclick={onClose}
 							aria-label="Close inspector"
-							class="rounded-md p-1 text-neutral-500 hover:bg-neutral-100 hover:text-neutral-900 dark:text-neutral-400 dark:hover:bg-neutral-800 dark:hover:text-white"
+							class="shrink-0 rounded-md p-1 text-neutral-500 hover:bg-neutral-100 hover:text-neutral-900 dark:text-neutral-400 dark:hover:bg-neutral-800 dark:hover:text-white"
 						>
 							<X class="h-3.5 w-3.5" />
 						</button>
 					{/if}
 				</div>
+
+				{#if circuitBbox && onZoomToBbox}
+					<div class="mb-2.5">
+						<button
+							type="button"
+							onclick={() => onZoomToBbox(circuitBbox)}
+							class="inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-amber-500/40 bg-amber-500/10 px-2.5 py-1.5 text-[11px] font-medium text-amber-800 transition-colors hover:bg-amber-500/20 dark:border-amber-400/35 dark:bg-amber-400/10 dark:text-amber-300 dark:hover:bg-amber-400/20"
+						>
+							<Maximize2 class="h-3 w-3" />
+							<span>Zoom to fit</span>
+						</button>
+					</div>
+				{/if}
 
 				<dl class="divide-y divide-neutral-200/80 dark:divide-neutral-800/70">
 					{#each rows as row}
@@ -385,6 +495,61 @@ function featureLinks(p: Record<string, unknown>): FeatureLink[] {
 						{@render metadataRow(gridIds.length > 1 ? 'Grids' : 'Grid', gridContent)}
 					{/if}
 				</dl>
+
+				{#if onViewCircuits && circuitSummaries.length > 0}
+					{const excludeSubstation = $derived(
+						p.kind === 'substation' && typeof p.name === 'string'
+							? p.name.trim() || undefined
+							: undefined
+					)}
+					<div class="mt-2.5 border-t border-neutral-200/80 pt-2 dark:border-neutral-800/80">
+						<div class="mb-1.5 flex items-center justify-between gap-2">
+							<span
+								class="text-[10px] font-medium uppercase tracking-wider text-neutral-500 dark:text-neutral-400"
+							>
+								{circuitSummaries.length === 1
+									? 'Circuit'
+									: `Circuits (${circuitSummaries.length})`}
+							</span>
+							{#if circuitSummaries.length > 1}
+								<button
+									type="button"
+									onclick={() => onViewCircuits(circuitSummaries)}
+									class="rounded-md border border-amber-500/40 bg-amber-500/10 px-2 py-0.5 text-[10px] font-medium text-amber-700 transition-colors hover:bg-amber-500/20 dark:border-amber-400/35 dark:text-amber-300 dark:hover:bg-amber-400/20"
+								>
+									View all
+								</button>
+							{/if}
+						</div>
+						<ul class="divide-y divide-neutral-200/70 dark:divide-neutral-800/70">
+							{#each circuitSummaries as circuit (circuit.id)}
+								{const desc = $derived(circuitDescription(circuit, excludeSubstation))}
+								<li class="flex items-center justify-between gap-2 py-1.5 first:pt-0 last:pb-0">
+									<div class="min-w-0">
+										<div
+											class="truncate font-medium text-neutral-900 dark:text-neutral-100"
+											title={desc}
+										>
+											{desc}
+										</div>
+										{#if circuit.km !== undefined}
+											<div class="text-[11px] text-neutral-500 dark:text-neutral-400">
+												{formatCircuitKm(circuit.km)}
+											</div>
+										{/if}
+									</div>
+									<button
+										type="button"
+										onclick={() => onViewCircuits([circuit])}
+										class="shrink-0 rounded-md border border-amber-500/40 bg-amber-500/10 px-2 py-0.5 text-[11px] font-medium text-amber-700 transition-colors hover:bg-amber-500/20 dark:border-amber-400/35 dark:text-amber-300 dark:hover:bg-amber-400/20"
+									>
+										View
+									</button>
+								</li>
+							{/each}
+						</ul>
+					</div>
+				{/if}
 
 				{#if links.length > 0}
 					<div

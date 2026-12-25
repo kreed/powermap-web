@@ -10,6 +10,11 @@ import { mode } from 'mode-watcher';
 import { onMount, untrack } from 'svelte';
 import { slide } from 'svelte/transition';
 import {
+	type CircuitBbox,
+	type CircuitSummary,
+	summaryToCircuitProps
+} from '#lib/circuits.js';
+import {
 	collectViewportGrids,
 	EMPTY_GRID_FILTER,
 	type GridFilter,
@@ -91,6 +96,14 @@ let visibility = $state<LayerVisibility>({
 });
 let selectedFeatures = $state<InspectedFeature[]>([]);
 let selectedPane = $state<'left' | 'right'>('left');
+let circuitReturnFeatures = $state<InspectedFeature[] | null>(null);
+
+const activeCircuitIds = $derived(
+	selectedFeatures
+		.filter((f) => f.props.kind === 'circuit')
+		.map((f) => Number(f.props.osm_id))
+		.filter((id) => Number.isFinite(id) && id > 0)
+);
 
 let wrapperEl: HTMLDivElement | undefined;
 let container: HTMLDivElement | undefined;
@@ -138,10 +151,10 @@ function createPaneRuntime() {
 				map.setStyle(getBasemapStyle(next));
 			}
 		},
-		syncGridHighlight(filter: GridFilter, dark: boolean) {
+		syncGridHighlight(filter: GridFilter, dark: boolean, circuitIds: readonly number[]) {
 			void styleVersion;
 			if (!map || !styleLoaded || !map.getSource('power')) return;
-			updatePowerGridHighlight(map, filter, dark);
+			updatePowerGridHighlight(map, filter, dark, circuitIds);
 		},
 		syncTimeFilter(ts: number | null) {
 			void styleVersion;
@@ -204,10 +217,49 @@ function wirePaneInspector(
 		map,
 		() => (isLivePane() ? CLICKABLE_LAYER_IDS : HISTORY_CLICKABLE_LAYER_IDS),
 		(features) => {
+			circuitReturnFeatures = null;
 			selectedPane = resolvePane();
 			selectedFeatures = features;
 		}
 	);
+}
+
+function handleViewCircuits(circuits: readonly CircuitSummary[]) {
+	if (circuits.length === 0) return;
+	if (activeCircuitIds.length === 0 && selectedFeatures.length > 0) {
+		circuitReturnFeatures = selectedFeatures;
+	}
+	const lngLat = selectedFeatures[0]?.lngLat ?? [0, 0];
+	selectedFeatures = circuits.map((c) => ({ props: summaryToCircuitProps(c), lngLat }));
+}
+
+function handleBackFromCircuit() {
+	const prev = circuitReturnFeatures;
+	circuitReturnFeatures = null;
+	selectedFeatures = prev ?? [];
+}
+
+function handleClosePopup() {
+	circuitReturnFeatures = null;
+	selectedFeatures = [];
+}
+
+function handleZoomToCircuitBbox(bbox: CircuitBbox) {
+	const map = mainPane.map;
+	if (!map) return;
+	map.fitBounds(
+		[
+			[bbox[0], bbox[1]],
+			[bbox[2], bbox[3]]
+		],
+		{ padding: 80, maxZoom: 15, duration: 500 }
+	);
+}
+
+function handleWindowKeydown(e: KeyboardEvent) {
+	if (e.key === 'Escape' && selectedFeatures.length > 0) {
+		handleClosePopup();
+	}
 }
 
 let viewportRefreshTimer: ReturnType<typeof setTimeout> | undefined;
@@ -484,13 +536,22 @@ $effect(() => {
 	);
 });
 
-// Sync grid highlight paint in-place across lines, substations, plants, and generators
+// Close circuit popup when leaving live tiles (circuits are live-only)
 $effect(() => {
-	mainPane.syncGridHighlight(mainGridFilter, isDarkBg);
+	if (!mainIsLive && !compareIsLive && activeCircuitIds.length > 0) {
+		handleClosePopup();
+	}
+});
+
+// Sync grid & circuit highlight paint in-place across lines, substations, plants, and equipment
+$effect(() => {
+	const cids = mainIsLive ? activeCircuitIds : [];
+	mainPane.syncGridHighlight(mainGridFilter, isDarkBg, cids);
 });
 
 $effect(() => {
-	comparePane.syncGridHighlight(compareGridFilter, isDarkBg);
+	const cids = compareIsLive ? activeCircuitIds : [];
+	comparePane.syncGridHighlight(compareGridFilter, isDarkBg, cids);
 });
 
 // Refresh viewport grids immediately when opening Grid Filter, changing style, or toggling layers
@@ -525,6 +586,8 @@ function toggleLayer(key: keyof LayerVisibility) {
 	visibility[key] = !visibility[key];
 }
 </script>
+
+<svelte:window onkeydown={handleWindowKeydown} />
 
 <div bind:this={wrapperEl} class="relative h-full w-full overflow-hidden">
 	<!-- Primary Map (full view when unsplit, right half when split) -->
@@ -571,21 +634,23 @@ function toggleLayer(key: keyof LayerVisibility) {
 		>
 			<FeaturePopup
 				features={selectedFeatures}
-				onClose={() => (selectedFeatures = [])}
+				onClose={handleClosePopup}
 				activeGridIds={activePopupGridIds}
 				onIsolateGrid={inspectedPaneIsLive ? handleIsolateGrid : undefined}
+				onViewCircuits={inspectedPaneIsLive ? handleViewCircuits : undefined}
+				onBack={activeCircuitIds.length > 0 && circuitReturnFeatures ? handleBackFromCircuit : undefined}
+				onZoomToBbox={activeCircuitIds.length > 0 ? handleZoomToCircuitBbox : undefined}
 			/>
 		</div>
 	{/if}
 
 	<!-- Unified Bottom-Center Tools Dock -->
-	<div class="pointer-events-none absolute bottom-7 left-1/2 z-20 -translate-x-1/2">
-		<div
-			class="pointer-events-auto rounded-xl border border-neutral-200/90 bg-white/90 text-xs text-neutral-800 shadow-lg backdrop-blur-md dark:border-neutral-800/90 dark:bg-neutral-950/90 dark:text-neutral-200 dark:shadow-2xl {activeTool !==
-			'none'
-				? 'w-[min(94vw,40rem)]'
-				: ''}"
-		>
+	<div
+		class="pointer-events-auto absolute bottom-7 left-1/2 z-20 -translate-x-1/2 rounded-xl border border-neutral-200/90 bg-white/90 text-xs text-neutral-800 shadow-lg backdrop-blur-md dark:border-neutral-800/90 dark:bg-neutral-950/90 dark:text-neutral-200 dark:shadow-2xl {activeTool !==
+		'none'
+			? 'w-[min(94vw,40rem)]'
+			: ''}"
+	>
 			{#if activeTool === 'history'}
 				<div
 					transition:slide={{ duration: 160 }}
@@ -669,7 +734,6 @@ function toggleLayer(key: keyof LayerVisibility) {
 					</div>
 				{/if}
 			</div>
-		</div>
 	</div>
 
 	<MapAttribution {imagery} zClass="z-20" />
