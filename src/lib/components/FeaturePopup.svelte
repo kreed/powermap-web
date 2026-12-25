@@ -46,9 +46,11 @@ export function attachFeatureInspector(
 		const byKey = new Map<string, InspectedFeature>();
 		for (const f of features) {
 			const properties = (f.properties ?? {}) as Record<string, unknown>;
-			const key = properties.osm_id
-				? `${properties.osm_type ?? 'W'}:${properties.osm_id}`
-				: `${f.layer.id}:${properties.kind ?? ''}:${properties.name ?? ''}`;
+			const key = properties._dv_dataset_id
+				? `dv:${properties._dv_dataset_id}:${properties._dv_group ?? properties._dv_name ?? f.layer.id}`
+				: properties.osm_id
+					? `${properties.osm_type ?? 'W'}:${properties.osm_id}`
+					: `${f.layer.id}:${properties.kind ?? ''}:${properties.name ?? ''}`;
 			const existing = byKey.get(key);
 			if (!existing || Object.keys(properties).length > Object.keys(existing.props).length) {
 				byKey.set(key, {
@@ -77,6 +79,11 @@ import {
 	parseCircuitSummaries,
 	unionCircuitBboxes
 } from '#lib/circuits.js';
+import {
+	isDataViewerFeature,
+	type ParsedDataViewerFeature,
+	parseDataViewerFeature
+} from '#lib/data-viewer.js';
 import { parseFeatureGridIds } from '#lib/grids.js';
 import { resolveRefUrl } from '#lib/ref-links.js';
 
@@ -88,6 +95,7 @@ interface Props {
 	onViewCircuits?: (circuits: readonly CircuitSummary[]) => void;
 	onBack?: () => void;
 	onZoomToBbox?: (bbox: CircuitBbox) => void;
+	onFocusFeature?: (feature: InspectedFeature) => void;
 }
 
 let {
@@ -97,7 +105,8 @@ let {
 	onIsolateGrid,
 	onViewCircuits,
 	onBack,
-	onZoomToBbox
+	onZoomToBbox,
+	onFocusFeature
 }: Props = $props();
 
 const allCircuits = $derived(
@@ -305,6 +314,22 @@ function featureRows(p: Record<string, unknown>): FeatureRow[] {
 	return list;
 }
 
+function dataViewerLinks(dv: ParsedDataViewerFeature): FeatureLink[] {
+	const links: FeatureLink[] = [];
+	if (dv.osm) {
+		links.push({
+			label: `OSM #${dv.osm.id}`,
+			href: `https://www.openstreetmap.org/${dv.osm.type}/${dv.osm.id}`,
+			primary: true
+		});
+	}
+	if (dv.url) {
+		const href = websiteUrl(dv.url);
+		if (href) links.push({ label: 'Link', href });
+	}
+	return links;
+}
+
 function featureLinks(p: Record<string, unknown>): FeatureLink[] {
 	const links: FeatureLink[] = [];
 	if (p.osm_id) {
@@ -389,11 +414,15 @@ function featureLinks(p: Record<string, unknown>): FeatureLink[] {
 	<div class="divide-y divide-neutral-200 overflow-y-auto dark:divide-neutral-800">
 		{#each features as feature, i}
 			{const p = $derived(feature.props)}
-			{const title = $derived(featureTitle(p))}
-			{const rows = $derived(featureRows(p))}
-			{const links = $derived(featureLinks(p))}
-			{const gridIds = $derived(parseFeatureGridIds(p))}
-			{const circuitSummaries = $derived(parseCircuitSummaries(p))}
+			{const dv = $derived(parseDataViewerFeature(p))}
+			{const title = $derived(dv ? dv.title : featureTitle(p))}
+			{const subtitle = $derived(
+				dv ? dv.subtitle : p.voltage_pretty ? String(p.voltage_pretty) : undefined
+			)}
+			{const rows = $derived<FeatureRow[]>(dv ? dv.rows : featureRows(p))}
+			{const links = $derived(dv ? dataViewerLinks(dv) : featureLinks(p))}
+			{const gridIds = $derived(dv ? [] : parseFeatureGridIds(p))}
+			{const circuitSummaries = $derived(dv ? [] : parseCircuitSummaries(p))}
 			{const circuitBbox = $derived(p.kind === 'circuit' ? parseCircuitBbox(p.bbox) : null)}
 
 			<section class="p-3.5">
@@ -409,9 +438,16 @@ function featureLinks(p: Record<string, unknown>): FeatureLink[] {
 								<span>Back</span>
 							</button>
 						{/if}
+						{#if dv}
+							<span
+								class="mb-1 inline-block rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-medium text-amber-800 dark:bg-amber-400/15 dark:text-amber-300"
+							>
+								{dv.datasetName}
+							</span>
+						{/if}
 						<h3 class="text-sm font-semibold text-neutral-950 dark:text-white">{title}</h3>
-						{#if p.voltage_pretty}
-							<p class="text-[11px] text-amber-600 dark:text-amber-400">{p.voltage_pretty}</p>
+						{#if subtitle}
+							<p class="text-[11px] text-amber-600 dark:text-amber-400">{subtitle}</p>
 						{/if}
 					</div>
 					{#if features.length === 1 && i === 0}
@@ -422,6 +458,14 @@ function featureLinks(p: Record<string, unknown>): FeatureLink[] {
 							class="shrink-0 rounded-md p-1 text-neutral-500 hover:bg-neutral-100 hover:text-neutral-900 dark:text-neutral-400 dark:hover:bg-neutral-800 dark:hover:text-white"
 						>
 							<X class="h-3.5 w-3.5" />
+						</button>
+					{:else if features.length > 1 && onFocusFeature && isDataViewerFeature(p)}
+						<button
+							type="button"
+							onclick={() => onFocusFeature(feature)}
+							class="shrink-0 rounded-md border border-amber-500/40 bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-medium text-amber-700 hover:bg-amber-500/20 dark:border-amber-400/40 dark:text-amber-300"
+						>
+							Solo
 						</button>
 					{/if}
 				</div>
