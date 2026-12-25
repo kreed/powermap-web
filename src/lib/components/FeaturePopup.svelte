@@ -71,6 +71,7 @@ import {
 	circuitDescription,
 	formatCircuitKm,
 	formatCircuitLengthFull,
+	formatCircuitSubstations,
 	parseCircuitBbox,
 	parseCircuitSubstations,
 	parseCircuitSummaries
@@ -135,6 +136,8 @@ function featureTitle(p: Record<string, unknown>): string {
 	if (p.name) return String(p.name);
 	if (p.kind === 'circuit') {
 		if (p.ref) return String(p.ref);
+		const subs = parseCircuitSubstations(p.substations);
+		if (subs.length > 0) return formatCircuitSubstations(subs);
 		return 'Power circuit';
 	}
 	if (p.compensator) {
@@ -278,7 +281,7 @@ function featureRows(p: Record<string, unknown>): FeatureRow[] {
 	if (substations.length > 0) {
 		list.push({
 			label: substations.length === 1 ? 'Substation' : 'Substations',
-			value: substations.length === 2 ? substations.join(' ↔ ') : substations.join(', ')
+			value: formatCircuitSubstations(substations)
 		});
 	}
 	if (p.start_date) list.push({ label: 'Start date', value: String(p.start_date) });
@@ -371,29 +374,29 @@ function featureLinks(p: Record<string, unknown>): FeatureLink[] {
 						{/if}
 					</div>
 					{#if features.length === 1 && i === 0}
-						<div class="flex shrink-0 items-center gap-0.5">
-							{#if circuitBbox && onZoomToBbox}
-								<button
-									type="button"
-									onclick={() => onZoomToBbox(circuitBbox)}
-									aria-label="Zoom to circuit"
-									title="Zoom to circuit"
-									class="rounded-md p-1 text-neutral-500 hover:bg-neutral-100 hover:text-neutral-900 dark:text-neutral-400 dark:hover:bg-neutral-800 dark:hover:text-white"
-								>
-									<Maximize2 class="h-3.5 w-3.5" />
-								</button>
-							{/if}
-							<button
-								type="button"
-								onclick={onClose}
-								aria-label="Close inspector"
-								class="rounded-md p-1 text-neutral-500 hover:bg-neutral-100 hover:text-neutral-900 dark:text-neutral-400 dark:hover:bg-neutral-800 dark:hover:text-white"
-							>
-								<X class="h-3.5 w-3.5" />
-							</button>
-						</div>
+						<button
+							type="button"
+							onclick={onClose}
+							aria-label="Close inspector"
+							class="shrink-0 rounded-md p-1 text-neutral-500 hover:bg-neutral-100 hover:text-neutral-900 dark:text-neutral-400 dark:hover:bg-neutral-800 dark:hover:text-white"
+						>
+							<X class="h-3.5 w-3.5" />
+						</button>
 					{/if}
 				</div>
+
+				{#if circuitBbox && onZoomToBbox}
+					<div class="mb-2.5">
+						<button
+							type="button"
+							onclick={() => onZoomToBbox(circuitBbox)}
+							class="inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-amber-500/40 bg-amber-500/10 px-2.5 py-1.5 text-[11px] font-medium text-amber-800 transition-colors hover:bg-amber-500/20 dark:border-amber-400/35 dark:bg-amber-400/10 dark:text-amber-300 dark:hover:bg-amber-400/20"
+						>
+							<Maximize2 class="h-3 w-3" />
+							<span>Zoom to extent</span>
+						</button>
+					</div>
+				{/if}
 
 				<dl class="divide-y divide-neutral-200/80 dark:divide-neutral-800/70">
 					{#each rows as row}

@@ -2,6 +2,7 @@ export interface CircuitSummary {
 	id: number;
 	name?: string;
 	ref?: string;
+	subs?: string[];
 	v?: string;
 	mv?: number;
 	km?: number;
@@ -53,6 +54,8 @@ export function parseCircuitSummaries(props: Record<string, unknown>): CircuitSu
 		const summary: CircuitSummary = { id };
 		if (typeof rec.name === 'string' && rec.name.trim()) summary.name = rec.name.trim();
 		if (typeof rec.ref === 'string' && rec.ref.trim()) summary.ref = rec.ref.trim();
+		const subs = parseCircuitSubstations(rec.subs);
+		if (subs.length > 0) summary.subs = subs;
 		if (typeof rec.v === 'string' && rec.v.trim()) summary.v = rec.v.trim();
 		if (typeof rec.mv === 'number' && Number.isFinite(rec.mv)) summary.mv = rec.mv;
 		if (typeof rec.km === 'number' && Number.isFinite(rec.km) && rec.km > 0) summary.km = rec.km;
@@ -79,7 +82,11 @@ export function parseCircuitSubstations(raw: unknown): string[] {
 		.map((s) => s.trim());
 }
 
-/** Compact one-line description combining name/ref (if present) and voltage. */
+export function formatCircuitSubstations(subs: readonly string[]): string {
+	return subs.length === 2 ? subs.join(' ↔ ') : subs.join(', ');
+}
+
+/** Compact one-line description combining name/ref (or endpoint substations) and voltage. */
 export function circuitDescription(c: CircuitSummary): string {
 	let label = '';
 	if (c.name && c.ref) {
@@ -88,6 +95,8 @@ export function circuitDescription(c: CircuitSummary): string {
 		label = c.name;
 	} else if (c.ref) {
 		label = c.ref;
+	} else if (c.subs && c.subs.length > 0) {
+		label = formatCircuitSubstations(c.subs);
 	}
 
 	if (label && c.v) {
@@ -116,6 +125,7 @@ export function summaryToCircuitProps(c: CircuitSummary): Record<string, unknown
 	};
 	if (c.name) props.name = c.name;
 	if (c.ref) props.ref = c.ref;
+	if (c.subs && c.subs.length > 0) props.substations = JSON.stringify(c.subs);
 	if (c.v) props.voltage_pretty = c.v;
 	if (c.mv !== undefined) props.max_voltage = c.mv;
 	if (c.km !== undefined) props.length_km = c.km;
