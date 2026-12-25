@@ -19,16 +19,6 @@ export const HISTORY_MIN_TS = 1_325_376_000;
 
 export const HISTORY_SOURCE_ID = 'power-history';
 export const HISTORY_LAYER_PREFIX = 'history_';
-export const CIRCUIT_SOURCE_ID = 'power-circuits';
-
-export const CIRCUIT_HIGHLIGHT_LAYER_IDS = [
-	'circuit_highlight_substation_fill',
-	'circuit_highlight_substation_outline',
-	'circuit_highlight_line_casing',
-	'circuit_highlight_line',
-	'circuit_highlight_substation_point',
-	'circuit_highlight_substation_label'
-] as const;
 
 export interface LayerVisibility {
 	lines: boolean;
@@ -1399,184 +1389,8 @@ export function updatePowerLayerVisibility(
 	}
 }
 
-export function updatePowerGridHighlight(
-	map: MapLibreMap,
-	gridFilter: GridFilter | null,
-	isDarkBg: boolean
-): void {
-	const lineOpacity = lineOpacityPaint(gridFilter);
-	if (map.getLayer('line_substation_casing')) {
-		map.setPaintProperty('line_substation_casing', 'line-opacity', lineOpacity);
-	}
-	for (const layer of POWER_LINE_LAYERS) {
-		if (!map.getLayer(layer.id)) continue;
-		map.setPaintProperty(layer.id, 'line-color', lineColorPaint(layer, gridFilter, isDarkBg));
-		map.setPaintProperty(layer.id, 'line-opacity', lineOpacity);
-	}
-
-	const setOpacity = (
-		layerId: string,
-		prop:
-			| 'line-opacity'
-			| 'fill-opacity'
-			| 'circle-opacity'
-			| 'circle-stroke-opacity'
-			| 'icon-opacity'
-			| 'text-opacity',
-		base: ExpressionSpecification | number,
-		dimmed = 0.15
-	) => {
-		if (map.getLayer(layerId)) {
-			map.setPaintProperty(layerId, prop, gridOpacityPaint(base, gridFilter, dimmed));
-		}
-	};
-
-	setOpacity('line_construction', 'line-opacity', 0.8);
-	setOpacity('line_label', 'text-opacity', 1);
-	setOpacity('substation_fill', 'fill-opacity', SUBSTATION_FILL_BASE_OPACITY, 0.05);
-	setOpacity('substation_outline', 'line-opacity', SUBSTATION_OUTLINE_BASE_OPACITY);
-	setOpacity('substation_point', 'circle-opacity', STATUS_ICON_BASE_OPACITY);
-	setOpacity('substation_point', 'circle-stroke-opacity', STATUS_ICON_BASE_OPACITY);
-	setOpacity('substation_label', 'text-opacity', STATUS_TEXT_BASE_OPACITY);
-	setOpacity('substation_label_outline', 'text-opacity', STATUS_TEXT_BASE_OPACITY);
-	setOpacity('plant_outline', 'line-opacity', PLANT_OUTLINE_BASE_OPACITY);
-	setOpacity('plant_label', 'icon-opacity', STATUS_ICON_BASE_OPACITY);
-	setOpacity('plant_label', 'text-opacity', STATUS_TEXT_BASE_OPACITY);
-	setOpacity('plant_label_minor', 'icon-opacity', STATUS_ICON_BASE_OPACITY);
-	setOpacity('plant_label_minor', 'text-opacity', STATUS_TEXT_BASE_OPACITY);
-	setOpacity('generator_label', 'icon-opacity', STATUS_ICON_BASE_OPACITY);
-	setOpacity('generator_label', 'text-opacity', STATUS_TEXT_BASE_OPACITY);
-}
-
-export function buildCircuitHighlightLayers(
-	isDarkBg: boolean,
-	circuitId: number | null
-): LayerSpecification[] {
-	const vis: 'visible' | 'none' = circuitId === null ? 'none' : 'visible';
-	const lineFilter: FilterSpecification = ['==', ['get', 'osm_id'], circuitId ?? -1];
-	const subFilter: FilterSpecification = ['==', ['get', 'circuit_id'], circuitId ?? -1];
-	const halo = isDarkBg ? '#09090b' : '#ffffff';
-	const labelColor = isDarkBg ? '#f3f4f6' : '#18181b';
-	const lineColor = voltageColorExpression(
-		'max_voltage',
-		isDarkBg,
-		'is_dc'
-	) as ExpressionSpecification;
-	const subColor = voltageColorExpression('max_voltage', isDarkBg, [
-		'is_hvdc',
-		'is_dc'
-	]) as ExpressionSpecification;
-	const subPtColor = voltageColorExpression('sub_max_voltage', isDarkBg, [
-		'sub_is_hvdc',
-		'sub_is_dc'
-	]) as ExpressionSpecification;
-
-	return [
-		{
-			id: 'circuit_highlight_substation_fill',
-			type: 'fill',
-			source: CIRCUIT_SOURCE_ID,
-			'source-layer': 'circuit-substation-polygon',
-			minzoom: 11,
-			filter: subFilter,
-			layout: { visibility: vis },
-			paint: {
-				'fill-color': subColor,
-				'fill-opacity': 0.35
-			}
-		},
-		{
-			id: 'circuit_highlight_substation_outline',
-			type: 'line',
-			source: CIRCUIT_SOURCE_ID,
-			'source-layer': 'circuit-substation-polygon',
-			minzoom: 11,
-			filter: subFilter,
-			layout: { visibility: vis },
-			paint: {
-				'line-color': subColor,
-				'line-width': ['interpolate', ['linear'], ['zoom'], 11, 2, 15, 3],
-				'line-opacity': 0.95
-			}
-		},
-		{
-			id: 'circuit_highlight_line_casing',
-			type: 'line',
-			source: CIRCUIT_SOURCE_ID,
-			'source-layer': 'circuit-line',
-			minzoom: 0,
-			filter: lineFilter,
-			layout: {
-				'line-join': 'round',
-				'line-cap': 'round',
-				visibility: vis
-			},
-			paint: {
-				'line-color': halo,
-				'line-width': ['interpolate', ['exponential', 1.5], ['zoom'], 2, 4.5, 8, 6.2, 14, 9.0],
-				'line-opacity': 0.85
-			}
-		},
-		{
-			id: 'circuit_highlight_line',
-			type: 'line',
-			source: CIRCUIT_SOURCE_ID,
-			'source-layer': 'circuit-line',
-			minzoom: 0,
-			filter: lineFilter,
-			layout: {
-				'line-join': 'round',
-				'line-cap': 'round',
-				visibility: vis
-			},
-			paint: {
-				'line-color': lineColor,
-				'line-width': ['interpolate', ['exponential', 1.5], ['zoom'], 2, 2.2, 8, 3.2, 14, 5.0],
-				'line-opacity': 1
-			}
-		},
-		{
-			id: 'circuit_highlight_substation_point',
-			type: 'circle',
-			source: CIRCUIT_SOURCE_ID,
-			'source-layer': 'circuit-substation-point',
-			minzoom: 5,
-			maxzoom: 14,
-			filter: subFilter,
-			layout: { visibility: vis },
-			paint: {
-				'circle-color': subPtColor,
-				'circle-stroke-color': halo,
-				'circle-stroke-width': ['interpolate', ['linear'], ['zoom'], 5, 1.2, 12, 2.5],
-				'circle-radius': ['interpolate', ['linear'], ['zoom'], 5, 3.5, 12, 7],
-				'circle-opacity': 1,
-				'circle-stroke-opacity': 1
-			}
-		},
-		{
-			id: 'circuit_highlight_substation_label',
-			type: 'symbol',
-			source: CIRCUIT_SOURCE_ID,
-			'source-layer': 'circuit-substation-point',
-			minzoom: 7,
-			filter: subFilter,
-			layout: {
-				visibility: vis,
-				'text-size': ['interpolate', ['linear'], ['zoom'], 7, 10, 14, 13],
-				'text-offset': [0, 1.3],
-				'text-anchor': 'top',
-				'text-max-width': 10,
-				'text-field': ['coalesce', ['get', 'sub_name'], ''],
-				'text-allow-overlap': true
-			},
-			paint: {
-				'text-color': labelColor,
-				'text-halo-color': halo,
-				'text-halo-width': 1.8,
-				'text-opacity': 1
-			}
-		}
-	];
+function circuitMatchExpression(circuitId: number): ExpressionSpecification {
+	return ['all', ['has', 'circuit_ids'], ['in', `;${circuitId};`, ['get', 'circuit_ids']]];
 }
 
 function setLayerPaintIfPresent(
@@ -1596,67 +1410,153 @@ function setLayerPaintIfPresent(
 	}
 }
 
-export function updatePowerCircuitFade(
+export function updatePowerGridHighlight(
 	map: MapLibreMap,
-	dimAll: boolean,
 	gridFilter: GridFilter | null,
-	isDarkBg: boolean
+	isDarkBg: boolean,
+	circuitId: number | null = null
 ): void {
-	if (!dimAll) {
-		updatePowerGridHighlight(map, gridFilter, isDarkBg);
-		const iconOp = gridOpacityPaint(STATUS_ICON_BASE_OPACITY, gridFilter, 0.15);
-		const textOp = gridOpacityPaint(STATUS_TEXT_BASE_OPACITY, gridFilter, 0.15);
-		setLayerPaintIfPresent(map, 'switchgear_fill', 'fill-opacity', SWITCHGEAR_FILL_BASE_OPACITY);
+	if (circuitId !== null) {
+		const match = circuitMatchExpression(circuitId);
+		const baseLineOpacity: ExpressionSpecification = [
+			'case',
+			['==', ['get', 'disused'], true],
+			0.45,
+			0.95
+		];
+		const matchedLineOpacity: ExpressionSpecification = ['case', match, baseLineOpacity, 0.15];
+		const matchOpacity = (
+			base: ExpressionSpecification | number,
+			dimmed = 0.15
+		): ExpressionSpecification => ['case', match, base, dimmed] as ExpressionSpecification;
+
+		setLayerPaintIfPresent(map, 'line_substation_casing', 'line-opacity', matchedLineOpacity);
+		for (const layer of POWER_LINE_LAYERS) {
+			if (!map.getLayer(layer.id)) continue;
+			const baseColor = lineColorPaint(layer, null, isDarkBg);
+			map.setPaintProperty(layer.id, 'line-color', ['case', match, baseColor, '#4b5563']);
+			map.setPaintProperty(layer.id, 'line-opacity', matchedLineOpacity);
+		}
+
+		setLayerPaintIfPresent(map, 'line_construction', 'line-opacity', matchOpacity(0.8));
+		setLayerPaintIfPresent(map, 'line_label', 'text-opacity', matchOpacity(1, 0.12));
 		setLayerPaintIfPresent(
 			map,
-			'switchgear_outline',
-			'line-opacity',
-			SUBSTATION_OUTLINE_BASE_OPACITY
+			'substation_fill',
+			'fill-opacity',
+			matchOpacity(SUBSTATION_FILL_BASE_OPACITY, 0.05)
 		);
-		setLayerPaintIfPresent(map, 'generator_polygon', 'fill-opacity', 0.25);
-		setLayerPaintIfPresent(map, 'line_portal_casing', 'line-opacity', iconOp);
-		setLayerPaintIfPresent(map, 'line_portal', 'line-opacity', iconOp);
-		setLayerPaintIfPresent(map, 'portal_post', 'circle-opacity', iconOp);
-		setLayerPaintIfPresent(map, 'portal_post', 'circle-stroke-opacity', iconOp);
-		setLayerPaintIfPresent(map, 'equipment_label', 'text-opacity', textOp);
-		setLayerPaintIfPresent(map, 'support_symbols', 'icon-opacity', iconOp);
-		setLayerPaintIfPresent(map, 'equipment_symbols', 'icon-opacity', iconOp);
-		setLayerPaintIfPresent(map, 'converter_symbol', 'icon-opacity', iconOp);
+		setLayerPaintIfPresent(
+			map,
+			'substation_outline',
+			'line-opacity',
+			matchOpacity(SUBSTATION_OUTLINE_BASE_OPACITY)
+		);
+		setLayerPaintIfPresent(
+			map,
+			'substation_point',
+			'circle-opacity',
+			matchOpacity(STATUS_ICON_BASE_OPACITY)
+		);
+		setLayerPaintIfPresent(
+			map,
+			'substation_point',
+			'circle-stroke-opacity',
+			matchOpacity(STATUS_ICON_BASE_OPACITY)
+		);
+		setLayerPaintIfPresent(
+			map,
+			'substation_label',
+			'text-opacity',
+			matchOpacity(STATUS_TEXT_BASE_OPACITY)
+		);
+		setLayerPaintIfPresent(
+			map,
+			'substation_label_outline',
+			'text-opacity',
+			matchOpacity(STATUS_TEXT_BASE_OPACITY)
+		);
+
+		const dim = 0.15;
+		const dimFill = 0.05;
+		setLayerPaintIfPresent(map, 'switchgear_fill', 'fill-opacity', dimFill);
+		setLayerPaintIfPresent(map, 'switchgear_outline', 'line-opacity', dim);
+		setLayerPaintIfPresent(map, 'generator_polygon', 'fill-opacity', dimFill);
+		setLayerPaintIfPresent(map, 'plant_outline', 'line-opacity', dim);
+		setLayerPaintIfPresent(map, 'line_portal_casing', 'line-opacity', dim);
+		setLayerPaintIfPresent(map, 'line_portal', 'line-opacity', dim);
+		setLayerPaintIfPresent(map, 'portal_post', 'circle-opacity', dim);
+		setLayerPaintIfPresent(map, 'portal_post', 'circle-stroke-opacity', dim);
+		setLayerPaintIfPresent(map, 'equipment_label', 'text-opacity', dim);
+		setLayerPaintIfPresent(map, 'support_symbols', 'icon-opacity', dim);
+		setLayerPaintIfPresent(map, 'equipment_symbols', 'icon-opacity', dim);
+		setLayerPaintIfPresent(map, 'converter_symbol', 'icon-opacity', dim);
+		setLayerPaintIfPresent(map, 'plant_label', 'icon-opacity', dim);
+		setLayerPaintIfPresent(map, 'plant_label', 'text-opacity', dim);
+		setLayerPaintIfPresent(map, 'plant_label_minor', 'icon-opacity', dim);
+		setLayerPaintIfPresent(map, 'plant_label_minor', 'text-opacity', dim);
+		setLayerPaintIfPresent(map, 'generator_label', 'icon-opacity', dim);
+		setLayerPaintIfPresent(map, 'generator_label', 'text-opacity', dim);
 		return;
 	}
 
-	const dim = 0.15;
-	const dimFill = 0.05;
-	setLayerPaintIfPresent(map, 'line_substation_casing', 'line-opacity', dim);
+	const lineOpacity = lineOpacityPaint(gridFilter);
+	setLayerPaintIfPresent(map, 'line_substation_casing', 'line-opacity', lineOpacity);
 	for (const layer of POWER_LINE_LAYERS) {
-		setLayerPaintIfPresent(map, layer.id, 'line-opacity', dim);
+		if (!map.getLayer(layer.id)) continue;
+		map.setPaintProperty(layer.id, 'line-color', lineColorPaint(layer, gridFilter, isDarkBg));
+		map.setPaintProperty(layer.id, 'line-opacity', lineOpacity);
 	}
-	setLayerPaintIfPresent(map, 'line_construction', 'line-opacity', dim);
-	setLayerPaintIfPresent(map, 'line_label', 'text-opacity', 0.12);
-	setLayerPaintIfPresent(map, 'substation_fill', 'fill-opacity', dimFill);
-	setLayerPaintIfPresent(map, 'switchgear_fill', 'fill-opacity', dimFill);
-	setLayerPaintIfPresent(map, 'generator_polygon', 'fill-opacity', dimFill);
-	setLayerPaintIfPresent(map, 'substation_outline', 'line-opacity', dim);
-	setLayerPaintIfPresent(map, 'switchgear_outline', 'line-opacity', dim);
-	setLayerPaintIfPresent(map, 'plant_outline', 'line-opacity', dim);
-	setLayerPaintIfPresent(map, 'line_portal_casing', 'line-opacity', dim);
-	setLayerPaintIfPresent(map, 'line_portal', 'line-opacity', dim);
-	setLayerPaintIfPresent(map, 'portal_post', 'circle-opacity', dim);
-	setLayerPaintIfPresent(map, 'portal_post', 'circle-stroke-opacity', dim);
-	setLayerPaintIfPresent(map, 'substation_point', 'circle-opacity', dim);
-	setLayerPaintIfPresent(map, 'substation_point', 'circle-stroke-opacity', dim);
-	setLayerPaintIfPresent(map, 'substation_label', 'text-opacity', dim);
-	setLayerPaintIfPresent(map, 'substation_label_outline', 'text-opacity', dim);
-	setLayerPaintIfPresent(map, 'equipment_label', 'text-opacity', dim);
-	setLayerPaintIfPresent(map, 'support_symbols', 'icon-opacity', dim);
-	setLayerPaintIfPresent(map, 'equipment_symbols', 'icon-opacity', dim);
-	setLayerPaintIfPresent(map, 'converter_symbol', 'icon-opacity', dim);
-	setLayerPaintIfPresent(map, 'plant_label', 'icon-opacity', dim);
-	setLayerPaintIfPresent(map, 'plant_label', 'text-opacity', dim);
-	setLayerPaintIfPresent(map, 'plant_label_minor', 'icon-opacity', dim);
-	setLayerPaintIfPresent(map, 'plant_label_minor', 'text-opacity', dim);
-	setLayerPaintIfPresent(map, 'generator_label', 'icon-opacity', dim);
-	setLayerPaintIfPresent(map, 'generator_label', 'text-opacity', dim);
+
+	const setOpacity = (
+		layerId: string,
+		prop:
+			| 'line-opacity'
+			| 'fill-opacity'
+			| 'circle-opacity'
+			| 'circle-stroke-opacity'
+			| 'icon-opacity'
+			| 'text-opacity',
+		base: ExpressionSpecification | number,
+		dimmed = 0.15
+	) => {
+		setLayerPaintIfPresent(map, layerId, prop, gridOpacityPaint(base, gridFilter, dimmed));
+	};
+
+	setOpacity('line_construction', 'line-opacity', 0.8);
+	setOpacity('line_label', 'text-opacity', 1);
+	setOpacity('substation_fill', 'fill-opacity', SUBSTATION_FILL_BASE_OPACITY, 0.05);
+	setOpacity('substation_outline', 'line-opacity', SUBSTATION_OUTLINE_BASE_OPACITY);
+	setOpacity('substation_point', 'circle-opacity', STATUS_ICON_BASE_OPACITY);
+	setOpacity('substation_point', 'circle-stroke-opacity', STATUS_ICON_BASE_OPACITY);
+	setOpacity('substation_label', 'text-opacity', STATUS_TEXT_BASE_OPACITY);
+	setOpacity('substation_label_outline', 'text-opacity', STATUS_TEXT_BASE_OPACITY);
+	setOpacity('plant_outline', 'line-opacity', PLANT_OUTLINE_BASE_OPACITY);
+	setOpacity('plant_label', 'icon-opacity', STATUS_ICON_BASE_OPACITY);
+	setOpacity('plant_label', 'text-opacity', STATUS_TEXT_BASE_OPACITY);
+	setOpacity('plant_label_minor', 'icon-opacity', STATUS_ICON_BASE_OPACITY);
+	setOpacity('plant_label_minor', 'text-opacity', STATUS_TEXT_BASE_OPACITY);
+	setOpacity('generator_label', 'icon-opacity', STATUS_ICON_BASE_OPACITY);
+	setOpacity('generator_label', 'text-opacity', STATUS_TEXT_BASE_OPACITY);
+
+	const iconOp = gridOpacityPaint(STATUS_ICON_BASE_OPACITY, gridFilter, 0.15);
+	const textOp = gridOpacityPaint(STATUS_TEXT_BASE_OPACITY, gridFilter, 0.15);
+	setLayerPaintIfPresent(map, 'switchgear_fill', 'fill-opacity', SWITCHGEAR_FILL_BASE_OPACITY);
+	setLayerPaintIfPresent(
+		map,
+		'switchgear_outline',
+		'line-opacity',
+		SUBSTATION_OUTLINE_BASE_OPACITY
+	);
+	setLayerPaintIfPresent(map, 'generator_polygon', 'fill-opacity', 0.25);
+	setLayerPaintIfPresent(map, 'line_portal_casing', 'line-opacity', iconOp);
+	setLayerPaintIfPresent(map, 'line_portal', 'line-opacity', iconOp);
+	setLayerPaintIfPresent(map, 'portal_post', 'circle-opacity', iconOp);
+	setLayerPaintIfPresent(map, 'portal_post', 'circle-stroke-opacity', iconOp);
+	setLayerPaintIfPresent(map, 'equipment_label', 'text-opacity', textOp);
+	setLayerPaintIfPresent(map, 'support_symbols', 'icon-opacity', iconOp);
+	setLayerPaintIfPresent(map, 'equipment_symbols', 'icon-opacity', iconOp);
+	setLayerPaintIfPresent(map, 'converter_symbol', 'icon-opacity', iconOp);
 }
 
 export function updatePowerTimeFilter(

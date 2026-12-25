@@ -1,15 +1,28 @@
+export type CircuitBbox = [number, number, number, number];
+
 export interface CircuitSummary {
 	id: number;
 	name?: string;
 	ref?: string;
-	subs?: string[];
+	refs?: Record<string, string>;
 	v?: string;
 	mv?: number;
+	freq?: string;
+	dc?: boolean;
+	cables?: string;
+	op?: string;
+	op_wd?: string;
+	start?: string;
+	open?: boolean;
+	const?: boolean;
+	disused?: boolean;
 	km?: number;
-	bbox?: [number, number, number, number];
+	subs?: string[];
+	wd?: string;
+	wp?: string;
+	web?: string;
+	bbox?: CircuitBbox;
 }
-
-export type CircuitBbox = [number, number, number, number];
 
 function isBbox(raw: unknown): raw is CircuitBbox {
 	return (
@@ -32,6 +45,36 @@ export function parseCircuitBbox(raw: unknown): CircuitBbox | null {
 	return null;
 }
 
+export function parseCircuitSubstations(raw: unknown): string[] {
+	if (!raw) return [];
+	let parsed: unknown = raw;
+	if (typeof raw === 'string') {
+		try {
+			parsed = JSON.parse(raw);
+		} catch {
+			return [];
+		}
+	}
+	if (!Array.isArray(parsed)) return [];
+	return parsed
+		.filter((s): s is string => typeof s === 'string' && s.trim().length > 0)
+		.map((s) => s.trim());
+}
+
+function trimString(raw: unknown): string | undefined {
+	if (typeof raw !== 'string') return undefined;
+	const t = raw.trim();
+	return t ? t : undefined;
+}
+
+function parseRefsObj(raw: unknown): Record<string, string> | undefined {
+	if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+	const entries = Object.entries(raw as Record<string, unknown>)
+		.filter(([, v]) => v !== null && v !== undefined && String(v).trim() !== '')
+		.map(([k, v]) => [k, String(v).trim()] as const);
+	return entries.length > 0 ? Object.fromEntries(entries) : undefined;
+}
+
 export function parseCircuitSummaries(props: Record<string, unknown>): CircuitSummary[] {
 	const raw = props.circuit_rels;
 	if (!raw) return [];
@@ -52,34 +95,43 @@ export function parseCircuitSummaries(props: Record<string, unknown>): CircuitSu
 		const id = Number(rec.id);
 		if (!Number.isFinite(id) || id <= 0) continue;
 		const summary: CircuitSummary = { id };
-		if (typeof rec.name === 'string' && rec.name.trim()) summary.name = rec.name.trim();
-		if (typeof rec.ref === 'string' && rec.ref.trim()) summary.ref = rec.ref.trim();
+		const name = trimString(rec.name);
+		if (name) summary.name = name;
+		const ref = trimString(rec.ref);
+		if (ref) summary.ref = ref;
+		const refs = parseRefsObj(rec.refs);
+		if (refs) summary.refs = refs;
+		const v = trimString(rec.v);
+		if (v) summary.v = v;
+		if (typeof rec.mv === 'number' && Number.isFinite(rec.mv)) summary.mv = rec.mv;
+		const freq = trimString(rec.freq);
+		if (freq) summary.freq = freq;
+		if (rec.dc === true) summary.dc = true;
+		const cables = trimString(rec.cables);
+		if (cables) summary.cables = cables;
+		const op = trimString(rec.op);
+		if (op) summary.op = op;
+		const opWd = trimString(rec.op_wd);
+		if (opWd) summary.op_wd = opWd;
+		const start = trimString(rec.start);
+		if (start) summary.start = start;
+		if (rec.open === true) summary.open = true;
+		if (rec.const === true) summary.const = true;
+		if (rec.disused === true) summary.disused = true;
+		if (typeof rec.km === 'number' && Number.isFinite(rec.km) && rec.km > 0) summary.km = rec.km;
 		const subs = parseCircuitSubstations(rec.subs);
 		if (subs.length > 0) summary.subs = subs;
-		if (typeof rec.v === 'string' && rec.v.trim()) summary.v = rec.v.trim();
-		if (typeof rec.mv === 'number' && Number.isFinite(rec.mv)) summary.mv = rec.mv;
-		if (typeof rec.km === 'number' && Number.isFinite(rec.km) && rec.km > 0) summary.km = rec.km;
+		const wd = trimString(rec.wd);
+		if (wd) summary.wd = wd;
+		const wp = trimString(rec.wp);
+		if (wp) summary.wp = wp;
+		const web = trimString(rec.web);
+		if (web) summary.web = web;
 		const bbox = parseCircuitBbox(rec.bbox);
 		if (bbox) summary.bbox = bbox;
 		out.push(summary);
 	}
 	return out;
-}
-
-export function parseCircuitSubstations(raw: unknown): string[] {
-	if (!raw) return [];
-	let parsed: unknown = raw;
-	if (typeof raw === 'string') {
-		try {
-			parsed = JSON.parse(raw);
-		} catch {
-			return [];
-		}
-	}
-	if (!Array.isArray(parsed)) return [];
-	return parsed
-		.filter((s): s is string => typeof s === 'string' && s.trim().length > 0)
-		.map((s) => s.trim());
 }
 
 export function formatCircuitSubstations(subs: readonly string[]): string {
@@ -116,7 +168,7 @@ export function formatCircuitLengthFull(km: number): string {
 	return `${km.toFixed(1)} km (${mi.toFixed(1)} mi)`;
 }
 
-/** Seed feature properties for immediate circuit popup opening before `/tiles/circuits` hydrates. */
+/** Convert a circuit entry from `circuit_rels` into full `FeaturePopup` properties. */
 export function summaryToCircuitProps(c: CircuitSummary): Record<string, unknown> {
 	const props: Record<string, unknown> = {
 		osm_type: 'R',
@@ -125,10 +177,23 @@ export function summaryToCircuitProps(c: CircuitSummary): Record<string, unknown
 	};
 	if (c.name) props.name = c.name;
 	if (c.ref) props.ref = c.ref;
-	if (c.subs && c.subs.length > 0) props.substations = JSON.stringify(c.subs);
+	if (c.refs) props.refs = c.refs;
 	if (c.v) props.voltage_pretty = c.v;
 	if (c.mv !== undefined) props.max_voltage = c.mv;
+	if (c.freq) props.frequency = c.freq;
+	if (c.dc) props.is_dc = true;
+	if (c.cables) props.cables = c.cables;
+	if (c.op) props.operator = c.op;
+	if (c.op_wd) props.operator_wikidata = c.op_wd;
+	if (c.start) props.start_date = c.start;
+	if (c.open) props.normally_open = true;
+	if (c.const) props.construction = true;
+	if (c.disused) props.disused = true;
 	if (c.km !== undefined) props.length_km = c.km;
+	if (c.subs && c.subs.length > 0) props.substations = JSON.stringify(c.subs);
+	if (c.wd) props.wikidata = c.wd;
+	if (c.wp) props.wikipedia = c.wp;
+	if (c.web) props.website = c.web;
 	if (c.bbox) props.bbox = JSON.stringify(c.bbox);
 	return props;
 }

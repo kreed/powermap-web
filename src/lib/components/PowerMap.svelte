@@ -40,13 +40,10 @@ import {
 	attachMapOverlays,
 	createFilterScheduler,
 	createModeHandoff,
-	HISTORY_CLICKABLE_LAYER_IDS,
-	queryCircuitFeatureProps,
-	syncCircuitOverlay
+	HISTORY_CLICKABLE_LAYER_IDS
 } from '#lib/map-overlays.js';
 import { type BasemapId, getBasemapStyle, type ImageryMode } from '#lib/style/basemaps.js';
 import {
-	CIRCUIT_SOURCE_ID,
 	CLICKABLE_LAYER_IDS,
 	HISTORY_MIN_TS,
 	HISTORY_SOURCE_ID,
@@ -151,12 +148,7 @@ function createPaneRuntime() {
 		syncGridHighlight(filter: GridFilter, dark: boolean, circuitId: number | null) {
 			void styleVersion;
 			if (!map || !styleLoaded || !map.getSource('power')) return;
-			if (circuitId !== null) {
-				syncCircuitOverlay(map, circuitId, filter, dark);
-			} else {
-				syncCircuitOverlay(map, null, filter, dark);
-				updatePowerGridHighlight(map, filter, dark);
-			}
+			updatePowerGridHighlight(map, filter, dark, circuitId);
 		},
 		syncTimeFilter(ts: number | null) {
 			void styleVersion;
@@ -227,24 +219,6 @@ function wirePaneInspector(
 	);
 }
 
-function hydrateSelectedCircuit(map: maplibregl.Map | undefined) {
-	if (!map || selectedCircuitId === null || selectedFeatures.length !== 1) return;
-	const full = queryCircuitFeatureProps(map, selectedCircuitId);
-	if (!full) return;
-	const current = selectedFeatures[0];
-	if (Number(current.props.osm_id) !== selectedCircuitId || current.props.kind !== 'circuit') {
-		return;
-	}
-	const changed = Object.entries(full).some(([k, v]) => current.props[k] !== v);
-	if (!changed) return;
-	selectedFeatures = [
-		{
-			lngLat: current.lngLat,
-			props: { ...current.props, ...full }
-		}
-	];
-}
-
 function handleViewCircuit(circuit: CircuitSummary) {
 	if (selectedCircuitId === null && selectedFeatures.length > 0) {
 		circuitReturnFeatures = selectedFeatures;
@@ -252,9 +226,6 @@ function handleViewCircuit(circuit: CircuitSummary) {
 	const lngLat = selectedFeatures[0]?.lngLat ?? [0, 0];
 	selectedCircuitId = circuit.id;
 	selectedFeatures = [{ props: summaryToCircuitProps(circuit), lngLat }];
-	const targetMap =
-		splitView && selectedPane === 'left' ? comparePane.map : mainPane.map;
-	hydrateSelectedCircuit(targetMap);
 }
 
 function handleBackFromCircuit() {
@@ -408,11 +379,7 @@ onMount(() => {
 		hash: false,
 		attributionControl: false,
 		transformRequest: (url, resourceType) => {
-			if (
-				reloadFresh &&
-				resourceType === 'Tile' &&
-				(url.includes('/tiles/power/') || url.includes('/tiles/circuits/'))
-			) {
+			if (reloadFresh && resourceType === 'Tile' && url.includes('/tiles/power/')) {
 				return { url, cache: 'reload' };
 			}
 			return undefined;
@@ -448,8 +415,6 @@ onMount(() => {
 	const onSourceData = (e: maplibregl.MapSourceDataEvent) => {
 		if (e.sourceId === 'power' && e.isSourceLoaded) {
 			scheduleViewportGridRefresh();
-		} else if (e.sourceId === CIRCUIT_SOURCE_ID && e.isSourceLoaded) {
-			hydrateSelectedCircuit(map);
 		}
 	};
 	map.on('moveend', onMoveEnd);
@@ -504,13 +469,6 @@ $effect(() => {
 		comparePane.bumpStyleVersion();
 	});
 
-	const onLeftSourceData = (e: maplibregl.MapSourceDataEvent) => {
-		if (e.sourceId === CIRCUIT_SOURCE_ID && e.isSourceLoaded) {
-			hydrateSelectedCircuit(leftMap);
-		}
-	};
-	leftMap.on('sourcedata', onLeftSourceData);
-
 	wirePaneInspector(
 		leftMap,
 		() => compareIsLive,
@@ -536,7 +494,6 @@ $effect(() => {
 	leftMap.on('move', syncLeftToMain);
 
 	return () => {
-		leftMap.off('sourcedata', onLeftSourceData);
 		main.off('move', syncMainToLeft);
 		leftMap.off('move', syncLeftToMain);
 		comparePane.teardown();
