@@ -50,7 +50,6 @@ import {
 	type LayerVisibility,
 	updatePowerGridHighlight
 } from '#lib/style/power-layers.js';
-import CircuitHighlightBar from './CircuitHighlightBar.svelte';
 import FeaturePopup, {
 	attachFeatureInspector,
 	type InspectedFeature
@@ -97,14 +96,13 @@ let visibility = $state<LayerVisibility>({
 });
 let selectedFeatures = $state<InspectedFeature[]>([]);
 let selectedPane = $state<'left' | 'right'>('left');
-let activeCircuits = $state<CircuitSummary[]>([]);
 let circuitReturnFeatures = $state<InspectedFeature[] | null>(null);
 
-const activeCircuitIds = $derived(activeCircuits.map((c) => c.id));
-const inspectedCircuitId = $derived<number | null>(
-	selectedFeatures.length === 1 && selectedFeatures[0].props.kind === 'circuit'
-		? Number(selectedFeatures[0].props.osm_id) || null
-		: null
+const activeCircuitIds = $derived(
+	selectedFeatures
+		.filter((f) => f.props.kind === 'circuit')
+		.map((f) => Number(f.props.osm_id))
+		.filter((id) => Number.isFinite(id) && id > 0)
 );
 
 let wrapperEl: HTMLDivElement | undefined;
@@ -226,61 +224,13 @@ function wirePaneInspector(
 	);
 }
 
-function addCircuitsToActive(circuits: readonly CircuitSummary[]) {
-	const existing = new Set(activeCircuits.map((c) => c.id));
-	const additions = circuits.filter((c) => !existing.has(c.id));
-	if (additions.length > 0) {
-		activeCircuits = [...activeCircuits, ...additions];
-	}
-}
-
-function handleToggleCircuit(circuit: CircuitSummary) {
-	if (activeCircuits.some((c) => c.id === circuit.id)) {
-		handleRemoveCircuit(circuit.id);
-	} else {
-		activeCircuits = [...activeCircuits, circuit];
-	}
-}
-
-function handleToggleAllCircuits(circuits: readonly CircuitSummary[]) {
-	const allPresent = circuits.every((c) => activeCircuits.some((a) => a.id === c.id));
-	if (allPresent) {
-		const removeIds = new Set(circuits.map((c) => c.id));
-		activeCircuits = activeCircuits.filter((c) => !removeIds.has(c.id));
-		if (inspectedCircuitId !== null && removeIds.has(inspectedCircuitId)) {
-			selectedFeatures = [];
-			circuitReturnFeatures = null;
-		}
-	} else {
-		addCircuitsToActive(circuits);
-	}
-}
-
-function handleViewCircuit(circuit: CircuitSummary) {
-	if (inspectedCircuitId === null && selectedFeatures.length > 0) {
+function handleViewCircuits(circuits: readonly CircuitSummary[]) {
+	if (circuits.length === 0) return;
+	if (activeCircuitIds.length === 0 && selectedFeatures.length > 0) {
 		circuitReturnFeatures = selectedFeatures;
 	}
 	const lngLat = selectedFeatures[0]?.lngLat ?? [0, 0];
-	addCircuitsToActive([circuit]);
-	selectedFeatures = [{ props: summaryToCircuitProps(circuit), lngLat }];
-}
-
-function handleRemoveCircuit(circuitId: number) {
-	activeCircuits = activeCircuits.filter((c) => c.id !== circuitId);
-	if (inspectedCircuitId === circuitId) {
-		const prev = circuitReturnFeatures;
-		circuitReturnFeatures = null;
-		selectedFeatures = prev ?? [];
-	}
-}
-
-function handleClearCircuits() {
-	const wasCircuit = inspectedCircuitId !== null;
-	activeCircuits = [];
-	if (wasCircuit) {
-		circuitReturnFeatures = null;
-		selectedFeatures = [];
-	}
+	selectedFeatures = circuits.map((c) => ({ props: summaryToCircuitProps(c), lngLat }));
 }
 
 function handleBackFromCircuit() {
@@ -307,11 +257,8 @@ function handleZoomToCircuitBbox(bbox: CircuitBbox) {
 }
 
 function handleWindowKeydown(e: KeyboardEvent) {
-	if (e.key !== 'Escape') return;
-	if (selectedFeatures.length > 0) {
+	if (e.key === 'Escape' && selectedFeatures.length > 0) {
 		handleClosePopup();
-	} else if (activeCircuits.length > 0) {
-		handleClearCircuits();
 	}
 }
 
@@ -589,10 +536,10 @@ $effect(() => {
 	);
 });
 
-// Clear circuit highlight when leaving live tiles (circuits are live-only)
+// Close circuit popup when leaving live tiles (circuits are live-only)
 $effect(() => {
-	if (!mainIsLive && !compareIsLive && activeCircuits.length > 0) {
-		handleClearCircuits();
+	if (!mainIsLive && !compareIsLive && activeCircuitIds.length > 0) {
+		handleClosePopup();
 	}
 });
 
@@ -690,34 +637,20 @@ function toggleLayer(key: keyof LayerVisibility) {
 				onClose={handleClosePopup}
 				activeGridIds={activePopupGridIds}
 				onIsolateGrid={inspectedPaneIsLive ? handleIsolateGrid : undefined}
-				activeCircuitIds={inspectedPaneIsLive ? activeCircuitIds : []}
-				onToggleCircuit={inspectedPaneIsLive ? handleToggleCircuit : undefined}
-				onToggleAllCircuits={inspectedPaneIsLive ? handleToggleAllCircuits : undefined}
-				onViewCircuit={inspectedPaneIsLive ? handleViewCircuit : undefined}
-				onBack={inspectedCircuitId !== null && circuitReturnFeatures ? handleBackFromCircuit : undefined}
-				onZoomToBbox={inspectedCircuitId !== null ? handleZoomToCircuitBbox : undefined}
+				onViewCircuits={inspectedPaneIsLive ? handleViewCircuits : undefined}
+				onBack={activeCircuitIds.length > 0 && circuitReturnFeatures ? handleBackFromCircuit : undefined}
+				onZoomToBbox={activeCircuitIds.length > 0 ? handleZoomToCircuitBbox : undefined}
 			/>
 		</div>
 	{/if}
 
-	<!-- Unified Bottom-Center Tools Dock (+ Active Circuits bar when focused) -->
-	<div class="pointer-events-none absolute bottom-7 left-1/2 z-20 flex -translate-x-1/2 flex-col items-center gap-1.5">
-		{#if activeCircuits.length > 0 && (mainIsLive || compareIsLive)}
-			<CircuitHighlightBar
-				circuits={activeCircuits}
-				{inspectedCircuitId}
-				onInspect={handleViewCircuit}
-				onRemove={handleRemoveCircuit}
-				onZoomToFit={handleZoomToCircuitBbox}
-				onClear={handleClearCircuits}
-			/>
-		{/if}
-		<div
-			class="pointer-events-auto rounded-xl border border-neutral-200/90 bg-white/90 text-xs text-neutral-800 shadow-lg backdrop-blur-md dark:border-neutral-800/90 dark:bg-neutral-950/90 dark:text-neutral-200 dark:shadow-2xl {activeTool !==
-			'none'
-				? 'w-[min(94vw,40rem)]'
-				: ''}"
-		>
+	<!-- Unified Bottom-Center Tools Dock -->
+	<div
+		class="pointer-events-auto absolute bottom-7 left-1/2 z-20 -translate-x-1/2 rounded-xl border border-neutral-200/90 bg-white/90 text-xs text-neutral-800 shadow-lg backdrop-blur-md dark:border-neutral-800/90 dark:bg-neutral-950/90 dark:text-neutral-200 dark:shadow-2xl {activeTool !==
+		'none'
+			? 'w-[min(94vw,40rem)]'
+			: ''}"
+	>
 			{#if activeTool === 'history'}
 				<div
 					transition:slide={{ duration: 160 }}
@@ -801,7 +734,6 @@ function toggleLayer(key: keyof LayerVisibility) {
 					</div>
 				{/if}
 			</div>
-		</div>
 	</div>
 
 	<MapAttribution {imagery} zClass="z-20" />

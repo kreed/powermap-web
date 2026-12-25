@@ -138,8 +138,12 @@ export function formatCircuitSubstations(subs: readonly string[]): string {
 	return subs.length === 2 ? subs.join(' ↔ ') : subs.join(', ');
 }
 
-/** Compact one-line description combining name/ref (or endpoint substations) and voltage. */
-export function circuitDescription(c: CircuitSummary): string {
+/**
+ * Compact one-line description combining name/ref (or endpoint substations) and voltage.
+ * When `excludeSubstation` is provided (e.g. inside a substation popup), that substation
+ * is omitted from the generated substation-endpoint fallback label.
+ */
+export function circuitDescription(c: CircuitSummary, excludeSubstation?: string): string {
 	let label = '';
 	if (c.name && c.ref) {
 		label = c.name.includes(c.ref) ? c.name : `${c.name} (${c.ref})`;
@@ -148,7 +152,15 @@ export function circuitDescription(c: CircuitSummary): string {
 	} else if (c.ref) {
 		label = c.ref;
 	} else if (c.subs && c.subs.length > 0) {
-		label = formatCircuitSubstations(c.subs);
+		if (excludeSubstation) {
+			const needle = excludeSubstation.trim().toLowerCase();
+			const others = c.subs.filter((s) => s.trim().toLowerCase() !== needle);
+			if (others.length > 0) {
+				label = `→ ${others.join(', ')}`;
+			}
+		} else {
+			label = formatCircuitSubstations(c.subs);
+		}
 	}
 
 	if (label && c.v) {
@@ -168,32 +180,20 @@ export function formatCircuitLengthFull(km: number): string {
 	return `${km.toFixed(1)} km (${mi.toFixed(1)} mi)`;
 }
 
-/** Short chip label for the Active Circuits bar (prefers name/ref/substations, falls back to voltage/id). */
-export function circuitChipLabel(c: CircuitSummary): string {
-	if (c.name) return c.name;
-	if (c.ref) return c.ref;
-	if (c.subs && c.subs.length > 0) return formatCircuitSubstations(c.subs);
-	if (c.v) return `${c.v} circuit`;
-	return `Circuit #${c.id}`;
-}
-
-/** Compute the combined WGS84 bounding box covering all circuits that have a bbox. */
-export function unionCircuitBbox(circuits: readonly CircuitSummary[]): CircuitBbox | null {
+/** Compute the combined WGS84 bounding box covering all provided bboxes. */
+export function unionCircuitBboxes(bboxes: readonly CircuitBbox[]): CircuitBbox | null {
+	if (bboxes.length === 0) return null;
 	let minW = Number.POSITIVE_INFINITY;
 	let minS = Number.POSITIVE_INFINITY;
 	let maxE = Number.NEGATIVE_INFINITY;
 	let maxN = Number.NEGATIVE_INFINITY;
-	let found = false;
-	for (const c of circuits) {
-		if (!c.bbox) continue;
-		const [w, s, e, n] = c.bbox;
+	for (const [w, s, e, n] of bboxes) {
 		if (w < minW) minW = w;
 		if (s < minS) minS = s;
 		if (e > maxE) maxE = e;
 		if (n > maxN) maxN = n;
-		found = true;
 	}
-	return found ? [minW, minS, maxE, maxN] : null;
+	return [minW, minS, maxE, maxN];
 }
 
 /** Convert a circuit entry from `circuit_rels` into full `FeaturePopup` properties. */
