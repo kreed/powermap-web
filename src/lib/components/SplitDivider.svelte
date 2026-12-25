@@ -11,6 +11,7 @@ interface Props {
 	rightTs: number | null;
 	leftGrid: GridFilter;
 	rightGrid: GridFilter;
+	dataOverlayLabel?: string;
 	getBounds: () => DOMRect | undefined;
 	onSplitPercentChange: (pct: number) => void;
 }
@@ -22,6 +23,7 @@ let {
 	rightTs,
 	leftGrid,
 	rightGrid,
+	dataOverlayLabel = 'Data',
 	getBounds,
 	onSplitPercentChange
 }: Props = $props();
@@ -91,6 +93,18 @@ function onPointerUp() {
 							+{entries.length - 2}
 						</span>
 					{/if}
+				</span>
+			{/if}
+		{:else if activeTool === 'data'}
+			{#if side === 'left'}
+				<span class="inline-flex max-w-44 items-center gap-1.5 truncate text-amber-700 dark:text-amber-300">
+					<span class="h-1.5 w-1.5 shrink-0 rounded-full bg-amber-500 dark:bg-amber-400"></span>
+					<span class="truncate">{dataOverlayLabel}</span>
+				</span>
+			{:else}
+				<span class="inline-flex items-center gap-1.5 text-emerald-600 dark:text-emerald-400">
+					<span class="h-1.5 w-1.5 rounded-full bg-emerald-500 dark:bg-emerald-400"></span>
+					Base map
 				</span>
 			{/if}
 		{/if}

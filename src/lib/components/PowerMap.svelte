@@ -1,9 +1,9 @@
 <script module lang="ts">
-export type MapTool = 'none' | 'history' | 'grid';
+export type MapTool = 'none' | 'history' | 'grid' | 'data';
 </script>
 
 <script lang="ts">
-import { Columns2, Filter, History, X } from '@lucide/svelte';
+import { Columns2, Database, Filter, History, Upload, X } from '@lucide/svelte';
 import * as maplibregl from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import { mode } from 'mode-watcher';
@@ -14,6 +14,15 @@ import {
 	type CircuitSummary,
 	summaryToCircuitProps
 } from '#lib/circuits.js';
+import {
+	collectGlobalColorModes,
+	collectGlobalFilters,
+	type DatasetBbox,
+	isDataViewerFeature,
+	type LoadedDataset,
+	parseDataViewerGeoJson,
+	unionDatasetBboxes
+} from '#lib/data-viewer.js';
 import {
 	collectViewportGrids,
 	EMPTY_GRID_FILTER,
@@ -44,12 +53,18 @@ import {
 } from '#lib/map-overlays.js';
 import { type BasemapId, getBasemapStyle, type ImageryMode } from '#lib/style/basemaps.js';
 import {
+	type DataViewerHighlightItem,
+	getDataViewerClickableLayerIds,
+	syncDataViewerOverlay
+} from '#lib/style/data-viewer-layers.js';
+import {
 	CLICKABLE_LAYER_IDS,
 	HISTORY_MIN_TS,
 	HISTORY_SOURCE_ID,
 	type LayerVisibility,
 	updatePowerGridHighlight
 } from '#lib/style/power-layers.js';
+import DataViewerBar from './DataViewerBar.svelte';
 import FeaturePopup, {
 	attachFeatureInspector,
 	type InspectedFeature
@@ -69,7 +84,7 @@ let { initialTool = 'none' }: Props = $props();
 const nowTs = Math.floor(Date.now() / 1000);
 const defaultSplitLeftTs = Math.floor(Date.UTC(2015, 0, 1) / 1000);
 
-const TOOL_TABS = [
+const BASE_TOOL_TABS = [
 	{ id: 'history' as const, label: 'History', icon: History },
 	{ id: 'grid' as const, label: 'Grid Filter', icon: Filter }
 ];
@@ -88,6 +103,44 @@ let leftGrid = $state<GridFilter>(EMPTY_GRID_FILTER);
 let rightGrid = $state<GridFilter>(EMPTY_GRID_FILTER);
 let viewportGrids = $state<ViewportGrid[]>([]);
 
+// Data viewer tool state (only appears in toolbar once at least one dataset is loaded)
+let datasets = $state<LoadedDataset[]>([]);
+let dataColorModeId = $state<string | null>(null);
+let hiddenDataCategories = $state<Set<string>>(new Set());
+let activeDataFilterIds = $state<Set<string>>(new Set());
+let showDataLabels = $state(true);
+let dragDepth = $state(0);
+let dataDropError = $state<string | null>(null);
+let nextFallbackColorIdx = 0;
+
+const toolTabs = $derived(
+	datasets.length > 0
+		? [
+				...BASE_TOOL_TABS,
+				{
+					id: 'data' as const,
+					label: datasets.length > 1 ? `Data (${datasets.length})` : 'Data',
+					icon: Database
+				}
+			]
+		: BASE_TOOL_TABS
+);
+
+const globalColorModes = $derived(collectGlobalColorModes(datasets));
+const globalDataFilters = $derived(collectGlobalFilters(datasets));
+const effectiveDataColorModeId = $derived(
+	globalColorModes.some((m) => m.id === dataColorModeId)
+		? dataColorModeId
+		: (globalColorModes[0]?.id ?? null)
+);
+
+const dataOverlayLabel = $derived.by(() => {
+	const visible = datasets.filter((d) => d.visible);
+	if (visible.length === 0) return 'Data (hidden)';
+	if (visible.length === 1) return visible[0].name;
+	return `${visible.length} datasets`;
+});
+
 let visibility = $state<LayerVisibility>({
 	lines: true,
 	substations: true,
@@ -105,7 +158,23 @@ const activeCircuitIds = $derived(
 		.filter((id) => Number.isFinite(id) && id > 0)
 );
 
-let wrapperEl: HTMLDivElement | undefined;
+const dataViewerHighlight = $derived.by<DataViewerHighlightItem[]>(() => {
+	const items: DataViewerHighlightItem[] = [];
+	for (const f of selectedFeatures) {
+		if (
+			typeof f.props._dv_dataset_id === 'string' &&
+			typeof f.props._dv_group === 'string'
+		) {
+			items.push({
+				datasetId: f.props._dv_dataset_id,
+				groupId: f.props._dv_group
+			});
+		}
+	}
+	return items;
+});
+
+let wrapperEl: HTMLElement | undefined;
 let container: HTMLDivElement | undefined;
 let compareContainer = $state<HTMLDivElement | undefined>(undefined);
 
@@ -211,11 +280,18 @@ const inspectedPaneIsLive = $derived(
 function wirePaneInspector(
 	map: maplibregl.Map,
 	isLivePane: () => boolean,
+	hasDataOverlay: () => boolean,
 	resolvePane: () => 'left' | 'right'
 ) {
 	attachFeatureInspector(
 		map,
-		() => (isLivePane() ? CLICKABLE_LAYER_IDS : HISTORY_CLICKABLE_LAYER_IDS),
+		() => {
+			const baseLayers = isLivePane() ? CLICKABLE_LAYER_IDS : HISTORY_CLICKABLE_LAYER_IDS;
+			if (hasDataOverlay()) {
+				return [...getDataViewerClickableLayerIds(datasets), ...baseLayers];
+			}
+			return baseLayers;
+		},
 		(features) => {
 			circuitReturnFeatures = null;
 			selectedPane = resolvePane();
@@ -244,7 +320,7 @@ function handleClosePopup() {
 	selectedFeatures = [];
 }
 
-function handleZoomToCircuitBbox(bbox: CircuitBbox) {
+function handleZoomToBbox(bbox: CircuitBbox | DatasetBbox) {
 	const map = mainPane.map;
 	if (!map) return;
 	map.fitBounds(
@@ -254,6 +330,136 @@ function handleZoomToCircuitBbox(bbox: CircuitBbox) {
 		],
 		{ padding: 80, maxZoom: 15, duration: 500 }
 	);
+}
+
+async function handleDataFiles(files: FileList | File[]) {
+	const list = Array.from(files);
+	if (list.length === 0) return;
+	dataDropError = null;
+
+	const added: LoadedDataset[] = [];
+	const errors: string[] = [];
+
+	for (const file of list) {
+		try {
+			const text = await file.text();
+			const parsed = JSON.parse(text) as unknown;
+			const ds = parseDataViewerGeoJson(parsed, file.name, nextFallbackColorIdx++);
+			added.push(ds);
+		} catch (err) {
+			const message = err instanceof Error ? err.message : 'Invalid GeoJSON file';
+			errors.push(`${file.name}: ${message}`);
+		}
+	}
+
+	if (errors.length > 0) {
+		dataDropError = errors.join(' · ');
+	}
+
+	if (added.length === 0) return;
+
+	// Replace existing dataset with matching filename (for smooth local iteration), otherwise append
+	const next = [...datasets];
+	for (const ds of added) {
+		const idx = next.findIndex((existing) => existing.fileName === ds.fileName);
+		if (idx >= 0) {
+			next[idx] = ds;
+		} else {
+			next.push(ds);
+		}
+	}
+	datasets = next;
+
+	// Adopt default color mode from first added dataset if current mode is unset or missing
+	const nextModes = collectGlobalColorModes(next);
+	if (!dataColorModeId || !nextModes.some((m) => m.id === dataColorModeId)) {
+		dataColorModeId = added[0].defaultColorModeId;
+	}
+
+	activeTool = 'data';
+
+	const bbox = unionDatasetBboxes(added.map((d) => d.bbox));
+	if (bbox) {
+		handleZoomToBbox(bbox);
+	}
+}
+
+function handleToggleDataset(id: string) {
+	datasets = datasets.map((d) => (d.id === id ? { ...d, visible: !d.visible } : d));
+	selectedFeatures = selectedFeatures.filter((f) => f.props._dv_dataset_id !== id);
+}
+
+function handleRemoveDataset(id: string) {
+	const remaining = datasets.filter((d) => d.id !== id);
+	datasets = remaining;
+	selectedFeatures = selectedFeatures.filter((f) => f.props._dv_dataset_id !== id);
+	if (remaining.length === 0) {
+		dataColorModeId = null;
+		hiddenDataCategories = new Set();
+		activeDataFilterIds = new Set();
+		if (activeTool === 'data') {
+			activeTool = 'none';
+			splitView = false;
+		}
+	}
+}
+
+function handleToggleDataCategory(key: string) {
+	const next = new Set(hiddenDataCategories);
+	if (next.has(key)) {
+		next.delete(key);
+	} else {
+		next.add(key);
+	}
+	hiddenDataCategories = next;
+}
+
+function handleToggleDataFilter(id: string) {
+	const next = new Set(activeDataFilterIds);
+	if (next.has(id)) {
+		next.delete(id);
+	} else {
+		next.add(id);
+	}
+	activeDataFilterIds = next;
+}
+
+function handleColorModeChange(id: string) {
+	dataColorModeId = id;
+	hiddenDataCategories = new Set();
+}
+
+function isFileDrag(e: DragEvent): boolean {
+	return Boolean(e.dataTransfer?.types && Array.from(e.dataTransfer.types).includes('Files'));
+}
+
+function handleDragEnter(e: DragEvent) {
+	if (!isFileDrag(e)) return;
+	e.preventDefault();
+	dragDepth += 1;
+}
+
+function handleDragOver(e: DragEvent) {
+	if (!isFileDrag(e)) return;
+	e.preventDefault();
+	if (e.dataTransfer) {
+		e.dataTransfer.dropEffect = 'copy';
+	}
+}
+
+function handleDragLeave(e: DragEvent) {
+	if (!isFileDrag(e)) return;
+	e.preventDefault();
+	dragDepth = Math.max(0, dragDepth - 1);
+}
+
+function handleDrop(e: DragEvent) {
+	if (!isFileDrag(e)) return;
+	e.preventDefault();
+	dragDepth = 0;
+	if (e.dataTransfer?.files && e.dataTransfer.files.length > 0) {
+		void handleDataFiles(e.dataTransfer.files);
+	}
 }
 
 function handleWindowKeydown(e: KeyboardEvent) {
@@ -407,6 +613,16 @@ onMount(() => {
 		const ts = mainTs;
 		mainPane.handoff.reset(ts === null ? 'live' : 'history');
 		attachMapOverlays(map, { visibility, isDarkBg }, ts, mainGridFilter);
+		syncDataViewerOverlay(map, true, {
+			active: activeTool === 'data' && !splitView,
+			datasets,
+			colorModeId: effectiveDataColorModeId,
+			hiddenCategories: hiddenDataCategories,
+			activeFilterIds: activeDataFilterIds,
+			showLabels: showDataLabels,
+			isDarkBg,
+			highlight: dataViewerHighlight
+		});
 		mainPane.bumpStyleVersion();
 		if (reloadFresh && freshTimer === undefined) {
 			freshTimer = setTimeout(clearReloadFresh, 5_000);
@@ -426,6 +642,7 @@ onMount(() => {
 	wirePaneInspector(
 		map,
 		() => mainIsLive,
+		() => activeTool === 'data' && !splitView && datasets.length > 0,
 		() => (splitView ? 'right' : 'left')
 	);
 
@@ -469,12 +686,23 @@ $effect(() => {
 		const ts = compareTs;
 		comparePane.handoff.reset(ts === null ? 'live' : 'history');
 		attachMapOverlays(leftMap, { visibility, isDarkBg }, ts, compareGridFilter);
+		syncDataViewerOverlay(leftMap, true, {
+			active: activeTool === 'data' && splitView,
+			datasets,
+			colorModeId: effectiveDataColorModeId,
+			hiddenCategories: hiddenDataCategories,
+			activeFilterIds: activeDataFilterIds,
+			showLabels: showDataLabels,
+			isDarkBg,
+			highlight: dataViewerHighlight
+		});
 		comparePane.bumpStyleVersion();
 	});
 
 	wirePaneInspector(
 		leftMap,
 		() => compareIsLive,
+		() => activeTool === 'data' && splitView && datasets.length > 0,
 		() => 'left'
 	);
 
@@ -574,6 +802,42 @@ $effect(() => {
 	comparePane.syncTimeFilter(compareTs);
 });
 
+// Clear inspected data viewer features when leaving the Data tool
+$effect(() => {
+	if (activeTool !== 'data' && selectedFeatures.some((f) => isDataViewerFeature(f.props))) {
+		selectedFeatures = selectedFeatures.filter((f) => !isDataViewerFeature(f.props));
+	}
+});
+
+// Sync Data Viewer overlay (full map when unsplit, left pane when split)
+$effect(() => {
+	void mainPane.styleVersion;
+	syncDataViewerOverlay(mainPane.map, mainPane.styleLoaded, {
+		active: activeTool === 'data' && !splitView,
+		datasets,
+		colorModeId: effectiveDataColorModeId,
+		hiddenCategories: hiddenDataCategories,
+		activeFilterIds: activeDataFilterIds,
+		showLabels: showDataLabels,
+		isDarkBg,
+		highlight: dataViewerHighlight
+	});
+});
+
+$effect(() => {
+	void comparePane.styleVersion;
+	syncDataViewerOverlay(comparePane.map, comparePane.styleLoaded, {
+		active: activeTool === 'data' && splitView,
+		datasets,
+		colorModeId: effectiveDataColorModeId,
+		hiddenCategories: hiddenDataCategories,
+		activeFilterIds: activeDataFilterIds,
+		showLabels: showDataLabels,
+		isDarkBg,
+		highlight: dataViewerHighlight
+	});
+});
+
 function handleImageryChange(next: ImageryMode) {
 	imagery = next;
 	savePersistedBasemap(next);
@@ -589,7 +853,15 @@ function toggleLayer(key: keyof LayerVisibility) {
 
 <svelte:window onkeydown={handleWindowKeydown} />
 
-<div bind:this={wrapperEl} class="relative h-full w-full overflow-hidden">
+<section
+	bind:this={wrapperEl}
+	aria-label="Power infrastructure map"
+	ondragenter={handleDragEnter}
+	ondragover={handleDragOver}
+	ondragleave={handleDragLeave}
+	ondrop={handleDrop}
+	class="relative h-full w-full overflow-hidden"
+>
 	<!-- Primary Map (full view when unsplit, right half when split) -->
 	<div bind:this={container} class="h-full w-full"></div>
 
@@ -609,9 +881,46 @@ function toggleLayer(key: keyof LayerVisibility) {
 			{rightTs}
 			{leftGrid}
 			{rightGrid}
+			{dataOverlayLabel}
 			getBounds={() => wrapperEl?.getBoundingClientRect()}
 			onSplitPercentChange={(pct) => (splitPercent = pct)}
 		/>
+	{/if}
+
+	<!-- Drag-and-drop overlay -->
+	{#if dragDepth > 0}
+		<div
+			class="pointer-events-none absolute inset-0 z-40 flex items-center justify-center bg-neutral-950/40 p-6 backdrop-blur-[2px]"
+		>
+			<div
+				class="flex flex-col items-center gap-2 rounded-2xl border-2 border-dashed border-amber-400 bg-white/95 px-8 py-6 text-center shadow-2xl dark:bg-neutral-950/95"
+			>
+				<Upload class="h-7 w-7 text-amber-500 dark:text-amber-400" aria-hidden="true" />
+				<div class="text-sm font-semibold text-neutral-900 dark:text-neutral-100">
+					Drop GeoJSON dataset to view
+				</div>
+				<div class="text-xs text-neutral-500 dark:text-neutral-400">
+					Rendered locally in your browser — nothing is uploaded
+				</div>
+			</div>
+		</div>
+	{/if}
+
+	{#if dataDropError}
+		<div
+			role="alert"
+			class="pointer-events-auto absolute top-3 left-1/2 z-30 flex max-w-[min(92vw,32rem)] -translate-x-1/2 items-center gap-2 rounded-xl border border-rose-500/40 bg-white/95 px-3 py-2 text-xs text-rose-700 shadow-lg backdrop-blur-md dark:border-rose-400/35 dark:bg-neutral-950/95 dark:text-rose-300"
+		>
+			<span class="min-w-0 flex-1 truncate" title={dataDropError}>{dataDropError}</span>
+			<button
+				type="button"
+				onclick={() => (dataDropError = null)}
+				aria-label="Dismiss error"
+				class="shrink-0 rounded p-0.5 hover:bg-rose-500/15"
+			>
+				<X class="h-3.5 w-3.5" />
+			</button>
+		</div>
 	{/if}
 
 	<!-- Floating Map Controls -->
@@ -639,7 +948,8 @@ function toggleLayer(key: keyof LayerVisibility) {
 				onIsolateGrid={inspectedPaneIsLive ? handleIsolateGrid : undefined}
 				onViewCircuits={inspectedPaneIsLive ? handleViewCircuits : undefined}
 				onBack={activeCircuitIds.length > 0 && circuitReturnFeatures ? handleBackFromCircuit : undefined}
-				onZoomToBbox={activeCircuitIds.length > 0 ? handleZoomToCircuitBbox : undefined}
+				onZoomToBbox={activeCircuitIds.length > 0 ? handleZoomToBbox : undefined}
+				onFocusFeature={(feature) => (selectedFeatures = [feature])}
 			/>
 		</div>
 	{/if}
@@ -679,6 +989,33 @@ function toggleLayer(key: keyof LayerVisibility) {
 						onRightGridChange={(next) => (rightGrid = next)}
 					/>
 				</div>
+			{:else if activeTool === 'data' && datasets.length > 0}
+				<div
+					transition:slide={{ duration: 160 }}
+					class="border-b border-neutral-200/75 px-3 py-2 sm:px-3.5 sm:py-2.5 dark:border-neutral-800/75"
+				>
+					<DataViewerBar
+						{datasets}
+						colorModes={globalColorModes}
+						activeColorModeId={effectiveDataColorModeId}
+						hiddenCategories={hiddenDataCategories}
+						filters={globalDataFilters}
+						activeFilterIds={activeDataFilterIds}
+						showLabels={showDataLabels}
+						onToggleDataset={handleToggleDataset}
+						onFitDataset={(ds) => {
+							if (ds.bbox) handleZoomToBbox(ds.bbox);
+						}}
+						onRemoveDataset={handleRemoveDataset}
+						onAddFiles={(files) => {
+							void handleDataFiles(files);
+						}}
+						onColorModeChange={handleColorModeChange}
+						onToggleCategory={handleToggleDataCategory}
+						onToggleFilter={handleToggleDataFilter}
+						onToggleLabels={() => (showDataLabels = !showDataLabels)}
+					/>
+				</div>
 			{/if}
 
 			<div
@@ -689,7 +1026,7 @@ function toggleLayer(key: keyof LayerVisibility) {
 					: 'p-1'}"
 			>
 				<div class="flex items-center gap-1">
-					{#each TOOL_TABS as tab (tab.id)}
+					{#each toolTabs as tab (tab.id)}
 						{const Icon = $derived(tab.icon)}
 						{const isSelected = $derived(activeTool === tab.id)}
 						<button
@@ -737,4 +1074,4 @@ function toggleLayer(key: keyof LayerVisibility) {
 	</div>
 
 	<MapAttribution {imagery} zClass="z-20" />
-</div>
+</section>
