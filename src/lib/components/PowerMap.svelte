@@ -10,6 +10,11 @@ import { mode } from 'mode-watcher';
 import { onMount, untrack } from 'svelte';
 import { slide } from 'svelte/transition';
 import {
+	type CircuitBbox,
+	type CircuitSummary,
+	summaryToCircuitProps
+} from '#lib/circuits.js';
+import {
 	collectViewportGrids,
 	EMPTY_GRID_FILTER,
 	type GridFilter,
@@ -35,10 +40,13 @@ import {
 	attachMapOverlays,
 	createFilterScheduler,
 	createModeHandoff,
-	HISTORY_CLICKABLE_LAYER_IDS
+	HISTORY_CLICKABLE_LAYER_IDS,
+	queryCircuitFeatureProps,
+	syncCircuitOverlay
 } from '#lib/map-overlays.js';
 import { type BasemapId, getBasemapStyle, type ImageryMode } from '#lib/style/basemaps.js';
 import {
+	CIRCUIT_SOURCE_ID,
 	CLICKABLE_LAYER_IDS,
 	HISTORY_MIN_TS,
 	HISTORY_SOURCE_ID,
@@ -91,6 +99,8 @@ let visibility = $state<LayerVisibility>({
 });
 let selectedFeatures = $state<InspectedFeature[]>([]);
 let selectedPane = $state<'left' | 'right'>('left');
+let selectedCircuitId = $state<number | null>(null);
+let circuitReturnFeatures = $state<InspectedFeature[] | null>(null);
 
 let wrapperEl: HTMLDivElement | undefined;
 let container: HTMLDivElement | undefined;
@@ -138,10 +148,15 @@ function createPaneRuntime() {
 				map.setStyle(getBasemapStyle(next));
 			}
 		},
-		syncGridHighlight(filter: GridFilter, dark: boolean) {
+		syncGridHighlight(filter: GridFilter, dark: boolean, circuitId: number | null) {
 			void styleVersion;
 			if (!map || !styleLoaded || !map.getSource('power')) return;
-			updatePowerGridHighlight(map, filter, dark);
+			if (circuitId !== null) {
+				syncCircuitOverlay(map, circuitId, filter, dark);
+			} else {
+				syncCircuitOverlay(map, null, filter, dark);
+				updatePowerGridHighlight(map, filter, dark);
+			}
 		},
 		syncTimeFilter(ts: number | null) {
 			void styleVersion;
@@ -204,10 +219,73 @@ function wirePaneInspector(
 		map,
 		() => (isLivePane() ? CLICKABLE_LAYER_IDS : HISTORY_CLICKABLE_LAYER_IDS),
 		(features) => {
+			selectedCircuitId = null;
+			circuitReturnFeatures = null;
 			selectedPane = resolvePane();
 			selectedFeatures = features;
 		}
 	);
+}
+
+function hydrateSelectedCircuit(map: maplibregl.Map | undefined) {
+	if (!map || selectedCircuitId === null || selectedFeatures.length !== 1) return;
+	const full = queryCircuitFeatureProps(map, selectedCircuitId);
+	if (!full) return;
+	const current = selectedFeatures[0];
+	if (Number(current.props.osm_id) !== selectedCircuitId || current.props.kind !== 'circuit') {
+		return;
+	}
+	const changed = Object.entries(full).some(([k, v]) => current.props[k] !== v);
+	if (!changed) return;
+	selectedFeatures = [
+		{
+			lngLat: current.lngLat,
+			props: { ...current.props, ...full }
+		}
+	];
+}
+
+function handleViewCircuit(circuit: CircuitSummary) {
+	if (selectedCircuitId === null && selectedFeatures.length > 0) {
+		circuitReturnFeatures = selectedFeatures;
+	}
+	const lngLat = selectedFeatures[0]?.lngLat ?? [0, 0];
+	selectedCircuitId = circuit.id;
+	selectedFeatures = [{ props: summaryToCircuitProps(circuit), lngLat }];
+	const targetMap =
+		splitView && selectedPane === 'left' ? comparePane.map : mainPane.map;
+	hydrateSelectedCircuit(targetMap);
+}
+
+function handleBackFromCircuit() {
+	const prev = circuitReturnFeatures;
+	selectedCircuitId = null;
+	circuitReturnFeatures = null;
+	selectedFeatures = prev ?? [];
+}
+
+function handleClosePopup() {
+	selectedCircuitId = null;
+	circuitReturnFeatures = null;
+	selectedFeatures = [];
+}
+
+function handleZoomToCircuitBbox(bbox: CircuitBbox) {
+	const map = mainPane.map;
+	if (!map) return;
+	map.fitBounds(
+		[
+			[bbox[0], bbox[1]],
+			[bbox[2], bbox[3]]
+		],
+		{ padding: 80, maxZoom: 15, duration: 500 }
+	);
+}
+
+function handleWindowKeydown(e: KeyboardEvent) {
+	if (e.key === 'Escape' && (selectedCircuitId !== null || selectedFeatures.length > 0)) {
+		handleClosePopup();
+	}
 }
 
 let viewportRefreshTimer: ReturnType<typeof setTimeout> | undefined;
@@ -330,7 +408,11 @@ onMount(() => {
 		hash: false,
 		attributionControl: false,
 		transformRequest: (url, resourceType) => {
-			if (reloadFresh && resourceType === 'Tile' && url.includes('/tiles/power/')) {
+			if (
+				reloadFresh &&
+				resourceType === 'Tile' &&
+				(url.includes('/tiles/power/') || url.includes('/tiles/circuits/'))
+			) {
 				return { url, cache: 'reload' };
 			}
 			return undefined;
@@ -366,6 +448,8 @@ onMount(() => {
 	const onSourceData = (e: maplibregl.MapSourceDataEvent) => {
 		if (e.sourceId === 'power' && e.isSourceLoaded) {
 			scheduleViewportGridRefresh();
+		} else if (e.sourceId === CIRCUIT_SOURCE_ID && e.isSourceLoaded) {
+			hydrateSelectedCircuit(map);
 		}
 	};
 	map.on('moveend', onMoveEnd);
@@ -420,6 +504,13 @@ $effect(() => {
 		comparePane.bumpStyleVersion();
 	});
 
+	const onLeftSourceData = (e: maplibregl.MapSourceDataEvent) => {
+		if (e.sourceId === CIRCUIT_SOURCE_ID && e.isSourceLoaded) {
+			hydrateSelectedCircuit(leftMap);
+		}
+	};
+	leftMap.on('sourcedata', onLeftSourceData);
+
 	wirePaneInspector(
 		leftMap,
 		() => compareIsLive,
@@ -445,6 +536,7 @@ $effect(() => {
 	leftMap.on('move', syncLeftToMain);
 
 	return () => {
+		leftMap.off('sourcedata', onLeftSourceData);
 		main.off('move', syncMainToLeft);
 		leftMap.off('move', syncLeftToMain);
 		comparePane.teardown();
@@ -484,13 +576,22 @@ $effect(() => {
 	);
 });
 
-// Sync grid highlight paint in-place across lines, substations, plants, and generators
+// Clear circuit highlight when leaving live tiles (circuits are live-only)
 $effect(() => {
-	mainPane.syncGridHighlight(mainGridFilter, isDarkBg);
+	if (!inspectedPaneIsLive && selectedCircuitId !== null) {
+		handleClosePopup();
+	}
+});
+
+// Sync grid & circuit highlight paint in-place across lines, substations, plants, and equipment
+$effect(() => {
+	const cid = mainIsLive ? selectedCircuitId : null;
+	mainPane.syncGridHighlight(mainGridFilter, isDarkBg, cid);
 });
 
 $effect(() => {
-	comparePane.syncGridHighlight(compareGridFilter, isDarkBg);
+	const cid = compareIsLive ? selectedCircuitId : null;
+	comparePane.syncGridHighlight(compareGridFilter, isDarkBg, cid);
 });
 
 // Refresh viewport grids immediately when opening Grid Filter, changing style, or toggling layers
@@ -525,6 +626,8 @@ function toggleLayer(key: keyof LayerVisibility) {
 	visibility[key] = !visibility[key];
 }
 </script>
+
+<svelte:window onkeydown={handleWindowKeydown} />
 
 <div bind:this={wrapperEl} class="relative h-full w-full overflow-hidden">
 	<!-- Primary Map (full view when unsplit, right half when split) -->
@@ -571,9 +674,12 @@ function toggleLayer(key: keyof LayerVisibility) {
 		>
 			<FeaturePopup
 				features={selectedFeatures}
-				onClose={() => (selectedFeatures = [])}
+				onClose={handleClosePopup}
 				activeGridIds={activePopupGridIds}
 				onIsolateGrid={inspectedPaneIsLive ? handleIsolateGrid : undefined}
+				onViewCircuit={inspectedPaneIsLive ? handleViewCircuit : undefined}
+				onBack={selectedCircuitId !== null && circuitReturnFeatures ? handleBackFromCircuit : undefined}
+				onZoomToBbox={selectedCircuitId !== null ? handleZoomToCircuitBbox : undefined}
 			/>
 		</div>
 	{/if}

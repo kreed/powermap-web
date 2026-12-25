@@ -3,11 +3,15 @@ import { config } from '#lib/config.js';
 import type { GridFilter } from '#lib/grids.js';
 import { registerPowerSprite, toAbsoluteUrl, waitForSourceLoaded } from '#lib/map.js';
 import {
+	buildCircuitHighlightLayers,
 	buildPowerLayers,
+	CIRCUIT_HIGHLIGHT_LAYER_IDS,
+	CIRCUIT_SOURCE_ID,
 	clickableLayerIds,
 	HISTORY_LAYER_PREFIX,
 	HISTORY_SOURCE_ID,
 	type LayerVisibility,
+	updatePowerCircuitFade,
 	updatePowerLayerVisibility,
 	updatePowerTimeFilter
 } from '#lib/style/power-layers.js';
@@ -77,6 +81,76 @@ export function attachHistoryOverlay(
 			map.addLayer(layer);
 		}
 	}
+}
+
+export function syncCircuitOverlay(
+	map: maplibregl.Map,
+	circuitId: number | null,
+	gridFilter: GridFilter,
+	isDarkBg: boolean
+): void {
+	if (circuitId === null) {
+		for (const layerId of CIRCUIT_HIGHLIGHT_LAYER_IDS) {
+			if (map.getLayer(layerId)) {
+				map.setLayoutProperty(layerId, 'visibility', 'none');
+			}
+		}
+		if (map.getSource('power')) {
+			updatePowerCircuitFade(map, false, gridFilter, isDarkBg);
+		}
+		return;
+	}
+
+	if (!map.getSource(CIRCUIT_SOURCE_ID)) {
+		map.addSource(CIRCUIT_SOURCE_ID, {
+			type: 'vector',
+			tiles: [toAbsoluteUrl(config.circuitsUrl)],
+			minzoom: 0,
+			maxzoom: 14
+		});
+	}
+	for (const layer of buildCircuitHighlightLayers(isDarkBg, circuitId)) {
+		if (!map.getLayer(layer.id)) {
+			map.addLayer(layer);
+		} else {
+			map.setLayoutProperty(layer.id, 'visibility', 'visible');
+			if ('filter' in layer && layer.filter) {
+				map.setFilter(layer.id, layer.filter);
+			}
+		}
+	}
+	if (map.getSource('power')) {
+		updatePowerCircuitFade(map, true, gridFilter, isDarkBg);
+	}
+}
+
+export function queryCircuitFeatureProps(
+	map: maplibregl.Map,
+	circuitId: number
+): Record<string, unknown> | null {
+	if (!map.getSource(CIRCUIT_SOURCE_ID)) return null;
+	const lineHits = map.querySourceFeatures(CIRCUIT_SOURCE_ID, {
+		sourceLayer: 'circuit-line',
+		filter: ['==', ['get', 'osm_id'], circuitId]
+	});
+	if (lineHits.length > 0 && lineHits[0].properties) {
+		return { ...(lineHits[0].properties as Record<string, unknown>) };
+	}
+	const subHits = map.querySourceFeatures(CIRCUIT_SOURCE_ID, {
+		sourceLayer: 'circuit-substation-point',
+		filter: ['==', ['get', 'circuit_id'], circuitId]
+	});
+	if (subHits.length > 0 && subHits[0].properties) {
+		const raw = subHits[0].properties as Record<string, unknown>;
+		const out: Record<string, unknown> = {};
+		for (const [k, v] of Object.entries(raw)) {
+			if (!k.startsWith('sub_') && k !== 'circuit_id') {
+				out[k] = v;
+			}
+		}
+		return out;
+	}
+	return null;
 }
 
 export function attachMapOverlays(

@@ -2,6 +2,7 @@
 // - /*                               -> Static SvelteKit SPA, sprites, power-overlay.json (handled before Worker via run_worker_first)
 // - /tiles/power/{z}/{x}/{y}         -> Tiered edge cache (SWR) -> Martin MVT tile backend via Cloudflare Tunnel
 // - /tiles/history/{z}/{x}/{y}       -> Tiered edge cache (long TTL) -> Martin historical MVT backend via Cloudflare Tunnel
+// - /tiles/circuits/{z}/{x}/{y}      -> Tiered edge cache (SWR) -> Martin on-demand circuit relation MVT backend
 // - /tiles/raster/{z}/{x}/{y}[@2x].png -> Tiered edge cache (SWR) -> Martin server-side raster PNGs
 
 export interface Env {
@@ -10,7 +11,7 @@ export interface Env {
 	TILE_ORIGIN: Fetcher;
 }
 
-const VECTOR_TILE_PATH_RE = /^\/tiles\/(power|history)\/(\d+)\/(\d+)\/(\d+)(?:\.pbf)?$/;
+const VECTOR_TILE_PATH_RE = /^\/tiles\/(power|history|circuits)\/(\d+)\/(\d+)\/(\d+)(?:\.pbf)?$/;
 const RASTER_TILE_PATH_RE = /^\/tiles\/raster\/(\d+)\/(\d+)\/(\d+)(@2x)?\.png$/;
 
 function corsHeaders(extra: Record<string, string> = {}): Headers {
@@ -225,6 +226,7 @@ export default {
 		if (
 			url.pathname.startsWith('/tiles/power') ||
 			url.pathname.startsWith('/tiles/history') ||
+			url.pathname.startsWith('/tiles/circuits') ||
 			url.pathname.startsWith('/tiles/raster/')
 		) {
 			return handleTileRequest(request, env, url, ctx);
