@@ -168,6 +168,34 @@ export function formatCircuitLengthFull(km: number): string {
 	return `${km.toFixed(1)} km (${mi.toFixed(1)} mi)`;
 }
 
+/** Short chip label for the Active Circuits bar (prefers name/ref/substations, falls back to voltage/id). */
+export function circuitChipLabel(c: CircuitSummary): string {
+	if (c.name) return c.name;
+	if (c.ref) return c.ref;
+	if (c.subs && c.subs.length > 0) return formatCircuitSubstations(c.subs);
+	if (c.v) return `${c.v} circuit`;
+	return `Circuit #${c.id}`;
+}
+
+/** Compute the combined WGS84 bounding box covering all circuits that have a bbox. */
+export function unionCircuitBbox(circuits: readonly CircuitSummary[]): CircuitBbox | null {
+	let minW = Number.POSITIVE_INFINITY;
+	let minS = Number.POSITIVE_INFINITY;
+	let maxE = Number.NEGATIVE_INFINITY;
+	let maxN = Number.NEGATIVE_INFINITY;
+	let found = false;
+	for (const c of circuits) {
+		if (!c.bbox) continue;
+		const [w, s, e, n] = c.bbox;
+		if (w < minW) minW = w;
+		if (s < minS) minS = s;
+		if (e > maxE) maxE = e;
+		if (n > maxN) maxN = n;
+		found = true;
+	}
+	return found ? [minW, minS, maxE, maxN] : null;
+}
+
 /** Convert a circuit entry from `circuit_rels` into full `FeaturePopup` properties. */
 export function summaryToCircuitProps(c: CircuitSummary): Record<string, unknown> {
 	const props: Record<string, unknown> = {

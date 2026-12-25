@@ -50,6 +50,7 @@ import {
 	type LayerVisibility,
 	updatePowerGridHighlight
 } from '#lib/style/power-layers.js';
+import CircuitHighlightBar from './CircuitHighlightBar.svelte';
 import FeaturePopup, {
 	attachFeatureInspector,
 	type InspectedFeature
@@ -96,8 +97,15 @@ let visibility = $state<LayerVisibility>({
 });
 let selectedFeatures = $state<InspectedFeature[]>([]);
 let selectedPane = $state<'left' | 'right'>('left');
-let selectedCircuitId = $state<number | null>(null);
+let activeCircuits = $state<CircuitSummary[]>([]);
 let circuitReturnFeatures = $state<InspectedFeature[] | null>(null);
+
+const activeCircuitIds = $derived(activeCircuits.map((c) => c.id));
+const inspectedCircuitId = $derived<number | null>(
+	selectedFeatures.length === 1 && selectedFeatures[0].props.kind === 'circuit'
+		? Number(selectedFeatures[0].props.osm_id) || null
+		: null
+);
 
 let wrapperEl: HTMLDivElement | undefined;
 let container: HTMLDivElement | undefined;
@@ -145,10 +153,10 @@ function createPaneRuntime() {
 				map.setStyle(getBasemapStyle(next));
 			}
 		},
-		syncGridHighlight(filter: GridFilter, dark: boolean, circuitId: number | null) {
+		syncGridHighlight(filter: GridFilter, dark: boolean, circuitIds: readonly number[]) {
 			void styleVersion;
 			if (!map || !styleLoaded || !map.getSource('power')) return;
-			updatePowerGridHighlight(map, filter, dark, circuitId);
+			updatePowerGridHighlight(map, filter, dark, circuitIds);
 		},
 		syncTimeFilter(ts: number | null) {
 			void styleVersion;
@@ -211,7 +219,6 @@ function wirePaneInspector(
 		map,
 		() => (isLivePane() ? CLICKABLE_LAYER_IDS : HISTORY_CLICKABLE_LAYER_IDS),
 		(features) => {
-			selectedCircuitId = null;
 			circuitReturnFeatures = null;
 			selectedPane = resolvePane();
 			selectedFeatures = features;
@@ -219,24 +226,70 @@ function wirePaneInspector(
 	);
 }
 
+function addCircuitsToActive(circuits: readonly CircuitSummary[]) {
+	const existing = new Set(activeCircuits.map((c) => c.id));
+	const additions = circuits.filter((c) => !existing.has(c.id));
+	if (additions.length > 0) {
+		activeCircuits = [...activeCircuits, ...additions];
+	}
+}
+
+function handleToggleCircuit(circuit: CircuitSummary) {
+	if (activeCircuits.some((c) => c.id === circuit.id)) {
+		handleRemoveCircuit(circuit.id);
+	} else {
+		activeCircuits = [...activeCircuits, circuit];
+	}
+}
+
+function handleToggleAllCircuits(circuits: readonly CircuitSummary[]) {
+	const allPresent = circuits.every((c) => activeCircuits.some((a) => a.id === c.id));
+	if (allPresent) {
+		const removeIds = new Set(circuits.map((c) => c.id));
+		activeCircuits = activeCircuits.filter((c) => !removeIds.has(c.id));
+		if (inspectedCircuitId !== null && removeIds.has(inspectedCircuitId)) {
+			selectedFeatures = [];
+			circuitReturnFeatures = null;
+		}
+	} else {
+		addCircuitsToActive(circuits);
+	}
+}
+
 function handleViewCircuit(circuit: CircuitSummary) {
-	if (selectedCircuitId === null && selectedFeatures.length > 0) {
+	if (inspectedCircuitId === null && selectedFeatures.length > 0) {
 		circuitReturnFeatures = selectedFeatures;
 	}
 	const lngLat = selectedFeatures[0]?.lngLat ?? [0, 0];
-	selectedCircuitId = circuit.id;
+	addCircuitsToActive([circuit]);
 	selectedFeatures = [{ props: summaryToCircuitProps(circuit), lngLat }];
+}
+
+function handleRemoveCircuit(circuitId: number) {
+	activeCircuits = activeCircuits.filter((c) => c.id !== circuitId);
+	if (inspectedCircuitId === circuitId) {
+		const prev = circuitReturnFeatures;
+		circuitReturnFeatures = null;
+		selectedFeatures = prev ?? [];
+	}
+}
+
+function handleClearCircuits() {
+	const wasCircuit = inspectedCircuitId !== null;
+	activeCircuits = [];
+	if (wasCircuit) {
+		circuitReturnFeatures = null;
+		selectedFeatures = [];
+	}
 }
 
 function handleBackFromCircuit() {
 	const prev = circuitReturnFeatures;
-	selectedCircuitId = null;
 	circuitReturnFeatures = null;
 	selectedFeatures = prev ?? [];
 }
 
 function handleClosePopup() {
-	selectedCircuitId = null;
 	circuitReturnFeatures = null;
 	selectedFeatures = [];
 }
@@ -254,8 +307,11 @@ function handleZoomToCircuitBbox(bbox: CircuitBbox) {
 }
 
 function handleWindowKeydown(e: KeyboardEvent) {
-	if (e.key === 'Escape' && (selectedCircuitId !== null || selectedFeatures.length > 0)) {
+	if (e.key !== 'Escape') return;
+	if (selectedFeatures.length > 0) {
 		handleClosePopup();
+	} else if (activeCircuits.length > 0) {
+		handleClearCircuits();
 	}
 }
 
@@ -535,20 +591,20 @@ $effect(() => {
 
 // Clear circuit highlight when leaving live tiles (circuits are live-only)
 $effect(() => {
-	if (!inspectedPaneIsLive && selectedCircuitId !== null) {
-		handleClosePopup();
+	if (!mainIsLive && !compareIsLive && activeCircuits.length > 0) {
+		handleClearCircuits();
 	}
 });
 
 // Sync grid & circuit highlight paint in-place across lines, substations, plants, and equipment
 $effect(() => {
-	const cid = mainIsLive ? selectedCircuitId : null;
-	mainPane.syncGridHighlight(mainGridFilter, isDarkBg, cid);
+	const cids = mainIsLive ? activeCircuitIds : [];
+	mainPane.syncGridHighlight(mainGridFilter, isDarkBg, cids);
 });
 
 $effect(() => {
-	const cid = compareIsLive ? selectedCircuitId : null;
-	comparePane.syncGridHighlight(compareGridFilter, isDarkBg, cid);
+	const cids = compareIsLive ? activeCircuitIds : [];
+	comparePane.syncGridHighlight(compareGridFilter, isDarkBg, cids);
 });
 
 // Refresh viewport grids immediately when opening Grid Filter, changing style, or toggling layers
@@ -634,15 +690,28 @@ function toggleLayer(key: keyof LayerVisibility) {
 				onClose={handleClosePopup}
 				activeGridIds={activePopupGridIds}
 				onIsolateGrid={inspectedPaneIsLive ? handleIsolateGrid : undefined}
+				activeCircuitIds={inspectedPaneIsLive ? activeCircuitIds : []}
+				onToggleCircuit={inspectedPaneIsLive ? handleToggleCircuit : undefined}
+				onToggleAllCircuits={inspectedPaneIsLive ? handleToggleAllCircuits : undefined}
 				onViewCircuit={inspectedPaneIsLive ? handleViewCircuit : undefined}
-				onBack={selectedCircuitId !== null && circuitReturnFeatures ? handleBackFromCircuit : undefined}
-				onZoomToBbox={selectedCircuitId !== null ? handleZoomToCircuitBbox : undefined}
+				onBack={inspectedCircuitId !== null && circuitReturnFeatures ? handleBackFromCircuit : undefined}
+				onZoomToBbox={inspectedCircuitId !== null ? handleZoomToCircuitBbox : undefined}
 			/>
 		</div>
 	{/if}
 
-	<!-- Unified Bottom-Center Tools Dock -->
-	<div class="pointer-events-none absolute bottom-7 left-1/2 z-20 -translate-x-1/2">
+	<!-- Unified Bottom-Center Tools Dock (+ Active Circuits bar when focused) -->
+	<div class="pointer-events-none absolute bottom-7 left-1/2 z-20 flex -translate-x-1/2 flex-col items-center gap-1.5">
+		{#if activeCircuits.length > 0 && (mainIsLive || compareIsLive)}
+			<CircuitHighlightBar
+				circuits={activeCircuits}
+				{inspectedCircuitId}
+				onInspect={handleViewCircuit}
+				onRemove={handleRemoveCircuit}
+				onZoomToFit={handleZoomToCircuitBbox}
+				onClear={handleClearCircuits}
+			/>
+		{/if}
 		<div
 			class="pointer-events-auto rounded-xl border border-neutral-200/90 bg-white/90 text-xs text-neutral-800 shadow-lg backdrop-blur-md dark:border-neutral-800/90 dark:bg-neutral-950/90 dark:text-neutral-200 dark:shadow-2xl {activeTool !==
 			'none'

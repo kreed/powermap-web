@@ -1389,8 +1389,21 @@ export function updatePowerLayerVisibility(
 	}
 }
 
-function circuitMatchExpression(circuitId: number): ExpressionSpecification {
-	return ['all', ['has', 'circuit_ids'], ['in', `;${circuitId};`, ['get', 'circuit_ids']]];
+function circuitMatchExpression(circuitIds: readonly number[]): ExpressionSpecification | null {
+	if (circuitIds.length === 0) return null;
+	if (circuitIds.length === 1) {
+		return ['all', ['has', 'circuit_ids'], ['in', `;${circuitIds[0]};`, ['get', 'circuit_ids']]];
+	}
+	return [
+		'any',
+		...circuitIds.map(
+			(id): ExpressionSpecification => [
+				'all',
+				['has', 'circuit_ids'],
+				['in', `;${id};`, ['get', 'circuit_ids']]
+			]
+		)
+	];
 }
 
 function setLayerPaintIfPresent(
@@ -1414,10 +1427,11 @@ export function updatePowerGridHighlight(
 	map: MapLibreMap,
 	gridFilter: GridFilter | null,
 	isDarkBg: boolean,
-	circuitId: number | null = null
+	circuitIds: readonly number[] = []
 ): void {
-	if (circuitId !== null) {
-		const match = circuitMatchExpression(circuitId);
+	const circuitMatch = circuitMatchExpression(circuitIds);
+	if (circuitMatch !== null) {
+		const match = circuitMatch;
 		const baseLineOpacity: ExpressionSpecification = [
 			'case',
 			['==', ['get', 'disused'], true],
