@@ -66,6 +66,16 @@ way[power=disused][disused=~/^(line|minor_line|cable|minor_cable)$/] {
 	_tracks: 1;
 	_is_disused: 0;
 	_is_construction: 0;
+	_kv10: eval(cond(prop("_v1") >= 1000, floor((prop("_v1") + 50) / 100), 0));
+	_kv_whole: eval(floor(prop("_kv10") / 10));
+	_kv_tenths: eval(prop("_kv10") - prop("_kv_whole") * 10);
+	_v_label: eval(cond(prop("_v1") >= 1000,
+		cond(prop("_kv_tenths") > 0,
+			concat(replace(concat("", prop("_kv_whole")), ".0", ""), ".", replace(concat("", prop("_kv_tenths")), ".0", ""), " kV"),
+			concat(replace(concat("", prop("_kv_whole")), ".0", ""), " kV")
+		),
+		""
+	));
 	width: 3.5;
 	linecap: round;
 	z-index: 1;
@@ -76,8 +86,8 @@ way[power=disused][disused=~/^(line|minor_line|cable|minor_cable)$/] {
 	text-halo-radius: 2;
 	text-position: line;
 	text: eval(cond(has_tag_key("cables"),
-		cond(prop("_v1") >= 1000, concat(round(prop("_v1") / 1000), " kV (", tag("cables"), ")"), concat("(", tag("cables"), ")")),
-		cond(prop("_v1") >= 1000, concat(round(prop("_v1") / 1000), " kV"), "")
+		cond(prop("_v1") >= 1000, concat(prop("_v_label"), " (", tag("cables"), ")"), concat("(", tag("cables"), ")")),
+		prop("_v_label")
 	));
 }
 
@@ -254,6 +264,26 @@ way[prop("_is_construction", "default") >= 1]::ohmsm_construction {
 	dashes: 6, 6;
 	opacity: 0.85;
 	z-index: 4;
+}
+
+relation[route=power] > way[is_prop_set("_tracks", "default")]::ohmsm_relation_glow {
+	width: eval(cond(prop("_tracks", "default") >= 4, 28,
+		cond(prop("_tracks", "default") >= 3, 22.5,
+			cond(prop("_tracks", "default") >= 2, 17, prop("width", "default") + 9))));
+	color: #facc15;
+	linecap: round;
+	opacity: 0.5;
+	z-index: -1;
+}
+
+relation[power=circuit] > way[is_prop_set("_tracks", "default")]::ohmsm_relation_glow {
+	width: eval(cond(prop("_tracks", "default") >= 4, 28,
+		cond(prop("_tracks", "default") >= 3, 22.5,
+			cond(prop("_tracks", "default") >= 2, 17, prop("width", "default") + 9))));
+	color: #22c55e;
+	linecap: round;
+	opacity: 0.5;
+	z-index: -1;
 }
 
 way[is_prop_set("_tracks", "default")][normally_open=yes]::ohmsm_open,

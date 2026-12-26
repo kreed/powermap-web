@@ -83,7 +83,9 @@
 			<p class="text-xs text-neutral-500 dark:text-neutral-400">
 				Multi-voltage and multi-circuit lines offset tracks to the exact same left/center/right
 				sides relative to way direction as on ohmsm.org (highest voltage on the left), so reversing
-				a way in JOSM immediately previews how it will render here.
+				a way in JOSM immediately previews how it will render here. Lines that belong to a
+				<code>power=circuit</code> relation highlight with a green glow, and legacy
+				<code>route=power</code> relations highlight with a yellow glow.
 			</p>
 		</section>
 	</article>
