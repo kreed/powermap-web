@@ -177,6 +177,7 @@ const dataViewerHighlight = $derived.by<DataViewerHighlightItem[]>(() => {
 let wrapperEl: HTMLElement | undefined;
 let container: HTMLDivElement | undefined;
 let compareContainer = $state<HTMLDivElement | undefined>(undefined);
+let navControlContainer: HTMLDivElement | undefined;
 
 function createPaneRuntime() {
 	let map: maplibregl.Map | undefined;
@@ -605,7 +606,9 @@ onMount(() => {
 		}
 	);
 
-	map.addControl(new maplibregl.NavigationControl(), 'top-right');
+	const navControl = new maplibregl.NavigationControl();
+	const navControlEl = navControl.onAdd(map);
+	navControlContainer?.appendChild(navControlEl);
 	map.addControl(new maplibregl.ScaleControl(), 'bottom-left');
 
 	map.on('style.load', () => {
@@ -654,6 +657,7 @@ onMount(() => {
 		}
 		map.off('moveend', onMoveEnd);
 		map.off('sourcedata', onSourceData);
+		navControl.onRemove();
 		unbindNavigation();
 		mainPane.teardown();
 	};
@@ -932,13 +936,14 @@ function toggleLayer(key: keyof LayerVisibility) {
 			onImageryChange={handleImageryChange}
 			onVisibilityChange={toggleLayer}
 		/>
+		<div bind:this={navControlContainer} class="pointer-events-auto self-start"></div>
 	</div>
 
 	<!-- Feature Inspector -->
 	{#if selectedFeatures.length > 0}
 		<div
 			class="pointer-events-none absolute right-3 z-20 {activeTool !== 'none'
-				? 'top-28'
+				? 'top-3'
 				: 'bottom-8'}"
 		>
 			<FeaturePopup
