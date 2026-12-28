@@ -139,36 +139,36 @@ export function formatCircuitSubstations(subs: readonly string[]): string {
 }
 
 /**
- * Compact one-line description combining name/ref (or endpoint substations) and voltage.
+ * Compact one-line label using name/ref (or endpoint substations).
  * When `excludeSubstation` is provided (e.g. inside a substation popup), that substation
  * is omitted from the generated substation-endpoint fallback label.
  */
 export function circuitDescription(c: CircuitSummary, excludeSubstation?: string): string {
-	let label = '';
 	if (c.name && c.ref) {
-		label = c.name.includes(c.ref) ? c.name : `${c.name} (${c.ref})`;
-	} else if (c.name) {
-		label = c.name;
-	} else if (c.ref) {
-		label = c.ref;
-	} else if (c.subs && c.subs.length > 0) {
+		return c.name.includes(c.ref) ? c.name : `${c.name} (${c.ref})`;
+	}
+	if (c.name) return c.name;
+	if (c.ref) return c.ref;
+	if (c.subs && c.subs.length > 0) {
 		if (excludeSubstation) {
 			const needle = excludeSubstation.trim().toLowerCase();
 			const others = c.subs.filter((s) => s.trim().toLowerCase() !== needle);
 			if (others.length > 0) {
-				label = `→ ${others.join(', ')}`;
+				return `→ ${others.join(', ')}`;
 			}
 		} else {
-			label = formatCircuitSubstations(c.subs);
+			return formatCircuitSubstations(c.subs);
 		}
 	}
-
-	if (label && c.v) {
-		return `${label} · ${c.v}`;
-	}
-	if (label) return label;
-	if (c.v) return `${c.v} circuit`;
 	return `Circuit #${c.id}`;
+}
+
+/** Compact subtext combining voltage (when present) and length, e.g. `115 kV · 4.2 km`. */
+export function circuitSubtext(c: CircuitSummary): string | undefined {
+	const parts: string[] = [];
+	if (c.v) parts.push(c.v);
+	if (c.km !== undefined) parts.push(formatCircuitKm(c.km));
+	return parts.length > 0 ? parts.join(' · ') : undefined;
 }
 
 export function formatCircuitKm(km: number): string {
