@@ -66,6 +66,7 @@ export function attachFeatureInspector(
 
 <script lang="ts">
 import { ArrowLeft, ExternalLink, Filter, Maximize2, X } from '@lucide/svelte';
+import { mode } from 'mode-watcher';
 import type { Snippet } from 'svelte';
 import {
 	type CircuitBbox,
@@ -86,6 +87,7 @@ import {
 } from '#lib/data-viewer.js';
 import { parseFeatureGridIds } from '#lib/grids.js';
 import { resolveRefUrl } from '#lib/ref-links.js';
+import { voltageTextColor } from '#lib/style/palette.js';
 
 interface Props {
 	features: InspectedFeature[];
@@ -108,6 +110,8 @@ let {
 	onZoomToBbox,
 	onFocusFeature
 }: Props = $props();
+
+const isDarkUi = $derived(mode.current === 'dark');
 
 const allCircuits = $derived(
 	features.length > 0 && features.every((f) => f.props.kind === 'circuit')
@@ -424,6 +428,15 @@ function featureLinks(p: Record<string, unknown>): FeatureLink[] {
 			{const gridIds = $derived(dv ? [] : parseFeatureGridIds(p))}
 			{const circuitSummaries = $derived(dv ? [] : parseCircuitSummaries(p))}
 			{const circuitBbox = $derived(p.kind === 'circuit' ? parseCircuitBbox(p.bbox) : null)}
+			{const circuitTitleColor = $derived(
+				p.kind === 'circuit'
+					? voltageTextColor(
+							typeof p.max_voltage === 'number' ? p.max_voltage : undefined,
+							p.is_dc === true,
+							isDarkUi
+						)
+					: undefined
+			)}
 
 			<section class="p-3.5">
 				<div class="mb-2 flex items-start justify-between gap-2">
@@ -445,7 +458,12 @@ function featureLinks(p: Record<string, unknown>): FeatureLink[] {
 								{dv.datasetName}
 							</span>
 						{/if}
-						<h3 class="text-sm font-semibold text-neutral-950 dark:text-white">{title}</h3>
+						<h3
+							class="text-sm font-semibold text-neutral-950 dark:text-white"
+							style:color={circuitTitleColor}
+						>
+							{title}
+						</h3>
 						{#if subtitle}
 							<p class="text-[11px] text-amber-600 dark:text-amber-400">{subtitle}</p>
 						{/if}
@@ -568,10 +586,12 @@ function featureLinks(p: Record<string, unknown>): FeatureLink[] {
 						<ul class="divide-y divide-neutral-200/70 dark:divide-neutral-800/70">
 							{#each circuitSummaries as circuit (circuit.id)}
 								{const desc = $derived(circuitDescription(circuit, excludeSubstation))}
+								{const nameColor = $derived(voltageTextColor(circuit.mv, circuit.dc, isDarkUi))}
 								<li class="flex items-center justify-between gap-2 py-1.5 first:pt-0 last:pb-0">
 									<div class="min-w-0">
 										<div
 											class="truncate font-medium text-neutral-900 dark:text-neutral-100"
+											style:color={nameColor}
 											title={desc}
 										>
 											{desc}

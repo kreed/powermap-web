@@ -167,3 +167,99 @@ export function voltageColorExpression(
 		dcProperty
 	);
 }
+
+/**
+ * Resolves the map palette color for a numeric voltage in Volts (plus optional DC flag),
+ * matching `voltageColorFromExpr` / `VOLTAGE_TIERS`.
+ */
+export function voltageColor(
+	maxVolts: number | undefined | null,
+	isDc = false,
+	isDarkBg = false
+): string {
+	const v = typeof maxVolts === 'number' && Number.isFinite(maxVolts) ? maxVolts : 0;
+	if (isDc && v >= HVDC_MIN_VOLTS) {
+		return isDarkBg ? HVDC_COLORS.dark : HVDC_COLORS.light;
+	}
+	if (v < VOLTAGE_TIERS[0].minVolts) {
+		return MISSING_VOLTAGE_COLOR;
+	}
+	let color = MISSING_VOLTAGE_COLOR;
+	for (const tier of VOLTAGE_TIERS) {
+		if (v >= tier.minVolts) {
+			color = tier.color;
+		} else {
+			break;
+		}
+	}
+	return color;
+}
+
+function parseHexRgb(hex: string): [number, number, number] {
+	const n = Number.parseInt(hex.slice(1), 16);
+	return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+}
+
+function relativeLuminance([r, g, b]: readonly [number, number, number]): number {
+	const linear = (c: number) => {
+		const s = c / 255;
+		return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+	};
+	return 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b);
+}
+
+function contrastRatio(lumA: number, lumB: number): number {
+	const hi = Math.max(lumA, lumB);
+	const lo = Math.min(lumA, lumB);
+	return (hi + 0.05) / (lo + 0.05);
+}
+
+function toHexRgb([r, g, b]: readonly [number, number, number]): string {
+	const h = (n: number) => Math.round(n).toString(16).padStart(2, '0');
+	return `#${h(r)}${h(g)}${h(b)}`;
+}
+
+const POPUP_BG_LUM = {
+	light: relativeLuminance([255, 255, 255]),
+	dark: relativeLuminance([10, 10, 10])
+} as const;
+
+const MIN_TEXT_CONTRAST = 4.5;
+
+/**
+ * Returns the map voltage color adjusted by the minimal lightness blend needed
+ * to stay legible (WCAG AA 4.5:1) as text on the light or dark popup surface.
+ */
+export function voltageTextColor(
+	maxVolts: number | undefined | null,
+	isDc = false,
+	isDarkBg = false
+): string {
+	const base = voltageColor(maxVolts, isDc, isDarkBg);
+	const rgb = parseHexRgb(base);
+	const bgLum = isDarkBg ? POPUP_BG_LUM.dark : POPUP_BG_LUM.light;
+	if (contrastRatio(relativeLuminance(rgb), bgLum) >= MIN_TEXT_CONTRAST) {
+		return base;
+	}
+	const target = isDarkBg ? 255 : 0;
+	let lo = 0;
+	let hi = 1;
+	for (let i = 0; i < 12; i++) {
+		const mid = (lo + hi) / 2;
+		const blended: [number, number, number] = [
+			rgb[0] + (target - rgb[0]) * mid,
+			rgb[1] + (target - rgb[1]) * mid,
+			rgb[2] + (target - rgb[2]) * mid
+		];
+		if (contrastRatio(relativeLuminance(blended), bgLum) >= MIN_TEXT_CONTRAST) {
+			hi = mid;
+		} else {
+			lo = mid;
+		}
+	}
+	return toHexRgb([
+		rgb[0] + (target - rgb[0]) * hi,
+		rgb[1] + (target - rgb[1]) * hi,
+		rgb[2] + (target - rgb[2]) * hi
+	]);
+}
