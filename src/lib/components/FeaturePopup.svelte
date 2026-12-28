@@ -72,7 +72,7 @@ import {
 	type CircuitBbox,
 	type CircuitSummary,
 	circuitDescription,
-	formatCircuitKm,
+	circuitSubtext,
 	formatCircuitLengthFull,
 	formatCircuitSubstations,
 	parseCircuitBbox,
@@ -586,6 +586,7 @@ function featureLinks(p: Record<string, unknown>): FeatureLink[] {
 						<ul class="divide-y divide-neutral-200/70 dark:divide-neutral-800/70">
 							{#each circuitSummaries as circuit (circuit.id)}
 								{const desc = $derived(circuitDescription(circuit, excludeSubstation))}
+								{const subtext = $derived(circuitSubtext(circuit))}
 								{const nameColor = $derived(voltageTextColor(circuit.mv, circuit.dc, isDarkUi))}
 								<li class="flex items-center justify-between gap-2 py-1.5 first:pt-0 last:pb-0">
 									<div class="min-w-0">
@@ -596,9 +597,9 @@ function featureLinks(p: Record<string, unknown>): FeatureLink[] {
 										>
 											{desc}
 										</div>
-										{#if circuit.km !== undefined}
+										{#if subtext}
 											<div class="text-[11px] text-neutral-500 dark:text-neutral-400">
-												{formatCircuitKm(circuit.km)}
+												{subtext}
 											</div>
 										{/if}
 									</div>
