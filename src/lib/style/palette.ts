@@ -263,3 +263,44 @@ export function voltageTextColor(
 		rgb[2] + (target - rgb[2]) * hi
 	]);
 }
+
+export interface ColoredVoltageToken {
+	text: string;
+	color?: string;
+}
+
+function parseFormattedVoltageVolts(token: string): number | undefined {
+	const kv = token.match(/^([0-9]+(?:\.[0-9]+)?)\s*kV$/i);
+	if (kv) {
+		const n = Number(kv[1]);
+		return Number.isFinite(n) ? Math.round(n * 1000) : undefined;
+	}
+	const v = token.match(/^([0-9]+(?:\.[0-9]+)?)\s*V$/i);
+	if (v) {
+		const n = Number(v[1]);
+		return Number.isFinite(n) ? Math.round(n) : undefined;
+	}
+	return undefined;
+}
+
+/**
+ * Splits a formatted voltage string (e.g. `230 kV; 115 kV`) into individual
+ * tokens paired with their contrast-adjusted voltage text color.
+ */
+export function parseVoltageTextTokens(
+	raw: string,
+	isDc = false,
+	isDarkBg = false
+): ColoredVoltageToken[] {
+	return raw
+		.split(';')
+		.map((part) => part.trim())
+		.filter(Boolean)
+		.map((text) => {
+			const volts = parseFormattedVoltageVolts(text);
+			return {
+				text,
+				color: volts !== undefined ? voltageTextColor(volts, isDc, isDarkBg) : undefined
+			};
+		});
+}

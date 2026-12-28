@@ -87,7 +87,7 @@ import {
 } from '#lib/data-viewer.js';
 import { parseFeatureGridIds } from '#lib/grids.js';
 import { resolveRefUrl } from '#lib/ref-links.js';
-import { voltageTextColor } from '#lib/style/palette.js';
+import { parseVoltageTextTokens, voltageTextColor } from '#lib/style/palette.js';
 
 interface Props {
 	features: InspectedFeature[];
@@ -202,6 +202,7 @@ interface FeatureRow {
 	label: string;
 	value: string;
 	links?: { label: string; href: string }[];
+	voltage?: { raw: string; isDc: boolean };
 }
 
 interface FeatureLink {
@@ -267,7 +268,10 @@ function featureRows(p: Record<string, unknown>): FeatureRow[] {
 		if (comp) list.push({ label: 'Compensator', value: comp });
 	}
 	if (p.rating) list.push({ label: 'Rating', value: String(p.rating) });
-	if (p.voltage_pretty) list.push({ label: 'Voltage', value: String(p.voltage_pretty) });
+	if (p.voltage_pretty) {
+		const raw = String(p.voltage_pretty);
+		list.push({ label: 'Voltage', value: raw, voltage: { raw, isDc: p.is_dc === true } });
+	}
 	if (p.is_dc === true) {
 		list.push({ label: 'Frequency', value: 'DC (0 Hz)' });
 	} else if (p.frequency) {
@@ -358,6 +362,14 @@ function featureLinks(p: Record<string, unknown>): FeatureLink[] {
 }
 </script>
 
+{#snippet voltageValues(raw: string, isDc: boolean)}
+	{#each parseVoltageTextTokens(raw, isDc, isDarkUi) as tok, idx}
+		{#if idx > 0}<span class="text-neutral-400 dark:text-neutral-500">; </span>{/if}<span
+			style:color={tok.color}>{tok.text}</span
+		>
+	{/each}
+{/snippet}
+
 {#snippet metadataRow(label: string, content: Snippet)}
 	<div class="flex justify-between gap-3 py-1">
 		<dt class="text-neutral-500 dark:text-neutral-400">{label}</dt>
@@ -420,9 +432,6 @@ function featureLinks(p: Record<string, unknown>): FeatureLink[] {
 			{const p = $derived(feature.props)}
 			{const dv = $derived(parseDataViewerFeature(p))}
 			{const title = $derived(dv ? dv.title : featureTitle(p))}
-			{const subtitle = $derived(
-				dv ? dv.subtitle : p.voltage_pretty ? String(p.voltage_pretty) : undefined
-			)}
 			{const rows = $derived<FeatureRow[]>(dv ? dv.rows : featureRows(p))}
 			{const links = $derived(dv ? dataViewerLinks(dv) : featureLinks(p))}
 			{const gridIds = $derived(dv ? [] : parseFeatureGridIds(p))}
@@ -464,8 +473,12 @@ function featureLinks(p: Record<string, unknown>): FeatureLink[] {
 						>
 							{title}
 						</h3>
-						{#if subtitle}
-							<p class="text-[11px] text-amber-600 dark:text-amber-400">{subtitle}</p>
+						{#if dv?.subtitle}
+							<p class="text-[11px] text-amber-600 dark:text-amber-400">{dv.subtitle}</p>
+						{:else if !dv && p.voltage_pretty}
+							<p class="text-[11px] font-medium">
+								{@render voltageValues(String(p.voltage_pretty), p.is_dc === true)}
+							</p>
 						{/if}
 					</div>
 					{#if features.length === 1 && i === 0}
@@ -518,6 +531,8 @@ function featureLinks(p: Record<string, unknown>): FeatureLink[] {
 										</a>
 									{/each}
 								</span>
+							{:else if row.voltage}
+								{@render voltageValues(row.voltage.raw, row.voltage.isDc)}
 							{:else}
 								{row.value}
 							{/if}
