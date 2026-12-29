@@ -7,7 +7,7 @@
 		"#lib/*": "./src/lib/*"
 	},
 	"scripts": {
-		"dev": "vite dev",
+		"dev": "npm run build:sprites && vite dev",
 		"build": "npm run build:style && npm run build:josm && vite build",
 		"build:sprites": "bash scripts/build-sprites.sh",
 		"build:style": "node --experimental-strip-types scripts/build-overlay-style.ts",
