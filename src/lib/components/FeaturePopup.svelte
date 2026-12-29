@@ -202,7 +202,6 @@ interface FeatureRow {
 	label: string;
 	value: string;
 	links?: { label: string; href: string }[];
-	voltage?: { raw: string; isDc: boolean };
 }
 
 interface FeatureLink {
@@ -268,10 +267,6 @@ function featureRows(p: Record<string, unknown>): FeatureRow[] {
 		if (comp) list.push({ label: 'Compensator', value: comp });
 	}
 	if (p.rating) list.push({ label: 'Rating', value: String(p.rating) });
-	if (p.voltage_pretty) {
-		const raw = String(p.voltage_pretty);
-		list.push({ label: 'Voltage', value: raw, voltage: { raw, isDc: p.is_dc === true } });
-	}
 	if (p.is_dc === true) {
 		list.push({ label: 'Frequency', value: 'DC (0 Hz)' });
 	} else if (p.frequency) {
@@ -531,8 +526,6 @@ function featureLinks(p: Record<string, unknown>): FeatureLink[] {
 										</a>
 									{/each}
 								</span>
-							{:else if row.voltage}
-								{@render voltageValues(row.voltage.raw, row.voltage.isDc)}
 							{:else}
 								{row.value}
 							{/if}
