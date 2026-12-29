@@ -16,8 +16,7 @@ Web frontend for **ΩSM** (`ohmsm`, [ohmsm.org](https://ohmsm.org)), an interact
 
 ```bash
 npm ci
-npm run build:sprites   # compile icons/*.svg -> static/sprites/power{,@2x}.{png,json}
-npm run dev             # dev server on http://localhost:5173
+npm run dev             # rebuilds sprites from icons/*.svg and starts dev server on http://localhost:5173
 ```
 
 By default, Vite proxies `/tiles/*` to `https://ohmsm.org` so the dev server works without running a local tile backend. To develop against a local [`powermap-tiles`](https://github.com/kreed/powermap-tiles) instance:
