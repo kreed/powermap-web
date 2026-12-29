@@ -49,7 +49,8 @@ const { values } = parseArgs({
 const layers = buildPowerLayers({
 	visibility: { lines: true, substations: true, plants: true, equipment: true },
 	isDarkBg: true,
-	gridFilter: null
+	gridFilter: null,
+	enableParallax: false
 }).map((layer) => {
 	if (layer.type === 'symbol' && layer.layout && 'text-field' in layer.layout) {
 		return {
