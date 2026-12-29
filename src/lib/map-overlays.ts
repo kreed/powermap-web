@@ -9,6 +9,7 @@ import {
 	HISTORY_SOURCE_ID,
 	type LayerVisibility,
 	updatePowerLayerVisibility,
+	updatePowerParallax,
 	updatePowerTimeFilter
 } from '#lib/style/power-layers.js';
 
@@ -47,6 +48,7 @@ export function ensureLiveOverlay(
 			map.addLayer(layer);
 		}
 	}
+	updatePowerParallax(map);
 }
 
 export function attachHistoryOverlay(
@@ -77,6 +79,7 @@ export function attachHistoryOverlay(
 			map.addLayer(layer);
 		}
 	}
+	updatePowerParallax(map, HISTORY_LAYER_PREFIX);
 }
 
 export function attachMapOverlays(

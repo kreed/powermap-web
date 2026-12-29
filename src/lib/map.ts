@@ -54,6 +54,86 @@ export function toAbsoluteUrl(path: string): string {
 	return path;
 }
 
+function registerParallaxSprites(map: maplibregl.Map): void {
+	if (typeof document === 'undefined') return;
+
+	if (!map.hasImage('power:parallax_leg')) {
+		const w = 16;
+		const h = 72;
+		const canvas = document.createElement('canvas');
+		canvas.width = w;
+		canvas.height = h;
+		const ctx = canvas.getContext('2d');
+		if (ctx) {
+			// Soft light halo on left/right of vertical steel post
+			ctx.fillStyle = 'rgba(244, 244, 245, 0.85)';
+			ctx.fillRect(4, 0, 8, h);
+			// Vertical steel column core (slightly darker near base for 3D depth)
+			const grad = ctx.createLinearGradient(0, 0, 0, h);
+			grad.addColorStop(0, '#52525b');
+			grad.addColorStop(1, '#27272a');
+			ctx.fillStyle = grad;
+			ctx.fillRect(6, 0, 4, h);
+			map.addImage('power:parallax_leg', ctx.getImageData(0, 0, w, h), { pixelRatio: 2 });
+		}
+	}
+
+	if (!map.hasImage('power:parallax_tower_leg')) {
+		const w = 32;
+		const h = 72;
+		const canvas = document.createElement('canvas');
+		canvas.width = w;
+		canvas.height = h;
+		const ctx = canvas.getContext('2d');
+		if (ctx) {
+			const drawTruss = (strokeStyle: string, lineWidth: number) => {
+				ctx.strokeStyle = strokeStyle;
+				ctx.lineWidth = lineWidth;
+				ctx.lineCap = 'round';
+				ctx.lineJoin = 'round';
+				// Tapered outer pylon legs (top width 6px -> base width 18px)
+				ctx.beginPath();
+				ctx.moveTo(13, 1);
+				ctx.lineTo(7, h - 1);
+				ctx.moveTo(19, 1);
+				ctx.lineTo(25, h - 1);
+				// Two clean X-brace bays
+				ctx.moveTo(13, 4);
+				ctx.lineTo(22, 36);
+				ctx.moveTo(19, 4);
+				ctx.lineTo(10, 36);
+				ctx.moveTo(10, 36);
+				ctx.lineTo(24, h - 3);
+				ctx.moveTo(22, 36);
+				ctx.lineTo(8, h - 3);
+				ctx.stroke();
+			};
+			drawTruss('rgba(244, 244, 245, 0.8)', 4.2);
+			drawTruss('#3f3f46', 2.0);
+			map.addImage('power:parallax_tower_leg', ctx.getImageData(0, 0, w, h), { pixelRatio: 2 });
+		}
+	}
+
+	if (!map.hasImage('power:parallax_dropper')) {
+		// SDF vertical bar tinted with exact voltage color via icon-color + icon-halo-color
+		// for mixed-tier junctions (vertical drop-leads connecting overhead lines to bays/busbars).
+		const w = 16;
+		const h = 72;
+		const canvas = document.createElement('canvas');
+		canvas.width = w;
+		canvas.height = h;
+		const ctx = canvas.getContext('2d');
+		if (ctx) {
+			ctx.fillStyle = '#ffffff';
+			ctx.fillRect(6, 0, 4, h);
+			map.addImage('power:parallax_dropper', ctx.getImageData(0, 0, w, h), {
+				pixelRatio: 2,
+				sdf: true
+			});
+		}
+	}
+}
+
 export function registerPowerSprite(map: maplibregl.Map): void {
 	const spriteUrl = `${window.location.origin}/sprites/power`;
 	const mapWithSprite = map as maplibregl.Map & {
@@ -66,6 +146,7 @@ export function registerPowerSprite(map: maplibregl.Map): void {
 			// Sprite already registered on this style
 		}
 	}
+	registerParallaxSprites(map);
 }
 
 export function currentMapView(map: maplibregl.Map): MapView {

@@ -59,10 +59,12 @@ import {
 } from '#lib/style/data-viewer-layers.js';
 import {
 	CLICKABLE_LAYER_IDS,
+	HISTORY_LAYER_PREFIX,
 	HISTORY_MIN_TS,
 	HISTORY_SOURCE_ID,
 	type LayerVisibility,
-	updatePowerGridHighlight
+	updatePowerGridHighlight,
+	updatePowerParallax
 } from '#lib/style/power-layers.js';
 import DataViewerBar from './DataViewerBar.svelte';
 import FeaturePopup, {
@@ -586,6 +588,8 @@ onMount(() => {
 		zoom: initial.view.zoom,
 		bearing: initial.view.bearing ?? 0,
 		pitch: initial.view.pitch ?? 0,
+		maxPitch: 65,
+		zoomLevelsToOverscale: 22,
 		hash: false,
 		attributionControl: false,
 		transformRequest: (url, resourceType) => {
@@ -606,16 +610,23 @@ onMount(() => {
 		}
 	);
 
-	const navControl = new maplibregl.NavigationControl();
+	const navControl = new maplibregl.NavigationControl({ visualizePitch: true });
 	const navControlEl = navControl.onAdd(map);
 	navControlContainer?.appendChild(navControlEl);
 	map.addControl(new maplibregl.ScaleControl(), 'bottom-left');
+
+	const syncMainParallax = () => {
+		if (!mainPane.styleLoaded) return;
+		updatePowerParallax(map);
+		updatePowerParallax(map, HISTORY_LAYER_PREFIX);
+	};
 
 	map.on('style.load', () => {
 		mainPane.styleLoaded = true;
 		const ts = mainTs;
 		mainPane.handoff.reset(ts === null ? 'live' : 'history');
 		attachMapOverlays(map, { visibility, isDarkBg }, ts, mainGridFilter);
+		syncMainParallax();
 		syncDataViewerOverlay(map, true, {
 			active: activeTool === 'data' && !splitView,
 			datasets,
@@ -634,12 +645,16 @@ onMount(() => {
 	});
 
 	const onMoveEnd = () => scheduleViewportGridRefresh();
+	const onZoom = () => syncMainParallax();
+	const onPitch = () => syncMainParallax();
 	const onSourceData = (e: maplibregl.MapSourceDataEvent) => {
 		if (e.sourceId === 'power' && e.isSourceLoaded) {
 			scheduleViewportGridRefresh();
 		}
 	};
 	map.on('moveend', onMoveEnd);
+	map.on('zoom', onZoom);
+	map.on('pitch', onPitch);
 	map.on('sourcedata', onSourceData);
 
 	wirePaneInspector(
@@ -656,6 +671,8 @@ onMount(() => {
 			viewportRefreshTimer = undefined;
 		}
 		map.off('moveend', onMoveEnd);
+		map.off('zoom', onZoom);
+		map.off('pitch', onPitch);
 		map.off('sourcedata', onSourceData);
 		navControl.onRemove();
 		unbindNavigation();
@@ -680,9 +697,17 @@ $effect(() => {
 		zoom: main.getZoom(),
 		bearing: main.getBearing(),
 		pitch: main.getPitch(),
+		maxPitch: 65,
+		zoomLevelsToOverscale: 22,
 		attributionControl: false
 	});
 	comparePane.map = leftMap;
+
+	const syncCompareParallax = () => {
+		if (!comparePane.styleLoaded) return;
+		updatePowerParallax(leftMap);
+		updatePowerParallax(leftMap, HISTORY_LAYER_PREFIX);
+	};
 
 	leftMap.addControl(new maplibregl.ScaleControl(), 'bottom-left');
 	leftMap.on('style.load', () => {
@@ -690,6 +715,7 @@ $effect(() => {
 		const ts = compareTs;
 		comparePane.handoff.reset(ts === null ? 'live' : 'history');
 		attachMapOverlays(leftMap, { visibility, isDarkBg }, ts, compareGridFilter);
+		syncCompareParallax();
 		syncDataViewerOverlay(leftMap, true, {
 			active: activeTool === 'data' && splitView,
 			datasets,
@@ -725,12 +751,17 @@ $effect(() => {
 	const syncMainToLeft = () => syncCamera(main, leftMap);
 	const syncLeftToMain = () => syncCamera(leftMap, main);
 
+	leftMap.on('zoom', syncCompareParallax);
+	leftMap.on('pitch', syncCompareParallax);
+
 	main.on('move', syncMainToLeft);
 	leftMap.on('move', syncLeftToMain);
 
 	return () => {
 		main.off('move', syncMainToLeft);
 		leftMap.off('move', syncLeftToMain);
+		leftMap.off('zoom', syncCompareParallax);
+		leftMap.off('pitch', syncCompareParallax);
 		comparePane.teardown();
 	};
 });
