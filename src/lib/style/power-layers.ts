@@ -666,6 +666,7 @@ const LAYER_CATEGORIES: ReadonlyArray<{ id: string; category: keyof LayerVisibil
 	{ id: 'plant_outline', category: 'plants' },
 	{ id: 'line_substation_casing', category: 'lines' },
 	...POWER_LINE_LAYERS.map((l) => ({ id: l.id, category: 'lines' as const })),
+	{ id: 'line_junction', category: 'lines' },
 	{ id: 'line_construction', category: 'lines' },
 	{ id: 'line_portal_casing', category: 'equipment' },
 	{ id: 'line_portal', category: 'equipment' },
@@ -693,6 +694,7 @@ const LAYER_BASE_FILTERS: ReadonlyArray<{ id: string; filter?: FilterSpecificati
 	{ id: 'plant_outline', filter: PLANT_OUTLINE_FILTER },
 	{ id: 'line_substation_casing', filter: SUBSTATION_LINE_CASING_FILTER },
 	...POWER_LINE_LAYERS.map((l) => ({ id: l.id, filter: l.filter })),
+	{ id: 'line_junction' },
 	{ id: 'line_construction', filter: LINE_CONSTRUCTION_FILTER },
 	{ id: 'line_portal_casing', filter: LINE_PORTAL_FILTER },
 	{ id: 'line_portal', filter: LINE_PORTAL_FILTER },
@@ -954,7 +956,37 @@ export function buildPowerLayers({
 	// Symbol layer order (bottom -> top) controls MapLibre collision priority in reverse:
 	// layers added later are placed first and win space over earlier symbol layers.
 	// Order: line/equipment/perimeter labels < supports < equipment/converters < generators < centroid substations < minor plants < major plants.
+	const lineJunctionFilter = filter(undefined);
 	layers.push(
+		{
+			id: id('line_junction'),
+			type: 'circle',
+			source,
+			'source-layer': 'power-junction',
+			minzoom: 15,
+			...(lineJunctionFilter ? { filter: lineJunctionFilter } : {}),
+			layout: { visibility: vis(visibility.lines) },
+			paint: {
+				'circle-radius': [
+					'interpolate',
+					['linear'],
+					['zoom'],
+					15,
+					['case', ['==', ['get', 'on_busbar'], true], 3.4, 2.5],
+					16,
+					['case', ['==', ['get', 'on_busbar'], true], 4.4, 3.1],
+					17,
+					['case', ['==', ['get', 'on_busbar'], true], 5.0, 3.5],
+					18,
+					['case', ['==', ['get', 'on_busbar'], true], 5.4, 3.9]
+				],
+				'circle-color': lineColorPaint({ voltageProperty: 'max_voltage' }, gridFilter, isDarkBg),
+				'circle-opacity': lineOpacityPaint(gridFilter),
+				'circle-stroke-color': labelHalo,
+				'circle-stroke-width': ['interpolate', ['linear'], ['zoom'], 15, 1.0, 17, 1.4, 18, 1.6],
+				'circle-stroke-opacity': lineOpacityPaint(gridFilter)
+			}
+		},
 		{
 			id: id('line_construction'),
 			type: 'line',
@@ -1451,6 +1483,17 @@ export function updatePowerGridHighlight(
 			map.setPaintProperty(layer.id, 'line-color', ['case', match, baseColor, '#4b5563']);
 			map.setPaintProperty(layer.id, 'line-opacity', matchedLineOpacity);
 		}
+		if (map.getLayer('line_junction')) {
+			const baseJunctionColor = lineColorPaint({ voltageProperty: 'max_voltage' }, null, isDarkBg);
+			map.setPaintProperty('line_junction', 'circle-color', [
+				'case',
+				match,
+				baseJunctionColor,
+				'#4b5563'
+			]);
+			map.setPaintProperty('line_junction', 'circle-opacity', matchedLineOpacity);
+			map.setPaintProperty('line_junction', 'circle-stroke-opacity', matchedLineOpacity);
+		}
 
 		setLayerPaintIfPresent(map, 'line_construction', 'line-opacity', matchOpacity(0.8));
 		setLayerPaintIfPresent(map, 'line_label', 'text-opacity', matchOpacity(1, 0.12));
@@ -1520,6 +1563,15 @@ export function updatePowerGridHighlight(
 		if (!map.getLayer(layer.id)) continue;
 		map.setPaintProperty(layer.id, 'line-color', lineColorPaint(layer, gridFilter, isDarkBg));
 		map.setPaintProperty(layer.id, 'line-opacity', lineOpacity);
+	}
+	if (map.getLayer('line_junction')) {
+		map.setPaintProperty(
+			'line_junction',
+			'circle-color',
+			lineColorPaint({ voltageProperty: 'max_voltage' }, gridFilter, isDarkBg)
+		);
+		map.setPaintProperty('line_junction', 'circle-opacity', lineOpacity);
+		map.setPaintProperty('line_junction', 'circle-stroke-opacity', lineOpacity);
 	}
 
 	const setOpacity = (
