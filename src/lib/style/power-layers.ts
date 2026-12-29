@@ -616,7 +616,6 @@ const LINE_LABEL_FILTER: FilterSpecification = [
 ];
 const LINE_PORTAL_FILTER: FilterSpecification = ['==', ['get', 'kind'], 'portal'];
 const PORTAL_POST_FILTER: FilterSpecification = ['==', ['get', 'kind'], 'portal_post'];
-const LINE_JUNCTION_FILTER: FilterSpecification = ['==', ['get', 'kind'], 'junction'];
 const SUBSTATION_POINT_FILTER: FilterSpecification = ['==', ['get', 'kind'], 'substation'];
 const SUPPORT_SYMBOLS_FILTER: FilterSpecification = [
 	'in',
@@ -695,7 +694,7 @@ const LAYER_BASE_FILTERS: ReadonlyArray<{ id: string; filter?: FilterSpecificati
 	{ id: 'plant_outline', filter: PLANT_OUTLINE_FILTER },
 	{ id: 'line_substation_casing', filter: SUBSTATION_LINE_CASING_FILTER },
 	...POWER_LINE_LAYERS.map((l) => ({ id: l.id, filter: l.filter })),
-	{ id: 'line_junction', filter: LINE_JUNCTION_FILTER },
+	{ id: 'line_junction' },
 	{ id: 'line_construction', filter: LINE_CONSTRUCTION_FILTER },
 	{ id: 'line_portal_casing', filter: LINE_PORTAL_FILTER },
 	{ id: 'line_portal', filter: LINE_PORTAL_FILTER },
@@ -957,14 +956,15 @@ export function buildPowerLayers({
 	// Symbol layer order (bottom -> top) controls MapLibre collision priority in reverse:
 	// layers added later are placed first and win space over earlier symbol layers.
 	// Order: line/equipment/perimeter labels < supports < equipment/converters < generators < centroid substations < minor plants < major plants.
+	const lineJunctionFilter = filter(undefined);
 	layers.push(
 		{
 			id: id('line_junction'),
 			type: 'circle',
 			source,
-			'source-layer': 'power-point',
+			'source-layer': 'power-junction',
 			minzoom: 15,
-			filter: filter(LINE_JUNCTION_FILTER),
+			...(lineJunctionFilter ? { filter: lineJunctionFilter } : {}),
 			layout: { visibility: vis(visibility.lines) },
 			paint: {
 				'circle-radius': [
