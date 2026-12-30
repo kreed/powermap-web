@@ -1,8 +1,8 @@
 // Single source of truth for powermap cartography (shared by web map and raster overlay).
 
-export type VoltageGroup = 'transmission' | 'subtransmission' | 'distribution';
+type VoltageGroup = 'transmission' | 'subtransmission' | 'distribution';
 
-export interface VoltageTier {
+interface VoltageTier {
 	/** Minimum voltage in Volts (inclusive) for step/range styling */
 	minVolts: number;
 	color: string;
@@ -27,6 +27,23 @@ export const HVDC_COLORS = {
 export const GENERATOR_POLYGON_COLORS = {
 	fill: '#818cf8',
 	outline: '#6366f1'
+} as const;
+
+export const MAP_THEME_COLORS = {
+	light: {
+		label: '#374151',
+		halo: '#ffffff',
+		disused: '#6b7280',
+		construction: '#b45309',
+		plantOutline: '#525252'
+	},
+	dark: {
+		label: '#f3f4f6',
+		halo: '#09090b',
+		disused: '#9ca3af',
+		construction: '#fcd34d',
+		plantOutline: '#a3a3a3'
+	}
 } as const;
 
 export const EQUIPMENT_KINDS: ReadonlyArray<{ kind: string; minzoom: number }> = [
@@ -172,11 +189,7 @@ export function voltageColorExpression(
  * Resolves the map palette color for a numeric voltage in Volts (plus optional DC flag),
  * matching `voltageColorFromExpr` / `VOLTAGE_TIERS`.
  */
-export function voltageColor(
-	maxVolts: number | undefined | null,
-	isDc = false,
-	isDarkBg = false
-): string {
+function voltageColor(maxVolts: number | undefined | null, isDc = false, isDarkBg = false): string {
 	const v = typeof maxVolts === 'number' && Number.isFinite(maxVolts) ? maxVolts : 0;
 	if (isDc && v >= HVDC_MIN_VOLTS) {
 		return isDarkBg ? HVDC_COLORS.dark : HVDC_COLORS.light;
@@ -264,7 +277,7 @@ export function voltageTextColor(
 	]);
 }
 
-export interface ColoredVoltageToken {
+interface ColoredVoltageToken {
 	text: string;
 	color?: string;
 }

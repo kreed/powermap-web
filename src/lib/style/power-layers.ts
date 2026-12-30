@@ -9,6 +9,7 @@ import {
 	FUEL_ICONS,
 	GENERATOR_POLYGON_COLORS,
 	HVDC_MIN_VOLTS,
+	MAP_THEME_COLORS,
 	MISSING_VOLTAGE_COLOR,
 	voltageColorExpression,
 	voltageColorFromExpr
@@ -16,9 +17,9 @@ import {
 
 /** Archive lower bound: 2012-01-01T00:00:00Z */
 export const HISTORY_MIN_TS = 1_325_376_000;
-
 export const HISTORY_SOURCE_ID = 'power-history';
 export const HISTORY_LAYER_PREFIX = 'history_';
+export const EARTH_CIRCUMFERENCE_M_PER_PX = 156543.03392;
 
 export interface LayerVisibility {
 	lines: boolean;
@@ -27,7 +28,7 @@ export interface LayerVisibility {
 	equipment: boolean;
 }
 
-export interface LineLayerSpec {
+interface LineLayerSpec {
 	id: string;
 	filter: FilterSpecification;
 	voltageProperty?: string | string[];
@@ -38,6 +39,10 @@ export interface LineLayerSpec {
 	cap?: 'butt' | 'round' | 'square';
 	sortKey?: ExpressionSpecification | number;
 	minzoom?: number;
+}
+
+function zoomLinear(...stops: unknown[]): ExpressionSpecification {
+	return ['interpolate', ['linear'], ['zoom'], ...stops] as ExpressionSpecification;
 }
 
 const DEFAULT_LINE_WIDTH: ExpressionSpecification = [
@@ -51,20 +56,7 @@ const DEFAULT_LINE_WIDTH: ExpressionSpecification = [
 	14,
 	3.5
 ];
-
-const PARALLEL_LINE_WIDTH: ExpressionSpecification = [
-	'interpolate',
-	['linear'],
-	['zoom'],
-	2,
-	1.0,
-	8,
-	1.3,
-	12,
-	1.9,
-	15,
-	2.6
-];
+const PARALLEL_LINE_WIDTH = zoomLinear(2, 1.0, 8, 1.3, 12, 1.9, 15, 2.6);
 
 const PARALLEL_OFFSET_STOPS: ReadonlyArray<readonly [number, number]> = [
 	[8, 0.9],
@@ -72,14 +64,6 @@ const PARALLEL_OFFSET_STOPS: ReadonlyArray<readonly [number, number]> = [
 	[14, 2.2],
 	[16, 2.8]
 ];
-
-function parallelOffset(multiplier: number): ExpressionSpecification {
-	const stops: unknown[] = [6, 0];
-	for (const [zoom, unit] of PARALLEL_OFFSET_STOPS) {
-		stops.push(zoom, Number((unit * multiplier).toFixed(2)));
-	}
-	return ['interpolate', ['linear'], ['zoom'], ...stops] as ExpressionSpecification;
-}
 
 const CIRCUIT_COUNT: ExpressionSpecification = ['to-number', ['get', 'circuits'], 1];
 const VOLTAGE_COUNT: ExpressionSpecification = ['coalesce', ['get', 'voltage_count'], 0];
@@ -94,49 +78,17 @@ const IS_OVERHEAD_REGULAR: ExpressionSpecification = [
 	['!', IS_BAY],
 	['!', IS_UNDERGROUND_TIER]
 ];
-
-const BUSBAR_LINE_WIDTH: ExpressionSpecification = [
-	'interpolate',
-	['linear'],
-	['zoom'],
-	8,
-	1.5,
-	12,
-	2.6,
-	14,
-	5.0,
-	16,
-	6.8,
-	18,
-	8.2,
-	19,
-	9.0
+const IS_MINOR_OVERHEAD: ExpressionSpecification = [
+	'all',
+	['==', ['get', 'kind'], 'minor_line'],
+	['!', IS_BUSBAR],
+	['!', IS_BAY],
+	['!', IS_UNDERGROUND_TIER]
 ];
 
-const BAY_LINE_WIDTH: ExpressionSpecification = [
-	'interpolate',
-	['linear'],
-	['zoom'],
-	8,
-	1.0,
-	12,
-	1.4,
-	14,
-	2.0,
-	16,
-	3.6,
-	17,
-	5.6,
-	18,
-	7.6,
-	19,
-	8.6
-];
-
-const SUBSTATION_CASING_WIDTH: ExpressionSpecification = [
-	'interpolate',
-	['linear'],
-	['zoom'],
+const BUSBAR_LINE_WIDTH = zoomLinear(8, 1.5, 12, 2.6, 14, 5.0, 16, 6.8, 18, 8.2, 19, 9.0);
+const BAY_LINE_WIDTH = zoomLinear(8, 1.0, 12, 1.4, 14, 2.0, 16, 3.6, 17, 5.6, 18, 7.6, 19, 8.6);
+const SUBSTATION_CASING_WIDTH = zoomLinear(
 	8,
 	['case', IS_BUSBAR, 2.5, 2.0],
 	12,
@@ -151,19 +103,15 @@ const SUBSTATION_CASING_WIDTH: ExpressionSpecification = [
 	['case', IS_BUSBAR, 11.0, 9.6],
 	19,
 	['case', IS_BUSBAR, 11.8, 10.6]
-];
-
-const OVERHEAD_CASING_WIDTH: ExpressionSpecification = [
-	'interpolate',
-	['linear'],
-	['zoom'],
+);
+const OVERHEAD_CASING_WIDTH = zoomLinear(
 	15.5,
 	['case', ['==', ['get', 'kind'], 'minor_line'], 3.1, 4.8],
 	17,
 	['case', ['==', ['get', 'kind'], 'minor_line'], 3.3, 4.6],
 	18,
 	['case', ['==', ['get', 'kind'], 'minor_line'], 3.3, 4.4]
-];
+);
 
 const TRACK_COUNT: ExpressionSpecification = ['min', 4, ['max', 1, VOLTAGE_COUNT, CIRCUIT_COUNT]];
 const IS_TWO_TRACK: ExpressionSpecification = ['==', TRACK_COUNT, 2];
@@ -174,13 +122,17 @@ const IS_MULTI_TRACK: ExpressionSpecification = ['>=', TRACK_COUNT, 2];
 
 function multiTrackOffset(multipliers: {
 	four: number;
-	three: number;
+	three?: number;
 	two?: number;
 	one?: number;
 }): ExpressionSpecification {
 	const stops: unknown[] = [6, 0];
 	for (const [zoom, unit] of PARALLEL_OFFSET_STOPS) {
 		const val = (m: number) => Number((unit * m).toFixed(2));
+		if (multipliers.three === undefined) {
+			stops.push(zoom, val(multipliers.four));
+			continue;
+		}
 		const expr: unknown[] = ['case', IS_FOUR_TRACK, val(multipliers.four)];
 		if (multipliers.two !== undefined) {
 			expr.push(IS_THREE_TRACK, val(multipliers.three));
@@ -194,13 +146,10 @@ function multiTrackOffset(multipliers: {
 		}
 		stops.push(zoom, expr);
 	}
-	return ['interpolate', ['linear'], ['zoom'], ...stops] as ExpressionSpecification;
+	return zoomLinear(...stops);
 }
 
-const TRACK_1_WIDTH: ExpressionSpecification = [
-	'interpolate',
-	['linear'],
-	['zoom'],
+const TRACK_1_WIDTH = zoomLinear(
 	2,
 	['case', IS_MULTI_TRACK, 1.0, 1.2],
 	8,
@@ -215,12 +164,7 @@ const TRACK_1_WIDTH: ExpressionSpecification = [
 	['case', IS_MULTI_TRACK, 2.6, 2.8],
 	18,
 	['case', IS_MULTI_TRACK, 2.6, 2.6]
-];
-
-const TRACK_1_OFFSET = multiTrackOffset({ four: -3, three: -2, two: -1, one: 0 });
-const TRACK_2_OFFSET = multiTrackOffset({ four: -1, three: 0, two: 1 });
-const TRACK_3_OFFSET = multiTrackOffset({ four: 1, three: 2 });
-const TRACK_4_OFFSET = parallelOffset(3);
+);
 
 function trackVoltageExpr(voltageProperty: string | string[]): ExpressionSpecification {
 	const props = Array.isArray(voltageProperty) ? voltageProperty : [voltageProperty];
@@ -232,36 +176,30 @@ function voltageSortKeyFromExpr(v: ExpressionSpecification): ExpressionSpecifica
 	return ['case', ['all', IS_DC, ['>=', v, HVDC_MIN_VOLTS]], ['max', v, 500_000], v];
 }
 
-export function voltageSortKey(voltageProperty: string | string[]): ExpressionSpecification {
+function voltageSortKey(voltageProperty: string | string[]): ExpressionSpecification {
 	return voltageSortKeyFromExpr(trackVoltageExpr(voltageProperty));
 }
 
-interface VoltageBandSpec {
-	id: string;
-	minzoom?: number;
-	filter: (v: ExpressionSpecification) => ExpressionSpecification;
+function lineLayerSortKeyFromExpr(v: ExpressionSpecification): ExpressionSpecification {
+	// Respect explicit OSM `layer` when present within a band, falling back to voltage ordering.
+	return ['+', ['*', ['coalesce', ['get', 'layer'], 0], 2_000_000], voltageSortKeyFromExpr(v)];
 }
 
 // Overhead lines and cables are banded by voltage group (distribution < subtransmission < transmission)
-// and within each band stacked track 3 -> track 2 -> track 1 with line-sort-key = track voltage,
+// and within each band stacked track 4 -> track 3 -> track 2 -> track 1 with line-sort-key = track voltage,
 // so higher-voltage lines always render above lower-voltage single- or multi-circuit lines.
-// Low-voltage/untagged DC lines (< 40 kV, e.g. railway traction & electrode lines) stay in the
-// distribution band rather than being promoted to transmission/HVDC.
-const VOLTAGE_BANDS: ReadonlyArray<VoltageBandSpec> = [
-	{
-		id: 'dist',
-		minzoom: 8,
-		filter: (v) => ['<', v, HVDC_MIN_VOLTS]
-	},
+const VOLTAGE_BANDS: ReadonlyArray<{
+	id: string;
+	minzoom?: number;
+	filter: (v: ExpressionSpecification) => ExpressionSpecification;
+}> = [
+	{ id: 'dist', minzoom: 8, filter: (v) => ['<', v, HVDC_MIN_VOLTS] },
 	{
 		id: 'subtx',
 		minzoom: 5,
 		filter: (v) => ['all', ['>=', v, HVDC_MIN_VOLTS], ['<', v, 200_000]]
 	},
-	{
-		id: 'tx',
-		filter: (v) => ['>=', v, 200_000]
-	}
+	{ id: 'tx', filter: (v) => ['>=', v, 200_000] }
 ];
 
 const TRACK_1_VOLTAGE = trackVoltageExpr(['voltage1', 'max_voltage']);
@@ -285,82 +223,46 @@ const TRACK_4_VOLTAGE = trackVoltageExpr([
 	'max_voltage'
 ]);
 
-function lineLayerSortKeyFromExpr(v: ExpressionSpecification): ExpressionSpecification {
-	// Respect explicit OSM `layer` when present within a band, falling back to voltage ordering.
-	return ['+', ['*', ['coalesce', ['get', 'layer'], 0], 2_000_000], voltageSortKeyFromExpr(v)];
-}
-
-function buildCableLineLayers(): LineLayerSpec[] {
-	const v = trackVoltageExpr('max_voltage');
-	return VOLTAGE_BANDS.map((band) => ({
-		id: `line_cable_${band.id}`,
-		filter: [
-			'all',
-			[
-				'any',
-				['==', ['get', 'kind'], 'cable'],
-				['all', ['==', ['get', 'kind'], 'line'], IS_UNDERGROUND_TIER]
-			],
-			band.filter(v)
-		],
-		voltageProperty: 'max_voltage',
-		dasharray: [2, 2],
-		width: DEFAULT_LINE_WIDTH,
-		sortKey: lineLayerSortKeyFromExpr(v),
-		...(band.id === 'dist'
-			? { minzoom: 12 }
-			: band.minzoom !== undefined
-				? { minzoom: band.minzoom }
-				: {})
-	}));
-}
-
-function buildOverheadLineLayers(): LineLayerSpec[] {
-	const layers: LineLayerSpec[] = [];
-
-	for (const band of VOLTAGE_BANDS) {
-		const multiMinzoom = Math.max(band.minzoom ?? 0, 8);
-		layers.push(
-			{
-				id: `line_${band.id}_4`,
-				filter: ['all', IS_OVERHEAD_REGULAR, IS_FOUR_TRACK, band.filter(TRACK_4_VOLTAGE)],
-				voltageExpr: TRACK_4_VOLTAGE,
-				width: PARALLEL_LINE_WIDTH,
-				offset: TRACK_4_OFFSET,
-				sortKey: lineLayerSortKeyFromExpr(TRACK_4_VOLTAGE),
-				minzoom: multiMinzoom
-			},
-			{
-				id: `line_${band.id}_3`,
-				filter: ['all', IS_OVERHEAD_REGULAR, IS_THREE_OR_MORE, band.filter(TRACK_3_VOLTAGE)],
-				voltageExpr: TRACK_3_VOLTAGE,
-				width: PARALLEL_LINE_WIDTH,
-				offset: TRACK_3_OFFSET,
-				sortKey: lineLayerSortKeyFromExpr(TRACK_3_VOLTAGE),
-				minzoom: multiMinzoom
-			},
-			{
-				id: `line_${band.id}_2`,
-				filter: ['all', IS_OVERHEAD_REGULAR, IS_MULTI_TRACK, band.filter(TRACK_2_VOLTAGE)],
-				voltageExpr: TRACK_2_VOLTAGE,
-				width: PARALLEL_LINE_WIDTH,
-				offset: TRACK_2_OFFSET,
-				sortKey: lineLayerSortKeyFromExpr(TRACK_2_VOLTAGE),
-				minzoom: multiMinzoom
-			},
-			{
-				id: `line_${band.id}_1`,
-				filter: ['all', IS_OVERHEAD_REGULAR, band.filter(TRACK_1_VOLTAGE)],
-				voltageExpr: TRACK_1_VOLTAGE,
-				width: TRACK_1_WIDTH,
-				offset: TRACK_1_OFFSET,
-				sortKey: lineLayerSortKeyFromExpr(TRACK_1_VOLTAGE),
-				...(band.minzoom !== undefined ? { minzoom: band.minzoom } : {})
-			}
-		);
+const OVERHEAD_TRACKS: ReadonlyArray<{
+	track: number;
+	cond?: ExpressionSpecification;
+	voltage: ExpressionSpecification;
+	width: ExpressionSpecification;
+	offset: ExpressionSpecification;
+	multiMinzoom: boolean;
+}> = [
+	{
+		track: 4,
+		cond: IS_FOUR_TRACK,
+		voltage: TRACK_4_VOLTAGE,
+		width: PARALLEL_LINE_WIDTH,
+		offset: multiTrackOffset({ four: 3 }),
+		multiMinzoom: true
+	},
+	{
+		track: 3,
+		cond: IS_THREE_OR_MORE,
+		voltage: TRACK_3_VOLTAGE,
+		width: PARALLEL_LINE_WIDTH,
+		offset: multiTrackOffset({ four: 1, three: 2 }),
+		multiMinzoom: true
+	},
+	{
+		track: 2,
+		cond: IS_MULTI_TRACK,
+		voltage: TRACK_2_VOLTAGE,
+		width: PARALLEL_LINE_WIDTH,
+		offset: multiTrackOffset({ four: -1, three: 0, two: 1 }),
+		multiMinzoom: true
+	},
+	{
+		track: 1,
+		voltage: TRACK_1_VOLTAGE,
+		width: TRACK_1_WIDTH,
+		offset: multiTrackOffset({ four: -3, three: -2, two: -1, one: 0 }),
+		multiMinzoom: false
 	}
-	return layers;
-}
+];
 
 const OVERHEAD_KIND_FILTER: ExpressionSpecification = [
 	'in',
@@ -373,45 +275,16 @@ const SUBSTATION_LINE_CASING_FILTER: FilterSpecification = [
 	OVERHEAD_KIND_FILTER,
 	['in', ['get', 'line_subtype'], ['literal', ['busbar', 'bay']]]
 ];
-const OVERHEAD_LINE_LAYER_IDS = [
-	'line_minor',
-	...buildOverheadLineLayers().map((l) => l.id)
-] as const;
-
-const PARALLAX_LINE_LAYER_IDS = [
-	'line_portal_casing',
-	'line_portal',
-	'line_overhead_casing',
-	...OVERHEAD_LINE_LAYER_IDS,
-	'line_construction'
-] as const;
-
-const OVERHEAD_SHADOW_FILTER: FilterSpecification = [
-	'any',
-	IS_OVERHEAD_REGULAR,
-	[
-		'all',
-		['==', ['get', 'kind'], 'minor_line'],
-		['!', IS_BUSBAR],
-		['!', IS_BAY],
-		['!', IS_UNDERGROUND_TIER]
-	]
-];
+const OVERHEAD_SHADOW_FILTER: FilterSpecification = ['any', IS_OVERHEAD_REGULAR, IS_MINOR_OVERHEAD];
 const OVERHEAD_LINE_CASING_FILTER: FilterSpecification = [
 	'any',
 	['all', IS_OVERHEAD_REGULAR, ['!', IS_MULTI_TRACK]],
-	[
-		'all',
-		['==', ['get', 'kind'], 'minor_line'],
-		['!', IS_BUSBAR],
-		['!', IS_BAY],
-		['!', IS_UNDERGROUND_TIER]
-	]
+	IS_MINOR_OVERHEAD
 ];
-const BAY_LINE_FILTER: FilterSpecification = ['all', OVERHEAD_KIND_FILTER, IS_BAY];
-const BUSBAR_LINE_FILTER: FilterSpecification = ['all', OVERHEAD_KIND_FILTER, IS_BUSBAR];
 
-export const POWER_LINE_LAYERS: LineLayerSpec[] = [
+const MAX_VOLTAGE_EXPR = trackVoltageExpr('max_voltage');
+
+const CABLE_LINE_LAYERS: LineLayerSpec[] = [
 	{
 		id: 'line_minor_cable',
 		filter: [
@@ -425,10 +298,35 @@ export const POWER_LINE_LAYERS: LineLayerSpec[] = [
 		sortKey: voltageSortKey('max_voltage'),
 		minzoom: 12
 	},
-	...buildCableLineLayers(),
+	...VOLTAGE_BANDS.map(
+		(band): LineLayerSpec => ({
+			id: `line_cable_${band.id}`,
+			filter: [
+				'all',
+				[
+					'any',
+					['==', ['get', 'kind'], 'cable'],
+					['all', ['==', ['get', 'kind'], 'line'], IS_UNDERGROUND_TIER]
+				],
+				band.filter(MAX_VOLTAGE_EXPR)
+			],
+			voltageProperty: 'max_voltage',
+			dasharray: [2, 2],
+			width: DEFAULT_LINE_WIDTH,
+			sortKey: lineLayerSortKeyFromExpr(MAX_VOLTAGE_EXPR),
+			...(band.id === 'dist'
+				? { minzoom: 12 }
+				: band.minzoom !== undefined
+					? { minzoom: band.minzoom }
+					: {})
+		})
+	)
+];
+
+const SUBSTATION_LINE_LAYERS: LineLayerSpec[] = [
 	{
 		id: 'line_bay',
-		filter: BAY_LINE_FILTER,
+		filter: ['all', OVERHEAD_KIND_FILTER, IS_BAY],
 		voltageProperty: 'max_voltage',
 		width: BAY_LINE_WIDTH,
 		cap: 'butt',
@@ -437,29 +335,58 @@ export const POWER_LINE_LAYERS: LineLayerSpec[] = [
 	},
 	{
 		id: 'line_busbar',
-		filter: BUSBAR_LINE_FILTER,
+		filter: ['all', OVERHEAD_KIND_FILTER, IS_BUSBAR],
 		voltageProperty: 'max_voltage',
 		width: BUSBAR_LINE_WIDTH,
 		cap: 'butt',
 		sortKey: voltageSortKey('max_voltage'),
 		minzoom: 8
-	},
+	}
+];
+
+const OVERHEAD_LINE_LAYERS: LineLayerSpec[] = [
 	{
 		id: 'line_minor',
-		filter: [
-			'all',
-			['==', ['get', 'kind'], 'minor_line'],
-			['!', IS_BUSBAR],
-			['!', IS_BAY],
-			['!', IS_UNDERGROUND_TIER]
-		],
+		filter: IS_MINOR_OVERHEAD,
 		voltageProperty: 'max_voltage',
 		width: 1.5,
-		sortKey: lineLayerSortKeyFromExpr(trackVoltageExpr('max_voltage')),
+		sortKey: lineLayerSortKeyFromExpr(MAX_VOLTAGE_EXPR),
 		minzoom: 12
 	},
-	...buildOverheadLineLayers()
+	...VOLTAGE_BANDS.flatMap((band) =>
+		OVERHEAD_TRACKS.map(
+			(t): LineLayerSpec => ({
+				id: `line_${band.id}_${t.track}`,
+				filter: t.cond
+					? ['all', IS_OVERHEAD_REGULAR, t.cond, band.filter(t.voltage)]
+					: ['all', IS_OVERHEAD_REGULAR, band.filter(t.voltage)],
+				voltageExpr: t.voltage,
+				width: t.width,
+				offset: t.offset,
+				sortKey: lineLayerSortKeyFromExpr(t.voltage),
+				...(t.multiMinzoom
+					? { minzoom: Math.max(band.minzoom ?? 0, 8) }
+					: band.minzoom !== undefined
+						? { minzoom: band.minzoom }
+						: {})
+			})
+		)
+	)
 ];
+
+export const POWER_LINE_LAYERS: LineLayerSpec[] = [
+	...CABLE_LINE_LAYERS,
+	...SUBSTATION_LINE_LAYERS,
+	...OVERHEAD_LINE_LAYERS
+];
+
+const PARALLAX_LINE_LAYER_IDS = [
+	'line_portal_casing',
+	'line_portal',
+	'line_overhead_casing',
+	...OVERHEAD_LINE_LAYERS.map((l) => l.id),
+	'line_construction'
+] as const;
 
 export interface GridFilter {
 	include: readonly string[];
@@ -506,9 +433,26 @@ function gridFilterMatchExpression(
 	return ['all', gridMatchAny(gridFilter.include), ['!', gridMatchAny(gridFilter.exclude)]];
 }
 
-export function lineColorPaint(
+const DIMMED_OPACITY = 0.15;
+const DIMMED_FILL_OPACITY = 0.05;
+const BASE_LINE_OPACITY: ExpressionSpecification = [
+	'case',
+	['==', ['get', 'disused'], true],
+	0.45,
+	0.95
+];
+
+function matchedOpacity(
+	base: ExpressionSpecification | number,
+	match: ExpressionSpecification | null,
+	dimmed = DIMMED_OPACITY
+): ExpressionSpecification | number {
+	return match ? (['case', match, base, dimmed] as ExpressionSpecification) : base;
+}
+
+function lineColorPaint(
 	layer: Pick<LineLayerSpec, 'voltageProperty' | 'voltageExpr'>,
-	gridFilter: GridFilter | null,
+	match: ExpressionSpecification | null,
 	isDarkBg = false
 ): ExpressionSpecification | string {
 	const base = layer.voltageExpr
@@ -516,65 +460,35 @@ export function lineColorPaint(
 		: layer.voltageProperty
 			? (voltageColorExpression(layer.voltageProperty, isDarkBg) as ExpressionSpecification)
 			: MISSING_VOLTAGE_COLOR;
-
-	const match = gridFilterMatchExpression(gridFilter);
-	if (!match) {
-		return base;
-	}
-
-	return ['case', match, base, '#4b5563'] as ExpressionSpecification;
+	return match ? (['case', match, base, '#4b5563'] as ExpressionSpecification) : base;
 }
 
-export function lineOpacityPaint(gridFilter: GridFilter | null): ExpressionSpecification | number {
-	const base: ExpressionSpecification = ['case', ['==', ['get', 'disused'], true], 0.45, 0.95];
-	const match = gridFilterMatchExpression(gridFilter);
-	if (!match) {
-		return base;
-	}
-	return ['case', match, base, 0.2] as ExpressionSpecification;
+function lineOpacityPaint(match: ExpressionSpecification | null): ExpressionSpecification | number {
+	return matchedOpacity(BASE_LINE_OPACITY, match, DIMMED_OPACITY);
 }
 
 function bayOpacityPaint(
-	gridFilter: GridFilter | null,
+	match: ExpressionSpecification | null,
 	isDarkBg: boolean
 ): ExpressionSpecification {
-	const highZoomOpacity = isDarkBg ? 0.58 : 0.42;
-	const active: ExpressionSpecification = [
+	const highActive: ExpressionSpecification = [
 		'case',
 		['==', ['get', 'disused'], true],
 		0.32,
-		highZoomOpacity
+		isDarkBg ? 0.58 : 0.42
 	];
-	const normal: ExpressionSpecification = ['case', ['==', ['get', 'disused'], true], 0.45, 0.95];
-	const match = gridFilterMatchExpression(gridFilter);
-	const lowStop: ExpressionSpecification = match
-		? (['case', match, normal, 0.15] as ExpressionSpecification)
-		: normal;
-	const highStop: ExpressionSpecification = match
-		? (['case', match, active, 0.15] as ExpressionSpecification)
-		: active;
-	return ['interpolate', ['linear'], ['zoom'], 15.5, lowStop, 17, highStop];
+	return zoomLinear(
+		15.5,
+		matchedOpacity(BASE_LINE_OPACITY, match),
+		17,
+		matchedOpacity(highActive, match)
+	);
 }
 
-function overheadCasingOpacityPaint(gridFilter: GridFilter | null): ExpressionSpecification {
-	const base: ExpressionSpecification = ['case', ['==', ['get', 'disused'], true], 0.45, 0.95];
-	const match = gridFilterMatchExpression(gridFilter);
-	const effective: ExpressionSpecification = match
-		? (['case', match, base, 0.15] as ExpressionSpecification)
-		: base;
-	return ['interpolate', ['linear'], ['zoom'], 15.5, 0, 16.8, effective];
-}
-
-function gridOpacityPaint(
-	base: ExpressionSpecification | number,
-	gridFilter: GridFilter | null,
-	dimmed = 0.15
-): ExpressionSpecification | number {
-	const match = gridFilterMatchExpression(gridFilter);
-	if (!match) {
-		return base;
-	}
-	return ['case', match, base, dimmed] as ExpressionSpecification;
+function overheadCasingOpacityPaint(
+	match: ExpressionSpecification | null
+): ExpressionSpecification {
+	return zoomLinear(15.5, 0, 16.8, matchedOpacity(BASE_LINE_OPACITY, match));
 }
 
 const PLANT_OUTLINE_BASE_OPACITY: ExpressionSpecification = [
@@ -622,28 +536,16 @@ const STATUS_TEXT_BASE_OPACITY: ExpressionSpecification = [
 	1
 ];
 
-export function plantIconExpression(): ExpressionSpecification {
+function fuelIconExpression(suffix = ''): ExpressionSpecification {
 	const expr: unknown[] = ['match', ['coalesce', ['get', 'fuel'], '']];
 	for (const fuel of FUEL_ICONS) {
-		expr.push(fuel, `power:${fuel}`);
+		expr.push(fuel, `power:${fuel}${suffix}`);
 	}
-	expr.push('oil', 'power:diesel');
-	expr.push('power:unknown_fuel');
-	return expr as ExpressionSpecification;
-}
-
-export function generatorIconExpression(): ExpressionSpecification {
-	const expr: unknown[] = ['match', ['coalesce', ['get', 'fuel'], '']];
-	for (const fuel of FUEL_ICONS) {
-		expr.push(fuel, `power:${fuel}_gen`);
-	}
-	expr.push('oil', 'power:diesel_gen');
-	expr.push('power:unknown_fuel_gen');
+	expr.push('oil', `power:diesel${suffix}`, `power:unknown_fuel${suffix}`);
 	return expr as ExpressionSpecification;
 }
 
 const COMPENSATOR_REACTOR_TYPES = ['shunt_reactor', 'series_reactor', 'reactor', 'petersen_coil'];
-
 const COMPENSATOR_ACTIVE_TYPES = [
 	'synchronous_condenser',
 	'statcom',
@@ -657,35 +559,31 @@ const COMPENSATOR_ACTIVE_TYPES = [
 	'mscdn'
 ];
 
-export function equipmentIconExpression(): ExpressionSpecification {
-	return [
+const EQUIPMENT_ICON_EXPR: ExpressionSpecification = [
+	'case',
+	['==', ['get', 'kind'], 'switch'],
+	[
+		'match',
+		['coalesce', ['get', 'switch'], ''],
+		'circuit_breaker',
+		'power:circuit_breaker',
+		'disconnector',
+		'power:disconnector',
+		'power:switch'
+	],
+	['==', ['get', 'kind'], 'compensator'],
+	[
 		'case',
-		['==', ['get', 'kind'], 'switch'],
-		[
-			'match',
-			['coalesce', ['get', 'switch'], ''],
-			'circuit_breaker',
-			'power:circuit_breaker',
-			'disconnector',
-			'power:disconnector',
-			'power:switch'
-		],
-		['==', ['get', 'kind'], 'compensator'],
-		[
-			'case',
-			['in', ['coalesce', ['get', 'compensator'], ''], ['literal', COMPENSATOR_REACTOR_TYPES]],
-			'power:compensator_reactor',
-			['in', ['coalesce', ['get', 'compensator'], ''], ['literal', COMPENSATOR_ACTIVE_TYPES]],
-			'power:compensator_active',
-			'power:compensator_capacitor'
-		],
-		['concat', 'power:', ['get', 'kind']]
-	];
-}
+		['in', ['coalesce', ['get', 'compensator'], ''], ['literal', COMPENSATOR_REACTOR_TYPES]],
+		'power:compensator_reactor',
+		['in', ['coalesce', ['get', 'compensator'], ''], ['literal', COMPENSATOR_ACTIVE_TYPES]],
+		'power:compensator_active',
+		'power:compensator_capacitor'
+	],
+	['concat', 'power:', ['get', 'kind']]
+];
 
-export const CLICKABLE_LAYER_IDS = [
-	'grid_seam_point',
-	'grid_seam_line',
+const BASE_CLICKABLE_LAYER_IDS = [
 	'converter_symbol',
 	'equipment_symbols_overhead',
 	'equipment_symbols_tx_overhead',
@@ -706,8 +604,15 @@ export const CLICKABLE_LAYER_IDS = [
 	'plant_fill'
 ];
 
-export function clickableLayerIds(idPrefix = ''): string[] {
-	return idPrefix ? CLICKABLE_LAYER_IDS.map((id) => `${idPrefix}${id}`) : CLICKABLE_LAYER_IDS;
+export const CLICKABLE_LAYER_IDS = [
+	'grid_seam_point',
+	'grid_seam_line',
+	...BASE_CLICKABLE_LAYER_IDS
+];
+
+export function clickableLayerIds(idPrefix = '', includeSeams = !idPrefix): string[] {
+	const base = includeSeams ? CLICKABLE_LAYER_IDS : BASE_CLICKABLE_LAYER_IDS;
+	return idPrefix ? base.map((id) => `${idPrefix}${id}`) : [...base];
 }
 
 const PLANT_FILL_FILTER: FilterSpecification = ['==', ['get', 'kind'], 'plant'];
@@ -737,13 +642,12 @@ const LINE_LABEL_FILTER: FilterSpecification = [
 ];
 const LINE_PORTAL_FILTER: FilterSpecification = ['==', ['get', 'kind'], 'portal'];
 const PORTAL_POST_FILTER: FilterSpecification = ['==', ['get', 'kind'], 'portal_post'];
-const SUBSTATION_POINT_FILTER: FilterSpecification = ['==', ['get', 'kind'], 'substation'];
 const SUPPORT_SYMBOLS_FILTER: FilterSpecification = [
 	'in',
 	['get', 'kind'],
 	['literal', ['tower', 'pole']]
 ];
-const EQUIPMENT_SYMBOLS_FILTER: FilterSpecification = [
+const EQUIPMENT_SYMBOLS_FILTER: ExpressionSpecification = [
 	'in',
 	['get', 'kind'],
 	[
@@ -753,12 +657,12 @@ const EQUIPMENT_SYMBOLS_FILTER: FilterSpecification = [
 ];
 const EQUIPMENT_GROUND_FILTER: FilterSpecification = [
 	'all',
-	EQUIPMENT_SYMBOLS_FILTER as ExpressionSpecification,
+	EQUIPMENT_SYMBOLS_FILTER,
 	['<=', ['coalesce', ['get', 'max_tier'], 0], 0]
 ];
 const EQUIPMENT_OVERHEAD_FILTER: FilterSpecification = [
 	'all',
-	EQUIPMENT_SYMBOLS_FILTER as ExpressionSpecification,
+	EQUIPMENT_SYMBOLS_FILTER,
 	['!', ['in', ['get', 'kind'], ['literal', ['transformer', 'compensator']]]],
 	['>=', ['coalesce', ['get', 'max_tier'], 0], 1]
 ];
@@ -802,90 +706,58 @@ const PLANT_LABEL_MINOR_FILTER: FilterSpecification = [
 	['==', ['get', 'kind'], 'plant'],
 	['!', ['has', 'capacity']]
 ];
-const GENERATOR_LABEL_FILTER: FilterSpecification = ['==', ['get', 'kind'], 'generator'];
 
-const LAYER_CATEGORIES: ReadonlyArray<{ id: string; category: keyof LayerVisibility }> = [
-	{ id: 'plant_fill', category: 'plants' },
-	{ id: 'substation_fill', category: 'substations' },
-	{ id: 'switchgear_fill', category: 'substations' },
-	{ id: 'generator_polygon', category: 'plants' },
-	{ id: 'substation_outline', category: 'substations' },
-	{ id: 'switchgear_outline', category: 'substations' },
-	{ id: 'plant_outline', category: 'plants' },
-	{ id: 'line_substation_casing', category: 'lines' },
-	{ id: 'line_overhead_shadow', category: 'lines' },
-	{ id: 'line_overhead_casing', category: 'lines' },
-	...POWER_LINE_LAYERS.map((l) => ({ id: l.id, category: 'lines' as const })),
-	{ id: 'line_junction_ground', category: 'lines' },
-	{ id: 'line_junction_riser', category: 'lines' },
-	{ id: 'line_junction_overhead', category: 'lines' },
-	{ id: 'line_construction', category: 'lines' },
-	{ id: 'line_portal_shadow', category: 'equipment' },
-	{ id: 'portal_post_leg', category: 'equipment' },
-	{ id: 'support_base', category: 'equipment' },
-	{ id: 'support_mast', category: 'equipment' },
-	{ id: 'equipment_dropper', category: 'equipment' },
-	{ id: 'line_portal_casing', category: 'equipment' },
-	{ id: 'line_portal', category: 'equipment' },
-	{ id: 'portal_post', category: 'equipment' },
-	{ id: 'portal_post_top', category: 'equipment' },
-	{ id: 'substation_point', category: 'substations' },
-	{ id: 'line_label', category: 'lines' },
-	{ id: 'equipment_label', category: 'equipment' },
-	{ id: 'support_symbols', category: 'equipment' },
-	{ id: 'substation_label_outline', category: 'substations' },
-	{ id: 'equipment_symbols_ground', category: 'equipment' },
-	{ id: 'equipment_symbols_tx_overhead', category: 'equipment' },
-	{ id: 'equipment_symbols_overhead', category: 'equipment' },
-	{ id: 'converter_symbol', category: 'equipment' },
-	{ id: 'generator_label', category: 'plants' },
-	{ id: 'substation_label', category: 'substations' },
-	{ id: 'plant_label_minor', category: 'plants' },
-	{ id: 'plant_label', category: 'plants' }
+// Single source of truth for visibility toggling and historical time-filter rewrites.
+const LAYER_META: ReadonlyArray<{
+	id: string;
+	category: keyof LayerVisibility;
+	filter: FilterSpecification;
+}> = [
+	{ id: 'plant_fill', category: 'plants', filter: PLANT_FILL_FILTER },
+	{ id: 'substation_fill', category: 'substations', filter: SUBSTATION_FILL_FILTER },
+	{ id: 'switchgear_fill', category: 'substations', filter: SWITCHGEAR_FILL_FILTER },
+	{ id: 'generator_polygon', category: 'plants', filter: GENERATOR_POLYGON_FILTER },
+	{ id: 'substation_outline', category: 'substations', filter: SUBSTATION_OUTLINE_FILTER },
+	{ id: 'switchgear_outline', category: 'substations', filter: SWITCHGEAR_OUTLINE_FILTER },
+	{ id: 'plant_outline', category: 'plants', filter: PLANT_OUTLINE_FILTER },
+	{ id: 'line_substation_casing', category: 'lines', filter: SUBSTATION_LINE_CASING_FILTER },
+	{ id: 'line_overhead_shadow', category: 'lines', filter: OVERHEAD_SHADOW_FILTER },
+	{ id: 'line_overhead_casing', category: 'lines', filter: OVERHEAD_LINE_CASING_FILTER },
+	...POWER_LINE_LAYERS.map((l) => ({ id: l.id, category: 'lines' as const, filter: l.filter })),
+	{ id: 'line_junction_ground', category: 'lines', filter: JUNCTION_GROUND_FILTER },
+	{ id: 'line_junction_riser', category: 'lines', filter: JUNCTION_RISER_FILTER },
+	{ id: 'line_junction_overhead', category: 'lines', filter: JUNCTION_OVERHEAD_FILTER },
+	{ id: 'line_construction', category: 'lines', filter: LINE_CONSTRUCTION_FILTER },
+	{ id: 'line_portal_shadow', category: 'equipment', filter: LINE_PORTAL_FILTER },
+	{ id: 'portal_post_leg', category: 'equipment', filter: PORTAL_POST_FILTER },
+	{ id: 'support_base', category: 'equipment', filter: SUPPORT_SYMBOLS_FILTER },
+	{ id: 'support_mast', category: 'equipment', filter: SUPPORT_SYMBOLS_FILTER },
+	{ id: 'equipment_dropper', category: 'equipment', filter: EQUIPMENT_TX_OVERHEAD_FILTER },
+	{ id: 'line_portal_casing', category: 'equipment', filter: LINE_PORTAL_FILTER },
+	{ id: 'line_portal', category: 'equipment', filter: LINE_PORTAL_FILTER },
+	{ id: 'portal_post', category: 'equipment', filter: PORTAL_POST_FILTER },
+	{ id: 'portal_post_top', category: 'equipment', filter: PORTAL_POST_FILTER },
+	{ id: 'substation_point', category: 'substations', filter: SUBSTATION_FILL_FILTER },
+	{ id: 'line_label', category: 'lines', filter: LINE_LABEL_FILTER },
+	{ id: 'equipment_label', category: 'equipment', filter: EQUIPMENT_LABEL_FILTER },
+	{ id: 'support_symbols', category: 'equipment', filter: SUPPORT_SYMBOLS_FILTER },
+	{ id: 'substation_label_outline', category: 'substations', filter: SUBSTATION_FILL_FILTER },
+	{ id: 'equipment_symbols_ground', category: 'equipment', filter: EQUIPMENT_GROUND_FILTER },
+	{
+		id: 'equipment_symbols_tx_overhead',
+		category: 'equipment',
+		filter: EQUIPMENT_TX_OVERHEAD_FILTER
+	},
+	{ id: 'equipment_symbols_overhead', category: 'equipment', filter: EQUIPMENT_OVERHEAD_FILTER },
+	{ id: 'converter_symbol', category: 'equipment', filter: CONVERTER_SYMBOL_FILTER },
+	{ id: 'generator_label', category: 'plants', filter: GENERATOR_POLYGON_FILTER },
+	{ id: 'substation_label', category: 'substations', filter: SUBSTATION_FILL_FILTER },
+	{ id: 'plant_label_minor', category: 'plants', filter: PLANT_LABEL_MINOR_FILTER },
+	{ id: 'plant_label', category: 'plants', filter: PLANT_LABEL_FILTER }
 ];
 
-export const SEAM_LAYER_IDS = ['grid_seam_line', 'grid_seam_point'] as const;
-export const HOVER_LAYER_IDS = ['circuit_hover_line', 'circuit_hover_substation'] as const;
-
-export const LAYER_BASE_FILTERS: ReadonlyArray<{ id: string; filter?: FilterSpecification }> = [
-	{ id: 'plant_fill', filter: PLANT_FILL_FILTER },
-	{ id: 'substation_fill', filter: SUBSTATION_FILL_FILTER },
-	{ id: 'switchgear_fill', filter: SWITCHGEAR_FILL_FILTER },
-	{ id: 'generator_polygon', filter: GENERATOR_POLYGON_FILTER },
-	{ id: 'substation_outline', filter: SUBSTATION_OUTLINE_FILTER },
-	{ id: 'switchgear_outline', filter: SWITCHGEAR_OUTLINE_FILTER },
-	{ id: 'plant_outline', filter: PLANT_OUTLINE_FILTER },
-	{ id: 'line_substation_casing', filter: SUBSTATION_LINE_CASING_FILTER },
-	{ id: 'line_overhead_shadow', filter: OVERHEAD_SHADOW_FILTER },
-	{ id: 'line_overhead_casing', filter: OVERHEAD_LINE_CASING_FILTER },
-	...POWER_LINE_LAYERS.map((l) => ({ id: l.id, filter: l.filter })),
-	{ id: 'line_junction_ground', filter: JUNCTION_GROUND_FILTER },
-	{ id: 'line_junction_riser', filter: JUNCTION_RISER_FILTER },
-	{ id: 'line_junction_overhead', filter: JUNCTION_OVERHEAD_FILTER },
-	{ id: 'line_construction', filter: LINE_CONSTRUCTION_FILTER },
-	{ id: 'line_portal_shadow', filter: LINE_PORTAL_FILTER },
-	{ id: 'portal_post_leg', filter: PORTAL_POST_FILTER },
-	{ id: 'support_base', filter: SUPPORT_SYMBOLS_FILTER },
-	{ id: 'support_mast', filter: SUPPORT_SYMBOLS_FILTER },
-	{ id: 'equipment_dropper', filter: EQUIPMENT_TX_OVERHEAD_FILTER },
-	{ id: 'line_portal_casing', filter: LINE_PORTAL_FILTER },
-	{ id: 'line_portal', filter: LINE_PORTAL_FILTER },
-	{ id: 'portal_post', filter: PORTAL_POST_FILTER },
-	{ id: 'portal_post_top', filter: PORTAL_POST_FILTER },
-	{ id: 'substation_point', filter: SUBSTATION_POINT_FILTER },
-	{ id: 'line_label', filter: LINE_LABEL_FILTER },
-	{ id: 'equipment_label', filter: EQUIPMENT_LABEL_FILTER },
-	{ id: 'support_symbols', filter: SUPPORT_SYMBOLS_FILTER },
-	{ id: 'substation_label_outline', filter: SUBSTATION_FILL_FILTER },
-	{ id: 'equipment_symbols_ground', filter: EQUIPMENT_GROUND_FILTER },
-	{ id: 'equipment_symbols_tx_overhead', filter: EQUIPMENT_TX_OVERHEAD_FILTER },
-	{ id: 'equipment_symbols_overhead', filter: EQUIPMENT_OVERHEAD_FILTER },
-	{ id: 'converter_symbol', filter: CONVERTER_SYMBOL_FILTER },
-	{ id: 'generator_label', filter: GENERATOR_LABEL_FILTER },
-	{ id: 'substation_label', filter: SUBSTATION_POINT_FILTER },
-	{ id: 'plant_label_minor', filter: PLANT_LABEL_MINOR_FILTER },
-	{ id: 'plant_label', filter: PLANT_LABEL_FILTER }
-];
+const SEAM_LAYER_IDS = ['grid_seam_line', 'grid_seam_point'] as const;
+const HOVER_LAYER_IDS = ['circuit_hover_line', 'circuit_hover_substation'] as const;
 
 function withTimeFilter(
 	baseFilter: FilterSpecification | undefined,
@@ -903,7 +775,7 @@ function withTimeFilter(
 	];
 }
 
-export interface PowerLayerOptions {
+interface PowerLayerOptions {
 	visibility: LayerVisibility;
 	isDarkBg: boolean;
 	gridFilter?: GridFilter | null;
@@ -913,8 +785,10 @@ export interface PowerLayerOptions {
 	timeFilter?: number;
 	/** Master toggle combined with `visibility` (defaults to true). */
 	visible?: boolean;
-	/** Include pitch-driven 3D parallax shadow/mast/dropper layers (defaults to true). */
+	/** Include pitch-driven 3D parallax shadow/mast/dropper layers and translate props (defaults to true). */
 	enableParallax?: boolean;
+	/** Include interactive-only hover and grid-seam layers (defaults to true). */
+	interactive?: boolean;
 	/** Show computed grid overlap seam layers (defaults to false). */
 	showSeams?: boolean;
 }
@@ -928,15 +802,30 @@ export function buildPowerLayers({
 	timeFilter,
 	visible = true,
 	enableParallax = true,
+	interactive = true,
 	showSeams = false
 }: PowerLayerOptions): LayerSpecification[] {
 	const id = (base: string) => `${idPrefix}${base}`;
 	const vis = (enabled: boolean): 'visible' | 'none' => (visible && enabled ? 'visible' : 'none');
 	const filter = (base?: FilterSpecification) => withTimeFilter(base, timeFilter);
-	const labelColor = isDarkBg ? '#f3f4f6' : '#374151';
-	const disusedColor = isDarkBg ? '#9ca3af' : '#6b7280';
-	const constructionColor = isDarkBg ? '#fcd34d' : '#b45309';
-	const labelHalo = isDarkBg ? '#09090b' : '#ffffff';
+	const theme = isDarkBg ? MAP_THEME_COLORS.dark : MAP_THEME_COLORS.light;
+	const gridMatch = gridFilterMatchExpression(gridFilter);
+
+	const lineTranslate = enableParallax
+		? { 'line-translate': [0, 0] as [number, number], 'line-translate-anchor': 'viewport' as const }
+		: {};
+	const circleTranslate = enableParallax
+		? {
+				'circle-translate': [0, 0] as [number, number],
+				'circle-translate-anchor': 'viewport' as const
+			}
+		: {};
+	const iconTranslate = enableParallax
+		? { 'icon-translate': [0, 0] as [number, number], 'icon-translate-anchor': 'viewport' as const }
+		: {};
+	const textTranslate = enableParallax
+		? { 'text-translate': [0, 0] as [number, number], 'text-translate-anchor': 'viewport' as const }
+		: {};
 
 	const substationColor = (
 		voltageProperty: string,
@@ -946,11 +835,179 @@ export function buildPowerLayers({
 	): ExpressionSpecification => [
 		'case',
 		['==', ['get', disusedProperty], true],
-		disusedColor,
+		theme.disused,
 		['==', ['get', constructionProperty], true],
-		constructionColor,
+		theme.construction,
 		voltageColorExpression(voltageProperty, isDarkBg, dcProperty) as ExpressionSpecification
 	];
+
+	const statusIconOpacity = matchedOpacity(STATUS_ICON_BASE_OPACITY, gridMatch);
+	const statusTextOpacity = matchedOpacity(STATUS_TEXT_BASE_OPACITY, gridMatch);
+	const junctionColor = lineColorPaint({ voltageProperty: 'max_voltage' }, gridMatch, isDarkBg);
+	const defaultLineOpacity = lineOpacityPaint(gridMatch);
+
+	const toLineLayer = (layer: LineLayerSpec, isOverhead = false): LayerSpecification => ({
+		id: id(layer.id),
+		type: 'line',
+		source,
+		'source-layer': 'power-line',
+		minzoom: layer.minzoom ?? 0,
+		filter: filter(layer.filter),
+		layout: {
+			'line-join': 'round',
+			'line-cap': layer.cap ?? 'round',
+			...(layer.sortKey !== undefined ? { 'line-sort-key': layer.sortKey } : {}),
+			visibility: vis(visibility.lines)
+		},
+		paint: {
+			'line-color': lineColorPaint(layer, gridMatch, isDarkBg),
+			'line-width': layer.width ?? 2,
+			'line-opacity':
+				layer.id === 'line_bay' ? bayOpacityPaint(gridMatch, isDarkBg) : defaultLineOpacity,
+			...(layer.offset !== undefined ? { 'line-offset': layer.offset } : {}),
+			...(layer.dasharray ? { 'line-dasharray': layer.dasharray } : {}),
+			...(isOverhead ? lineTranslate : {})
+		}
+	});
+
+	const parallaxSpanLayer = (opts: {
+		baseId: string;
+		sourceLayer: string;
+		minzoom: number;
+		baseFilter: FilterSpecification;
+		category: keyof LayerVisibility;
+		iconImage: string | ExpressionSpecification;
+		tinted?: boolean;
+	}): LayerSpecification => ({
+		id: id(opts.baseId),
+		type: 'symbol',
+		source,
+		'source-layer': opts.sourceLayer,
+		minzoom: opts.minzoom,
+		filter: filter(opts.baseFilter),
+		layout: {
+			visibility: vis(visibility[opts.category]),
+			'icon-image': opts.iconImage,
+			'icon-anchor': 'bottom',
+			'icon-rotation-alignment': 'viewport',
+			'icon-pitch-alignment': 'map',
+			'icon-allow-overlap': true,
+			'icon-ignore-placement': true,
+			'icon-size': 0.01
+		},
+		paint: opts.tinted
+			? {
+					'icon-color': junctionColor,
+					'icon-halo-color': theme.halo,
+					'icon-halo-width': 1.0,
+					'icon-opacity': 0
+				}
+			: { 'icon-opacity': 0 }
+	});
+
+	const junctionRadius = zoomLinear(
+		15,
+		['case', ['==', ['get', 'on_busbar'], true], 3.4, 2.5],
+		16,
+		['case', ['==', ['get', 'on_busbar'], true], 4.4, 3.1],
+		17,
+		['case', ['==', ['get', 'on_busbar'], true], 5.0, 3.5],
+		18,
+		['case', ['==', ['get', 'on_busbar'], true], 5.4, 3.9]
+	);
+	const junctionStrokeWidth = zoomLinear(15, 1.0, 17, 1.4, 18, 1.6);
+	const junctionPaint = (overhead: boolean) => ({
+		'circle-radius': junctionRadius,
+		'circle-color': junctionColor,
+		'circle-opacity': defaultLineOpacity,
+		'circle-stroke-color': theme.halo,
+		'circle-stroke-width': junctionStrokeWidth,
+		'circle-stroke-opacity': defaultLineOpacity,
+		...(overhead ? circleTranslate : {})
+	});
+
+	const equipmentBaseLayout = {
+		visibility: vis(visibility.equipment),
+		'symbol-sort-key': [
+			'match',
+			['get', 'kind'],
+			'transformer',
+			0,
+			['compensator', 'switch'],
+			1,
+			2
+		] as ExpressionSpecification,
+		'icon-image': EQUIPMENT_ICON_EXPR,
+		'icon-size': zoomLinear(13, 0.45, 15, 0.68, 17, 1.05, 19, 1.35),
+		'icon-rotation-alignment': 'map' as const,
+		'icon-rotate': EQUIPMENT_ROTATE,
+		'icon-allow-overlap': true,
+		'icon-padding': 2
+	};
+
+	const generationSortKey: ExpressionSpecification = [
+		'case',
+		['==', ['get', 'disused'], true],
+		2,
+		['==', ['get', 'construction'], true],
+		1,
+		0
+	];
+	const statusTextColor: ExpressionSpecification = [
+		'case',
+		['==', ['get', 'disused'], true],
+		theme.disused,
+		['==', ['get', 'construction'], true],
+		theme.construction,
+		theme.label
+	];
+	const statusTextPaint = {
+		'text-color': statusTextColor,
+		'text-opacity': statusTextOpacity,
+		'text-halo-color': theme.halo,
+		'text-halo-width': 1.5
+	};
+	const statusIconTextPaint = { 'icon-opacity': statusIconOpacity, ...statusTextPaint };
+	const outlineSubstationColor = substationColor(
+		'outline_max_voltage',
+		['outline_is_hvdc', 'outline_is_dc'],
+		'outline_disused',
+		'outline_construction'
+	);
+	const portalPostPaint = (opacity: ExpressionSpecification | number, lifted = false) => ({
+		'circle-color': '#3f3f46',
+		'circle-stroke-color': 'rgba(244, 244, 245, 0.85)',
+		'circle-stroke-width': zoomLinear(14, 0.9, 18, 1.2),
+		'circle-radius': zoomLinear(14, 2.0, 18, 3.0),
+		'circle-opacity': opacity,
+		'circle-stroke-opacity': opacity,
+		...(lifted ? circleTranslate : {})
+	});
+	const statusNameField: ExpressionSpecification = [
+		'case',
+		['all', ['==', ['get', 'disused'], true], ['has', 'name']],
+		['concat', ['get', 'name'], ' (disused)'],
+		['all', ['==', ['get', 'construction'], true], ['has', 'name']],
+		['concat', ['get', 'name'], ' (under construction)'],
+		['coalesce', ['get', 'name'], '']
+	];
+	const plantCapacityField = (includeDisused: boolean): ExpressionSpecification => [
+		'case',
+		includeDisused
+			? ['all', ['==', ['get', 'disused'], true], ['has', 'name']]
+			: ['==', ['get', 'disused'], true],
+		includeDisused ? ['concat', ['get', 'name'], ' (disused)'] : '',
+		['all', ['==', ['get', 'construction'], true], ['has', 'name']],
+		['concat', ['get', 'name'], ' (under construction)'],
+		['all', ['has', 'name'], ['has', 'capacity_pretty']],
+		['concat', ['get', 'name'], ' ', ['get', 'capacity_pretty']],
+		['coalesce', ['get', 'name'], '']
+	];
+
+	const plantIconExpr = fuelIconExpression();
+	const hoverColor = isDarkBg ? '#fde047' : '#f59e0b';
+	const includeInteractive = interactive && timeFilter === undefined;
+	const lineLabelFilter = filter(LINE_LABEL_FILTER);
 
 	const layers: LayerSpecification[] = [
 		{
@@ -961,10 +1018,7 @@ export function buildPowerLayers({
 			minzoom: 11,
 			filter: filter(PLANT_FILL_FILTER),
 			layout: { visibility: vis(visibility.plants) },
-			paint: {
-				'fill-color': '#000000',
-				'fill-opacity': 0
-			}
+			paint: { 'fill-color': '#000000', 'fill-opacity': 0 }
 		},
 		{
 			id: id('substation_fill'),
@@ -976,7 +1030,7 @@ export function buildPowerLayers({
 			layout: { visibility: vis(visibility.substations) },
 			paint: {
 				'fill-color': substationColor('max_voltage'),
-				'fill-opacity': gridOpacityPaint(SUBSTATION_FILL_BASE_OPACITY, gridFilter, 0.05)
+				'fill-opacity': matchedOpacity(SUBSTATION_FILL_BASE_OPACITY, gridMatch, DIMMED_FILL_OPACITY)
 			}
 		},
 		{
@@ -1015,14 +1069,9 @@ export function buildPowerLayers({
 			filter: filter(SUBSTATION_OUTLINE_FILTER),
 			layout: { visibility: vis(visibility.substations) },
 			paint: {
-				'line-color': substationColor(
-					'outline_max_voltage',
-					['outline_is_hvdc', 'outline_is_dc'],
-					'outline_disused',
-					'outline_construction'
-				),
-				'line-width': ['interpolate', ['linear'], ['zoom'], 11, 1.2, 15, 2.2],
-				'line-opacity': gridOpacityPaint(SUBSTATION_OUTLINE_BASE_OPACITY, gridFilter, 0.15)
+				'line-color': outlineSubstationColor,
+				'line-width': zoomLinear(11, 1.2, 15, 2.2),
+				'line-opacity': matchedOpacity(SUBSTATION_OUTLINE_BASE_OPACITY, gridMatch)
 			}
 		},
 		{
@@ -1034,13 +1083,8 @@ export function buildPowerLayers({
 			filter: filter(SWITCHGEAR_OUTLINE_FILTER),
 			layout: { visibility: vis(visibility.substations) },
 			paint: {
-				'line-color': substationColor(
-					'outline_max_voltage',
-					['outline_is_hvdc', 'outline_is_dc'],
-					'outline_disused',
-					'outline_construction'
-				),
-				'line-width': ['interpolate', ['linear'], ['zoom'], 13, 1.0, 16, 1.6],
+				'line-color': outlineSubstationColor,
+				'line-width': zoomLinear(13, 1.0, 16, 1.6),
 				'line-opacity': SUBSTATION_OUTLINE_BASE_OPACITY
 			}
 		},
@@ -1053,511 +1097,259 @@ export function buildPowerLayers({
 			filter: filter(PLANT_OUTLINE_FILTER),
 			layout: { visibility: vis(visibility.plants) },
 			paint: {
-				'line-color': isDarkBg ? '#a3a3a3' : '#525252',
+				'line-color': theme.plantOutline,
 				'line-width': 1.2,
-				'line-opacity': gridOpacityPaint(PLANT_OUTLINE_BASE_OPACITY, gridFilter, 0.15)
+				'line-opacity': matchedOpacity(PLANT_OUTLINE_BASE_OPACITY, gridMatch)
 			}
-		}
-	];
-
-	const statusIconOpacity = gridOpacityPaint(STATUS_ICON_BASE_OPACITY, gridFilter, 0.15);
-	const overheadLayerSet = new Set<string>(OVERHEAD_LINE_LAYER_IDS);
-	const junctionRadius: ExpressionSpecification = [
-		'interpolate',
-		['linear'],
-		['zoom'],
-		15,
-		['case', ['==', ['get', 'on_busbar'], true], 3.4, 2.5],
-		16,
-		['case', ['==', ['get', 'on_busbar'], true], 4.4, 3.1],
-		17,
-		['case', ['==', ['get', 'on_busbar'], true], 5.0, 3.5],
-		18,
-		['case', ['==', ['get', 'on_busbar'], true], 5.4, 3.9]
-	];
-	const junctionStrokeWidth: ExpressionSpecification = [
-		'interpolate',
-		['linear'],
-		['zoom'],
-		15,
-		1.0,
-		17,
-		1.4,
-		18,
-		1.6
-	];
-	const equipmentSortKey: ExpressionSpecification = [
-		'match',
-		['get', 'kind'],
-		'transformer',
-		0,
-		['compensator', 'switch'],
-		1,
-		2
-	];
-	const equipmentIconSize: ExpressionSpecification = [
-		'interpolate',
-		['linear'],
-		['zoom'],
-		13,
-		0.45,
-		15,
-		0.68,
-		17,
-		1.05,
-		19,
-		1.35
-	];
-
-	const hoverColor = isDarkBg ? '#fde047' : '#f59e0b';
-	if (timeFilter === undefined) {
-		layers.push(
-			{
-				id: id('circuit_hover_substation'),
-				type: 'line',
-				source,
-				'source-layer': 'power-polygon',
-				minzoom: 8,
-				filter: ['==', ['get', 'kind'], '__none__'],
-				layout: { visibility: 'none', 'line-cap': 'round', 'line-join': 'round' },
-				paint: {
-					'line-color': hoverColor,
-					'line-width': ['interpolate', ['linear'], ['zoom'], 8, 3, 14, 5, 18, 7],
-					'line-blur': 1.5,
-					'line-opacity': 0.85
-				}
-			},
-			{
-				id: id('circuit_hover_line'),
-				type: 'line',
-				source,
-				'source-layer': 'power-line',
-				minzoom: 0,
-				filter: ['==', ['get', 'kind'], '__none__'],
-				layout: { visibility: 'none', 'line-cap': 'round', 'line-join': 'round' },
-				paint: {
-					'line-color': hoverColor,
-					'line-width': ['interpolate', ['linear'], ['zoom'], 4, 7, 12, 11, 16, 15, 18, 18],
-					'line-blur': 2.5,
-					'line-opacity': 0.65
-				}
-			}
-		);
-	}
-
-	for (const layer of POWER_LINE_LAYERS) {
-		if (layer.id === 'line_bay') {
-			// Shared outline behind both busbars and bays so T-junctions merge seamlessly.
-			layers.push({
-				id: id('line_substation_casing'),
-				type: 'line',
-				source,
-				'source-layer': 'power-line',
-				minzoom: 8,
-				filter: filter(SUBSTATION_LINE_CASING_FILTER),
-				layout: {
-					'line-join': 'round',
-					'line-cap': 'butt',
-					'line-sort-key': voltageSortKey('max_voltage'),
-					visibility: vis(visibility.lines)
-				},
-				paint: {
-					'line-color': labelHalo,
-					'line-width': SUBSTATION_CASING_WIDTH,
-					'line-opacity': lineOpacityPaint(gridFilter)
-				}
-			});
-		}
-		if (layer.id === 'line_minor') {
-			// Yard-level (tier 0) connection dots, bay switches/equipment, ground footings,
-			// shadows, and vertical spanning connectors (portal legs, tower masts, transformer
-			// risers, and voltage-colored mixed-tier drop-leads).
-			layers.push(
-				{
-					id: id('line_junction_ground'),
-					type: 'circle',
-					source,
-					'source-layer': 'power-junction',
-					minzoom: 15,
-					filter: filter(JUNCTION_GROUND_FILTER),
-					layout: { visibility: vis(visibility.lines) },
-					paint: {
-						'circle-radius': junctionRadius,
-						'circle-color': lineColorPaint(
-							{ voltageProperty: 'max_voltage' },
-							gridFilter,
-							isDarkBg
-						),
-						'circle-opacity': lineOpacityPaint(gridFilter),
-						'circle-stroke-color': labelHalo,
-						'circle-stroke-width': junctionStrokeWidth,
-						'circle-stroke-opacity': lineOpacityPaint(gridFilter)
-					}
-				},
-				{
-					id: id('equipment_symbols_ground'),
-					type: 'symbol',
-					source,
-					'source-layer': 'power-point',
-					minzoom: 13,
-					filter: filter(EQUIPMENT_GROUND_FILTER),
-					layout: {
-						visibility: vis(visibility.equipment),
-						'symbol-sort-key': equipmentSortKey,
-						'icon-image': equipmentIconExpression(),
-						'icon-size': equipmentIconSize,
-						'icon-rotation-alignment': 'map',
-						'icon-rotate': EQUIPMENT_ROTATE,
-						'icon-allow-overlap': true,
-						'icon-padding': 2
+		},
+		...(includeInteractive
+			? ([
+					{
+						id: id('circuit_hover_substation'),
+						type: 'line',
+						source,
+						'source-layer': 'power-polygon',
+						minzoom: 8,
+						filter: ['==', ['get', 'kind'], '__none__'],
+						layout: { visibility: 'none', 'line-cap': 'round', 'line-join': 'round' },
+						paint: {
+							'line-color': hoverColor,
+							'line-width': ['interpolate', ['linear'], ['zoom'], 8, 3, 14, 5, 18, 7],
+							'line-blur': 1.5,
+							'line-opacity': 0.85
+						}
 					},
-					paint: {
-						'icon-opacity': statusIconOpacity
+					{
+						id: id('circuit_hover_line'),
+						type: 'line',
+						source,
+						'source-layer': 'power-line',
+						minzoom: 0,
+						filter: ['==', ['get', 'kind'], '__none__'],
+						layout: { visibility: 'none', 'line-cap': 'round', 'line-join': 'round' },
+						paint: {
+							'line-color': hoverColor,
+							'line-width': ['interpolate', ['linear'], ['zoom'], 4, 7, 12, 11, 16, 15, 18, 18],
+							'line-blur': 2.5,
+							'line-opacity': 0.65
+						}
 					}
-				},
-				// Ground-level portal footings (always visible; vertical legs/masts/drop-leads
-				// and ground shadows are added when `enableParallax` is enabled).
-				{
-					id: id('portal_post'),
-					type: 'circle',
-					source,
-					'source-layer': 'power-point',
-					minzoom: 14,
-					filter: filter(PORTAL_POST_FILTER),
-					layout: { visibility: vis(visibility.equipment) },
-					paint: {
-						'circle-color': '#3f3f46',
-						'circle-stroke-color': 'rgba(244, 244, 245, 0.85)',
-						'circle-stroke-width': ['interpolate', ['linear'], ['zoom'], 14, 0.9, 18, 1.2],
-						'circle-radius': ['interpolate', ['linear'], ['zoom'], 14, 2.0, 18, 3.0],
-						'circle-opacity': statusIconOpacity,
-						'circle-stroke-opacity': statusIconOpacity
-					}
-				},
-				...(enableParallax
-					? ([
-							{
-								id: id('support_base'),
-								type: 'circle',
-								source,
-								'source-layer': 'power-point',
-								minzoom: 14.5,
-								filter: filter(SUPPORT_SYMBOLS_FILTER),
-								layout: { visibility: vis(visibility.equipment) },
-								paint: {
-									'circle-color': '#3f3f46',
-									'circle-stroke-color': 'rgba(244, 244, 245, 0.8)',
-									'circle-stroke-width': 1.0,
-									'circle-radius': ['match', ['get', 'kind'], 'tower', 3.2, 2.2],
-									'circle-opacity': 0,
-									'circle-stroke-opacity': 0
-								}
-							},
-							{
-								id: id('line_portal_shadow'),
-								type: 'line',
-								source,
-								'source-layer': 'power-line',
-								minzoom: 14.5,
-								filter: filter(LINE_PORTAL_FILTER),
-								layout: {
-									'line-cap': 'round',
-									visibility: vis(visibility.equipment)
-								},
-								paint: {
-									'line-color': isDarkBg ? '#000000' : '#18181b',
-									'line-width': ['interpolate', ['linear'], ['zoom'], 15, 2.0, 18, 3.0],
-									'line-blur': 1.5,
-									'line-opacity': 0
-								}
-							},
-							// Faint ground shadow of overhead lines (fades in dynamically when tilted in 3D).
-							{
-								id: id('line_overhead_shadow'),
-								type: 'line',
-								source,
-								'source-layer': 'power-line',
-								minzoom: 14.5,
-								filter: filter(OVERHEAD_SHADOW_FILTER),
-								layout: {
-									'line-join': 'round',
-									'line-cap': 'round',
-									visibility: vis(visibility.lines)
-								},
-								paint: {
-									'line-color': isDarkBg ? '#000000' : '#18181b',
-									'line-width': ['interpolate', ['linear'], ['zoom'], 15, 2.0, 18, 3.2],
-									'line-blur': 1.5,
-									'line-opacity': 0
-								}
-							},
-							// Vertical columns connecting ground footings up to lifted portal crossbars,
-							// tower/pole heads, overhead-connected transformers, and mixed-tier drop-leads.
-							{
-								id: id('portal_post_leg'),
-								type: 'symbol',
-								source,
-								'source-layer': 'power-point',
-								minzoom: 14.5,
-								filter: filter(PORTAL_POST_FILTER),
-								layout: {
-									visibility: vis(visibility.equipment),
-									'icon-image': 'power:parallax_leg',
-									'icon-anchor': 'bottom',
-									'icon-rotation-alignment': 'viewport',
-									'icon-pitch-alignment': 'map',
-									'icon-allow-overlap': true,
-									'icon-ignore-placement': true,
-									'icon-size': 0.01
-								},
-								paint: {
-									'icon-opacity': 0
-								}
-							},
-							{
-								id: id('support_mast'),
-								type: 'symbol',
-								source,
-								'source-layer': 'power-point',
-								minzoom: 14.5,
-								filter: filter(SUPPORT_SYMBOLS_FILTER),
-								layout: {
-									visibility: vis(visibility.equipment),
-									'icon-image': [
-										'match',
-										['get', 'kind'],
-										'tower',
-										'power:parallax_tower_leg',
-										'power:parallax_leg'
-									],
-									'icon-anchor': 'bottom',
-									'icon-rotation-alignment': 'viewport',
-									'icon-pitch-alignment': 'map',
-									'icon-allow-overlap': true,
-									'icon-ignore-placement': true,
-									'icon-size': 0.01
-								},
-								paint: {
-									'icon-opacity': 0
-								}
-							},
-							{
-								id: id('equipment_dropper'),
-								type: 'symbol',
-								source,
-								'source-layer': 'power-point',
-								minzoom: 14.5,
-								filter: filter(EQUIPMENT_TX_OVERHEAD_FILTER),
-								layout: {
-									visibility: vis(visibility.equipment),
-									'icon-image': 'power:parallax_dropper',
-									'icon-anchor': 'bottom',
-									'icon-rotation-alignment': 'viewport',
-									'icon-pitch-alignment': 'map',
-									'icon-allow-overlap': true,
-									'icon-ignore-placement': true,
-									'icon-size': 0.01
-								},
-								paint: {
-									'icon-color': lineColorPaint(
-										{ voltageProperty: 'max_voltage' },
-										gridFilter,
-										isDarkBg
-									),
-									'icon-halo-color': labelHalo,
-									'icon-halo-width': 1.0,
-									'icon-opacity': 0
-								}
-							},
-							{
-								id: id('line_junction_riser'),
-								type: 'symbol',
-								source,
-								'source-layer': 'power-junction',
-								minzoom: 15,
-								filter: filter(JUNCTION_RISER_FILTER),
-								layout: {
-									visibility: vis(visibility.lines),
-									'icon-image': 'power:parallax_dropper',
-									'icon-anchor': 'bottom',
-									'icon-rotation-alignment': 'viewport',
-									'icon-pitch-alignment': 'map',
-									'icon-allow-overlap': true,
-									'icon-ignore-placement': true,
-									'icon-size': 0.01
-								},
-								paint: {
-									'icon-color': lineColorPaint(
-										{ voltageProperty: 'max_voltage' },
-										gridFilter,
-										isDarkBg
-									),
-									'icon-halo-color': labelHalo,
-									'icon-halo-width': 1.0,
-									'icon-opacity': 0
-								}
-							}
-						] as LayerSpecification[])
-					: []),
-				// Elevated portal gantry crossbar & top caps (lift in lockstep with overhead lines).
-				{
-					id: id('line_portal_casing'),
-					type: 'line',
-					source,
-					'source-layer': 'power-line',
-					minzoom: 14,
-					filter: filter(LINE_PORTAL_FILTER),
-					layout: {
-						'line-cap': 'round',
-						visibility: vis(visibility.equipment)
-					},
-					paint: {
-						'line-color': 'rgba(244, 244, 245, 0.85)',
-						'line-width': ['interpolate', ['linear'], ['zoom'], 14, 3.4, 18, 5.0],
-						'line-opacity': statusIconOpacity,
-						...(enableParallax
-							? {
-									'line-translate': [0, 0] as [number, number],
-									'line-translate-anchor': 'viewport' as const
-								}
-							: {})
-					}
-				},
-				{
-					id: id('line_portal'),
-					type: 'line',
-					source,
-					'source-layer': 'power-line',
-					minzoom: 14,
-					filter: filter(LINE_PORTAL_FILTER),
-					layout: {
-						'line-cap': 'round',
-						visibility: vis(visibility.equipment)
-					},
-					paint: {
-						'line-color': '#3f3f46',
-						'line-width': ['interpolate', ['linear'], ['zoom'], 14, 1.6, 18, 2.4],
-						'line-opacity': statusIconOpacity,
-						...(enableParallax
-							? {
-									'line-translate': [0, 0] as [number, number],
-									'line-translate-anchor': 'viewport' as const
-								}
-							: {})
-					}
-				},
-				...(enableParallax
-					? ([
-							{
-								id: id('portal_post_top'),
-								type: 'circle',
-								source,
-								'source-layer': 'power-point',
-								minzoom: 14.5,
-								filter: filter(PORTAL_POST_FILTER),
-								layout: { visibility: vis(visibility.equipment) },
-								paint: {
-									'circle-color': '#3f3f46',
-									'circle-stroke-color': 'rgba(244, 244, 245, 0.85)',
-									'circle-stroke-width': ['interpolate', ['linear'], ['zoom'], 14, 0.9, 18, 1.2],
-									'circle-radius': ['interpolate', ['linear'], ['zoom'], 14, 2.0, 18, 3.0],
-									'circle-opacity': 0,
-									'circle-stroke-opacity': 0,
-									'circle-translate': [0, 0],
-									'circle-translate-anchor': 'viewport'
-								}
-							}
-						] as LayerSpecification[])
-					: []),
-				// Overpass halo behind single-track overhead lines so they visually pass over busbars,
-				// switches, and junctions, and sit cleanly inside wider soft bay ribbons when collinear.
-				{
-					id: id('line_overhead_casing'),
-					type: 'line',
-					source,
-					'source-layer': 'power-line',
-					minzoom: 15.5,
-					filter: filter(OVERHEAD_LINE_CASING_FILTER),
-					layout: {
-						'line-join': 'round',
-						'line-cap': 'butt',
-						'line-sort-key': voltageSortKey('max_voltage'),
-						visibility: vis(visibility.lines)
-					},
-					paint: {
-						'line-color': labelHalo,
-						'line-width': OVERHEAD_CASING_WIDTH,
-						'line-opacity': overheadCasingOpacityPaint(gridFilter),
-						'line-translate': [0, 0],
-						'line-translate-anchor': 'viewport'
-					}
-				}
-			);
-		}
-		const isOverhead = overheadLayerSet.has(layer.id);
-		layers.push({
-			id: id(layer.id),
+				] as LayerSpecification[])
+			: []),
+		...CABLE_LINE_LAYERS.map((l) => toLineLayer(l)),
+		// Shared outline behind both busbars and bays so T-junctions merge seamlessly.
+		{
+			id: id('line_substation_casing'),
 			type: 'line',
 			source,
 			'source-layer': 'power-line',
-			minzoom: layer.minzoom ?? 0,
-			filter: filter(layer.filter),
+			minzoom: 8,
+			filter: filter(SUBSTATION_LINE_CASING_FILTER),
 			layout: {
 				'line-join': 'round',
-				'line-cap': layer.cap ?? 'round',
-				...(layer.sortKey !== undefined ? { 'line-sort-key': layer.sortKey } : {}),
+				'line-cap': 'butt',
+				'line-sort-key': voltageSortKey('max_voltage'),
 				visibility: vis(visibility.lines)
 			},
 			paint: {
-				'line-color': lineColorPaint(layer, gridFilter, isDarkBg),
-				'line-width': layer.width ?? 2,
-				'line-opacity':
-					layer.id === 'line_bay'
-						? bayOpacityPaint(gridFilter, isDarkBg)
-						: lineOpacityPaint(gridFilter),
-				...(layer.offset !== undefined ? { 'line-offset': layer.offset } : {}),
-				...(layer.dasharray ? { 'line-dasharray': layer.dasharray } : {}),
-				...(isOverhead
-					? {
-							'line-translate': [0, 0] as [number, number],
-							'line-translate-anchor': 'viewport' as const
-						}
-					: {})
+				'line-color': theme.halo,
+				'line-width': SUBSTATION_CASING_WIDTH,
+				'line-opacity': defaultLineOpacity
 			}
-		});
-	}
-
-	const lineLabelFilter = filter(LINE_LABEL_FILTER);
-	const generationSortKey: ExpressionSpecification = [
-		'case',
-		['==', ['get', 'disused'], true],
-		2,
-		['==', ['get', 'construction'], true],
-		1,
-		0
-	];
-	const statusTextColor: ExpressionSpecification = [
-		'case',
-		['==', ['get', 'disused'], true],
-		disusedColor,
-		['==', ['get', 'construction'], true],
-		constructionColor,
-		labelColor
-	];
-	const statusTextOpacity = gridOpacityPaint(STATUS_TEXT_BASE_OPACITY, gridFilter, 0.15);
-	const statusNameField: ExpressionSpecification = [
-		'case',
-		['all', ['==', ['get', 'disused'], true], ['has', 'name']],
-		['concat', ['get', 'name'], ' (disused)'],
-		['all', ['==', ['get', 'construction'], true], ['has', 'name']],
-		['concat', ['get', 'name'], ' (under construction)'],
-		['coalesce', ['get', 'name'], '']
-	];
-
-	// Symbol layer order (bottom -> top) controls MapLibre collision priority in reverse:
-	// layers added later are placed first and win space over earlier symbol layers.
-	// Order: line/equipment/perimeter labels < supports < converters < generators < centroid substations < minor plants < major plants.
-	layers.push(
+		},
+		...SUBSTATION_LINE_LAYERS.map((l) => toLineLayer(l)),
+		// Yard-level (tier 0) connection dots, bay switches/equipment, ground footings,
+		// shadows, and vertical spanning connectors.
+		{
+			id: id('line_junction_ground'),
+			type: 'circle',
+			source,
+			'source-layer': 'power-junction',
+			minzoom: 15,
+			filter: filter(JUNCTION_GROUND_FILTER),
+			layout: { visibility: vis(visibility.lines) },
+			paint: junctionPaint(false)
+		},
+		{
+			id: id('equipment_symbols_ground'),
+			type: 'symbol',
+			source,
+			'source-layer': 'power-point',
+			minzoom: 13,
+			filter: filter(EQUIPMENT_GROUND_FILTER),
+			layout: { ...equipmentBaseLayout },
+			paint: { 'icon-opacity': statusIconOpacity }
+		},
+		{
+			id: id('portal_post'),
+			type: 'circle',
+			source,
+			'source-layer': 'power-point',
+			minzoom: 14,
+			filter: filter(PORTAL_POST_FILTER),
+			layout: { visibility: vis(visibility.equipment) },
+			paint: portalPostPaint(statusIconOpacity)
+		},
+		...(enableParallax
+			? ([
+					{
+						id: id('support_base'),
+						type: 'circle',
+						source,
+						'source-layer': 'power-point',
+						minzoom: 14.5,
+						filter: filter(SUPPORT_SYMBOLS_FILTER),
+						layout: { visibility: vis(visibility.equipment) },
+						paint: {
+							'circle-color': '#3f3f46',
+							'circle-stroke-color': 'rgba(244, 244, 245, 0.8)',
+							'circle-stroke-width': 1.0,
+							'circle-radius': ['match', ['get', 'kind'], 'tower', 3.2, 2.2],
+							'circle-opacity': 0,
+							'circle-stroke-opacity': 0
+						}
+					},
+					{
+						id: id('line_portal_shadow'),
+						type: 'line',
+						source,
+						'source-layer': 'power-line',
+						minzoom: 14.5,
+						filter: filter(LINE_PORTAL_FILTER),
+						layout: { 'line-cap': 'round', visibility: vis(visibility.equipment) },
+						paint: {
+							'line-color': isDarkBg ? '#000000' : '#18181b',
+							'line-width': ['interpolate', ['linear'], ['zoom'], 15, 2.0, 18, 3.0],
+							'line-blur': 1.5,
+							'line-opacity': 0
+						}
+					},
+					{
+						id: id('line_overhead_shadow'),
+						type: 'line',
+						source,
+						'source-layer': 'power-line',
+						minzoom: 14.5,
+						filter: filter(OVERHEAD_SHADOW_FILTER),
+						layout: {
+							'line-join': 'round',
+							'line-cap': 'round',
+							visibility: vis(visibility.lines)
+						},
+						paint: {
+							'line-color': isDarkBg ? '#000000' : '#18181b',
+							'line-width': ['interpolate', ['linear'], ['zoom'], 15, 2.0, 18, 3.2],
+							'line-blur': 1.5,
+							'line-opacity': 0
+						}
+					},
+					parallaxSpanLayer({
+						baseId: 'portal_post_leg',
+						sourceLayer: 'power-point',
+						minzoom: 14.5,
+						baseFilter: PORTAL_POST_FILTER,
+						category: 'equipment',
+						iconImage: 'power:parallax_leg'
+					}),
+					parallaxSpanLayer({
+						baseId: 'support_mast',
+						sourceLayer: 'power-point',
+						minzoom: 14.5,
+						baseFilter: SUPPORT_SYMBOLS_FILTER,
+						category: 'equipment',
+						iconImage: [
+							'match',
+							['get', 'kind'],
+							'tower',
+							'power:parallax_tower_leg',
+							'power:parallax_leg'
+						]
+					}),
+					parallaxSpanLayer({
+						baseId: 'equipment_dropper',
+						sourceLayer: 'power-point',
+						minzoom: 14.5,
+						baseFilter: EQUIPMENT_TX_OVERHEAD_FILTER,
+						category: 'equipment',
+						iconImage: 'power:parallax_dropper',
+						tinted: true
+					}),
+					parallaxSpanLayer({
+						baseId: 'line_junction_riser',
+						sourceLayer: 'power-junction',
+						minzoom: 15,
+						baseFilter: JUNCTION_RISER_FILTER,
+						category: 'lines',
+						iconImage: 'power:parallax_dropper',
+						tinted: true
+					})
+				] as LayerSpecification[])
+			: []),
+		{
+			id: id('line_portal_casing'),
+			type: 'line',
+			source,
+			'source-layer': 'power-line',
+			minzoom: 14,
+			filter: filter(LINE_PORTAL_FILTER),
+			layout: { 'line-cap': 'round', visibility: vis(visibility.equipment) },
+			paint: {
+				'line-color': 'rgba(244, 244, 245, 0.85)',
+				'line-width': ['interpolate', ['linear'], ['zoom'], 14, 3.4, 18, 5.0],
+				'line-opacity': statusIconOpacity,
+				...lineTranslate
+			}
+		},
+		{
+			id: id('line_portal'),
+			type: 'line',
+			source,
+			'source-layer': 'power-line',
+			minzoom: 14,
+			filter: filter(LINE_PORTAL_FILTER),
+			layout: { 'line-cap': 'round', visibility: vis(visibility.equipment) },
+			paint: {
+				'line-color': '#3f3f46',
+				'line-width': ['interpolate', ['linear'], ['zoom'], 14, 1.6, 18, 2.4],
+				'line-opacity': statusIconOpacity,
+				...lineTranslate
+			}
+		},
+		...(enableParallax
+			? ([
+					{
+						id: id('portal_post_top'),
+						type: 'circle',
+						source,
+						'source-layer': 'power-point',
+						minzoom: 14.5,
+						filter: filter(PORTAL_POST_FILTER),
+						layout: { visibility: vis(visibility.equipment) },
+						paint: portalPostPaint(0, true)
+					}
+				] as LayerSpecification[])
+			: []),
+		{
+			id: id('line_overhead_casing'),
+			type: 'line',
+			source,
+			'source-layer': 'power-line',
+			minzoom: 15.5,
+			filter: filter(OVERHEAD_LINE_CASING_FILTER),
+			layout: {
+				'line-join': 'round',
+				'line-cap': 'butt',
+				'line-sort-key': voltageSortKey('max_voltage'),
+				visibility: vis(visibility.lines)
+			},
+			paint: {
+				'line-color': theme.halo,
+				'line-width': OVERHEAD_CASING_WIDTH,
+				'line-opacity': overheadCasingOpacityPaint(gridMatch),
+				...lineTranslate
+			}
+		},
+		...OVERHEAD_LINE_LAYERS.map((l) => toLineLayer(l, true)),
 		{
 			id: id('line_construction'),
 			type: 'line',
@@ -1569,15 +1361,11 @@ export function buildPowerLayers({
 			paint: {
 				'line-color': '#ffffff',
 				'line-width': 2.5,
-				'line-opacity': gridOpacityPaint(0.8, gridFilter, 0.15),
+				'line-opacity': matchedOpacity(0.8, gridMatch),
 				'line-dasharray': [4, 4],
-				'line-translate': [0, 0],
-				'line-translate-anchor': 'viewport'
+				...lineTranslate
 			}
 		},
-		// Overhead-tier (tier >= 1) connection dots and overhead-connected equipment (line-mounted
-		// switches, transformers/compensators fed by overhead lines) sit above overhead lines and
-		// lift in lockstep when tilted.
 		{
 			id: id('line_junction_overhead'),
 			type: 'circle',
@@ -1586,20 +1374,8 @@ export function buildPowerLayers({
 			minzoom: 15,
 			filter: filter(JUNCTION_OVERHEAD_FILTER),
 			layout: { visibility: vis(visibility.lines) },
-			paint: {
-				'circle-radius': junctionRadius,
-				'circle-color': lineColorPaint({ voltageProperty: 'max_voltage' }, gridFilter, isDarkBg),
-				'circle-opacity': lineOpacityPaint(gridFilter),
-				'circle-stroke-color': labelHalo,
-				'circle-stroke-width': junctionStrokeWidth,
-				'circle-stroke-opacity': lineOpacityPaint(gridFilter),
-				'circle-translate': [0, 0],
-				'circle-translate-anchor': 'viewport'
-			}
+			paint: junctionPaint(true)
 		},
-		// Transformers & compensators with direct overhead line terminations stay grounded on
-		// their pad in 3D (connected by vertical bushing drop-leads) while drawing cleanly above
-		// terminating overhead lines in top-down view.
 		{
 			id: id('equipment_symbols_tx_overhead'),
 			type: 'symbol',
@@ -1607,19 +1383,8 @@ export function buildPowerLayers({
 			'source-layer': 'power-point',
 			minzoom: 13,
 			filter: filter(EQUIPMENT_TX_OVERHEAD_FILTER),
-			layout: {
-				visibility: vis(visibility.equipment),
-				'symbol-sort-key': equipmentSortKey,
-				'icon-image': equipmentIconExpression(),
-				'icon-size': equipmentIconSize,
-				'icon-rotation-alignment': 'map',
-				'icon-rotate': EQUIPMENT_ROTATE,
-				'icon-allow-overlap': true,
-				'icon-padding': 2
-			},
-			paint: {
-				'icon-opacity': statusIconOpacity
-			}
+			layout: { ...equipmentBaseLayout },
+			paint: { 'icon-opacity': statusIconOpacity }
 		},
 		{
 			id: id('equipment_symbols_overhead'),
@@ -1628,22 +1393,8 @@ export function buildPowerLayers({
 			'source-layer': 'power-point',
 			minzoom: 13,
 			filter: filter(EQUIPMENT_OVERHEAD_FILTER),
-			layout: {
-				visibility: vis(visibility.equipment),
-				'symbol-sort-key': equipmentSortKey,
-				'icon-image': equipmentIconExpression(),
-				'icon-size': equipmentIconSize,
-				'icon-rotation-alignment': 'map',
-				'icon-pitch-alignment': 'map',
-				'icon-rotate': EQUIPMENT_ROTATE,
-				'icon-allow-overlap': true,
-				'icon-padding': 2
-			},
-			paint: {
-				'icon-opacity': statusIconOpacity,
-				'icon-translate': [0, 0],
-				'icon-translate-anchor': 'viewport'
-			}
+			layout: { ...equipmentBaseLayout, 'icon-pitch-alignment': 'map' },
+			paint: { 'icon-opacity': statusIconOpacity, ...iconTranslate }
 		},
 		{
 			id: id('substation_point'),
@@ -1652,17 +1403,19 @@ export function buildPowerLayers({
 			'source-layer': 'power-point',
 			minzoom: 5,
 			maxzoom: 14,
-			filter: filter(SUBSTATION_POINT_FILTER),
+			filter: filter(SUBSTATION_FILL_FILTER),
 			layout: { visibility: vis(visibility.substations) },
 			paint: {
 				'circle-color': substationColor('max_voltage'),
-				'circle-stroke-color': isDarkBg ? '#09090b' : '#ffffff',
+				'circle-stroke-color': theme.halo,
 				'circle-stroke-width': ['interpolate', ['linear'], ['zoom'], 5, 0.5, 12, 2],
 				'circle-radius': ['interpolate', ['linear'], ['zoom'], 5, 2, 12, 6],
 				'circle-opacity': statusIconOpacity,
 				'circle-stroke-opacity': statusIconOpacity
 			}
 		},
+		// Symbol layer order (bottom -> top) controls MapLibre collision priority in reverse:
+		// line/equipment/perimeter labels < supports < converters < generators < centroid substations < minor plants < major plants.
 		{
 			id: id('line_label'),
 			type: 'symbol',
@@ -1685,12 +1438,11 @@ export function buildPowerLayers({
 				]
 			},
 			paint: {
-				'text-opacity': gridOpacityPaint(1, gridFilter, 0.15),
-				'text-color': labelColor,
-				'text-halo-color': labelHalo,
+				'text-opacity': matchedOpacity(1, gridMatch),
+				'text-color': theme.label,
+				'text-halo-color': theme.halo,
 				'text-halo-width': 1.5,
-				'text-translate': [0, 0],
-				'text-translate-anchor': 'viewport'
+				...textTranslate
 			}
 		},
 		{
@@ -1714,12 +1466,7 @@ export function buildPowerLayers({
 				'text-allow-overlap': false,
 				'text-padding': 2
 			},
-			paint: {
-				'text-color': statusTextColor,
-				'text-halo-color': labelHalo,
-				'text-halo-width': 1.5,
-				'text-opacity': statusTextOpacity
-			}
+			paint: statusTextPaint
 		},
 		{
 			id: id('support_symbols'),
@@ -1731,19 +1478,15 @@ export function buildPowerLayers({
 			layout: {
 				visibility: vis(visibility.equipment),
 				'symbol-sort-key': ['match', ['get', 'kind'], 'tower', 0, 1],
-				'icon-image': equipmentIconExpression(),
-				'icon-size': ['interpolate', ['linear'], ['zoom'], 13, 0.5, 15, 0.72, 17, 1.0, 19, 1.25],
+				'icon-image': EQUIPMENT_ICON_EXPR,
+				'icon-size': zoomLinear(13, 0.5, 15, 0.72, 17, 1.0, 19, 1.25),
 				'icon-rotation-alignment': 'map',
 				'icon-pitch-alignment': 'map',
 				'icon-rotate': ['coalesce', ['get', 'angle'], 0],
 				'icon-allow-overlap': ['step', ['zoom'], false, 16, true],
 				'icon-padding': 1
 			},
-			paint: {
-				'icon-opacity': statusIconOpacity,
-				'icon-translate': [0, 0],
-				'icon-translate-anchor': 'viewport'
-			}
+			paint: { 'icon-opacity': statusIconOpacity, ...iconTranslate }
 		},
 		{
 			id: id('substation_label_outline'),
@@ -1766,12 +1509,7 @@ export function buildPowerLayers({
 					['coalesce', ['get', 'voltage_pretty'], '']
 				]
 			},
-			paint: {
-				'text-opacity': statusTextOpacity,
-				'text-color': statusTextColor,
-				'text-halo-color': labelHalo,
-				'text-halo-width': 1.5
-			}
+			paint: statusTextPaint
 		},
 		{
 			id: id('converter_symbol'),
@@ -1783,14 +1521,12 @@ export function buildPowerLayers({
 			layout: {
 				visibility: vis(visibility.equipment),
 				'icon-image': 'power:converter',
-				'icon-size': ['interpolate', ['linear'], ['zoom'], 13, 0.45, 15, 0.68, 17, 1.05, 19, 1.35],
+				'icon-size': zoomLinear(13, 0.45, 15, 0.68, 17, 1.05, 19, 1.35),
 				'icon-rotation-alignment': 'viewport',
 				'icon-allow-overlap': true,
 				'icon-padding': 2
 			},
-			paint: {
-				'icon-opacity': statusIconOpacity
-			}
+			paint: { 'icon-opacity': statusIconOpacity }
 		},
 		{
 			id: id('generator_label'),
@@ -1798,33 +1534,24 @@ export function buildPowerLayers({
 			source,
 			'source-layer': 'power-point',
 			minzoom: 10,
-			filter: filter(GENERATOR_LABEL_FILTER),
+			filter: filter(GENERATOR_POLYGON_FILTER),
 			layout: {
 				visibility: vis(visibility.plants),
 				'symbol-sort-key': generationSortKey,
-				'icon-image': generatorIconExpression(),
-				'icon-size': [
-					'interpolate',
-					['linear'],
-					['zoom'],
-					10,
-					['case', ['==', ['get', 'disused'], true], 0.25, 0.3],
-					15,
-					['case', ['==', ['get', 'disused'], true], 0.8, 0.9]
-				],
+				'icon-image': fuelIconExpression('_gen'),
+				'icon-size': zoomLinear(10, ['case', ['==', ['get', 'disused'], true], 0.25, 0.3], 15, [
+					'case',
+					['==', ['get', 'disused'], true],
+					0.8,
+					0.9
+				]),
 				'icon-allow-overlap': false,
 				'icon-padding': 4,
 				'text-offset': [0, 1.8],
 				'text-size': 11,
 				'text-field': ['step', ['zoom'], '', 15, statusNameField]
 			},
-			paint: {
-				'icon-opacity': statusIconOpacity,
-				'text-opacity': statusTextOpacity,
-				'text-color': statusTextColor,
-				'text-halo-color': labelHalo,
-				'text-halo-width': 1.5
-			}
+			paint: statusIconTextPaint
 		},
 		{
 			id: id('substation_label'),
@@ -1833,11 +1560,11 @@ export function buildPowerLayers({
 			'source-layer': 'power-point',
 			minzoom: 10,
 			maxzoom: 16,
-			filter: filter(SUBSTATION_POINT_FILTER),
+			filter: filter(SUBSTATION_FILL_FILTER),
 			layout: {
 				visibility: vis(visibility.substations),
 				'symbol-sort-key': ['-', 0, voltageSortKey('max_voltage')],
-				'text-size': ['interpolate', ['linear'], ['zoom'], 10, 10, 16, 14],
+				'text-size': zoomLinear(10, 10, 16, 14),
 				'text-offset': [0, 1.4],
 				'text-anchor': 'top',
 				'text-max-width': 8,
@@ -1850,12 +1577,7 @@ export function buildPowerLayers({
 					['coalesce', ['get', 'voltage_pretty'], '']
 				]
 			},
-			paint: {
-				'text-opacity': statusTextOpacity,
-				'text-color': statusTextColor,
-				'text-halo-color': labelHalo,
-				'text-halo-width': 1.5
-			}
+			paint: statusTextPaint
 		},
 		{
 			id: id('plant_label_minor'),
@@ -1867,16 +1589,13 @@ export function buildPowerLayers({
 			layout: {
 				visibility: vis(visibility.plants),
 				'symbol-sort-key': generationSortKey,
-				'icon-image': plantIconExpression(),
-				'icon-size': [
-					'interpolate',
-					['linear'],
-					['zoom'],
-					12,
-					['case', ['==', ['get', 'disused'], true], 0.75, 0.85],
-					14,
-					['case', ['==', ['get', 'disused'], true], 0.9, 1]
-				],
+				'icon-image': plantIconExpr,
+				'icon-size': zoomLinear(12, ['case', ['==', ['get', 'disused'], true], 0.75, 0.85], 14, [
+					'case',
+					['==', ['get', 'disused'], true],
+					0.9,
+					1
+				]),
 				'icon-allow-overlap': false,
 				'icon-padding': 2,
 				'text-anchor': 'left',
@@ -1884,16 +1603,10 @@ export function buildPowerLayers({
 				'text-justify': 'left',
 				'text-max-width': 8,
 				'text-optional': true,
-				'text-size': ['interpolate', ['linear'], ['zoom'], 12, 11, 14, 13],
+				'text-size': zoomLinear(12, 11, 14, 13),
 				'text-field': statusNameField
 			},
-			paint: {
-				'icon-opacity': statusIconOpacity,
-				'text-color': statusTextColor,
-				'text-opacity': statusTextOpacity,
-				'text-halo-color': labelHalo,
-				'text-halo-width': 1.5
-			}
+			paint: statusIconTextPaint
 		},
 		{
 			id: id('plant_label'),
@@ -1908,70 +1621,42 @@ export function buildPowerLayers({
 				'icon-image': [
 					'step',
 					['zoom'],
-					['case', ['==', ['get', 'disused'], true], '', plantIconExpression()],
+					['case', ['==', ['get', 'disused'], true], '', plantIconExpr],
 					10,
-					plantIconExpression()
+					plantIconExpr
 				],
-				'icon-size': [
-					'interpolate',
-					['linear'],
-					['zoom'],
+				'icon-size': zoomLinear(
 					6,
 					0.55,
 					10,
 					['case', ['==', ['get', 'disused'], true], 0.7, 0.775],
 					14,
 					['case', ['==', ['get', 'disused'], true], 0.9, 1]
-				],
+				),
 				'icon-allow-overlap': true,
 				'text-anchor': 'left',
 				'text-offset': [1.1, 0],
 				'text-justify': 'left',
 				'text-max-width': 8,
 				'text-optional': true,
-				'text-size': ['interpolate', ['linear'], ['zoom'], 8, 10, 14, 13],
+				'text-size': zoomLinear(8, 10, 14, 13),
 				'text-field': [
 					'step',
 					['zoom'],
 					'',
 					9,
-					[
-						'case',
-						['==', ['get', 'disused'], true],
-						'',
-						['all', ['==', ['get', 'construction'], true], ['has', 'name']],
-						['concat', ['get', 'name'], ' (under construction)'],
-						['all', ['has', 'name'], ['has', 'capacity_pretty']],
-						['concat', ['get', 'name'], ' ', ['get', 'capacity_pretty']],
-						['coalesce', ['get', 'name'], '']
-					],
+					plantCapacityField(false),
 					10,
-					[
-						'case',
-						['all', ['==', ['get', 'disused'], true], ['has', 'name']],
-						['concat', ['get', 'name'], ' (disused)'],
-						['all', ['==', ['get', 'construction'], true], ['has', 'name']],
-						['concat', ['get', 'name'], ' (under construction)'],
-						['all', ['has', 'name'], ['has', 'capacity_pretty']],
-						['concat', ['get', 'name'], ' ', ['get', 'capacity_pretty']],
-						['coalesce', ['get', 'name'], '']
-					]
+					plantCapacityField(true)
 				]
 			},
-			paint: {
-				'icon-opacity': statusIconOpacity,
-				'text-color': statusTextColor,
-				'text-opacity': statusTextOpacity,
-				'text-halo-color': labelHalo,
-				'text-halo-width': 1.5
-			}
+			paint: statusIconTextPaint
 		}
-	);
+	];
 
-	if (timeFilter === undefined) {
+	if (includeInteractive) {
 		const seamColor = isDarkBg ? '#fb7185' : '#e11d48';
-		const seamStroke = isDarkBg ? '#09090b' : '#ffffff';
-		const seamOpacity = seamGridOpacityPaint(gridFilter);
+		const seamOpacity = seamOpacityPaint(gridFilter, []);
 		const seamVis = vis(showSeams && visibility.lines);
 		layers.push(
 			{
@@ -1981,11 +1666,7 @@ export function buildPowerLayers({
 				'source-layer': 'power-seam',
 				minzoom: 0,
 				filter: ['==', ['geometry-type'], 'LineString'],
-				layout: {
-					visibility: seamVis,
-					'line-cap': 'round',
-					'line-join': 'round'
-				},
+				layout: { visibility: seamVis, 'line-cap': 'round', 'line-join': 'round' },
 				paint: {
 					'line-color': seamColor,
 					'line-width': ['interpolate', ['linear'], ['zoom'], 8, 3.5, 14, 6.5],
@@ -2003,7 +1684,7 @@ export function buildPowerLayers({
 				layout: { visibility: seamVis },
 				paint: {
 					'circle-color': seamColor,
-					'circle-stroke-color': seamStroke,
+					'circle-stroke-color': theme.halo,
 					'circle-stroke-width': ['interpolate', ['linear'], ['zoom'], 3, 1.5, 12, 2.5],
 					'circle-radius': ['interpolate', ['linear'], ['zoom'], 3, 4.5, 12, 7.5],
 					'circle-opacity': seamOpacity,
@@ -2023,14 +1704,15 @@ export function updatePowerLayerVisibility(
 ): void {
 	const prefix = options?.idPrefix ?? '';
 	const master = options?.visible ?? true;
-	for (const { id, category } of LAYER_CATEGORIES) {
+	for (const { id, category } of LAYER_META) {
 		const layerId = `${prefix}${id}`;
-		if (!map.getLayer(layerId)) continue;
-		map.setLayoutProperty(
-			layerId,
-			'visibility',
-			master && visibility[category] ? 'visible' : 'none'
-		);
+		if (map.getLayer(layerId)) {
+			map.setLayoutProperty(
+				layerId,
+				'visibility',
+				master && visibility[category] ? 'visible' : 'none'
+			);
+		}
 	}
 }
 
@@ -2066,7 +1748,13 @@ export function setPowerCircuitHoverHighlight(
 	}
 }
 
-function seamGridOpacityPaint(gridFilter: GridFilter | null): ExpressionSpecification | number {
+function seamOpacityPaint(
+	gridFilter: GridFilter | null,
+	circuitIds: readonly number[]
+): ExpressionSpecification | number {
+	if (circuitIds.length > 0) {
+		return ['case', ['in', ['get', 'circuit_id'], ['literal', [...circuitIds]]], 0.95, 0.2];
+	}
 	if (!gridFilter || !hasGridFilter(gridFilter)) return 0.95;
 	const parts: ExpressionSpecification[] = [];
 	if (gridFilter.include.length > 0) {
@@ -2098,212 +1786,94 @@ function circuitMatchExpression(circuitIds: readonly number[]): ExpressionSpecif
 	];
 }
 
-function setLayerPaintIfPresent(
-	map: MapLibreMap,
-	layerId: string,
-	prop:
-		| 'line-opacity'
-		| 'fill-opacity'
-		| 'circle-opacity'
-		| 'circle-stroke-opacity'
-		| 'icon-opacity'
-		| 'text-opacity',
-	value: ExpressionSpecification | number
-): void {
-	if (map.getLayer(layerId)) {
-		map.setPaintProperty(layerId, prop, value);
-	}
-}
+type OpacityProp =
+	| 'line-opacity'
+	| 'fill-opacity'
+	| 'circle-opacity'
+	| 'circle-stroke-opacity'
+	| 'icon-opacity'
+	| 'text-opacity';
 
-function wayMatchExpression(wayIds: readonly number[]): ExpressionSpecification | null {
-	if (wayIds.length === 0) return null;
-	return ['in', ['get', 'osm_id'], ['literal', [...wayIds]]];
-}
+// 'match': apply match expr in both circuit & grid modes.
+// 'grid': apply match expr in grid mode; flat-dim in circuit mode (features lack circuit_ids).
+// 'circuit-dim': keep base opacity in grid mode; flat-dim in circuit mode.
+const HIGHLIGHT_OPACITY_RULES: ReadonlyArray<
+	readonly [
+		id: string,
+		props: OpacityProp | readonly OpacityProp[],
+		base: ExpressionSpecification | number,
+		mode: 'match' | 'grid' | 'circuit-dim',
+		dimmed?: number
+	]
+> = [
+	['line_construction', 'line-opacity', 0.8, 'match'],
+	['line_label', 'text-opacity', 1, 'match'],
+	['substation_fill', 'fill-opacity', SUBSTATION_FILL_BASE_OPACITY, 'match', DIMMED_FILL_OPACITY],
+	['substation_outline', 'line-opacity', SUBSTATION_OUTLINE_BASE_OPACITY, 'match'],
+	[
+		'substation_point',
+		['circle-opacity', 'circle-stroke-opacity'],
+		STATUS_ICON_BASE_OPACITY,
+		'match'
+	],
+	['substation_label', 'text-opacity', STATUS_TEXT_BASE_OPACITY, 'match'],
+	['substation_label_outline', 'text-opacity', STATUS_TEXT_BASE_OPACITY, 'match'],
+	['plant_outline', 'line-opacity', PLANT_OUTLINE_BASE_OPACITY, 'grid'],
+	['plant_label', 'icon-opacity', STATUS_ICON_BASE_OPACITY, 'grid'],
+	['plant_label', 'text-opacity', STATUS_TEXT_BASE_OPACITY, 'grid'],
+	['plant_label_minor', 'icon-opacity', STATUS_ICON_BASE_OPACITY, 'grid'],
+	['plant_label_minor', 'text-opacity', STATUS_TEXT_BASE_OPACITY, 'grid'],
+	['generator_label', 'icon-opacity', STATUS_ICON_BASE_OPACITY, 'grid'],
+	['generator_label', 'text-opacity', STATUS_TEXT_BASE_OPACITY, 'grid'],
+	['line_portal_casing', 'line-opacity', STATUS_ICON_BASE_OPACITY, 'grid'],
+	['line_portal', 'line-opacity', STATUS_ICON_BASE_OPACITY, 'grid'],
+	['portal_post', ['circle-opacity', 'circle-stroke-opacity'], STATUS_ICON_BASE_OPACITY, 'grid'],
+	['equipment_label', 'text-opacity', STATUS_TEXT_BASE_OPACITY, 'grid'],
+	['support_symbols', 'icon-opacity', STATUS_ICON_BASE_OPACITY, 'grid'],
+	['equipment_symbols_ground', 'icon-opacity', STATUS_ICON_BASE_OPACITY, 'grid'],
+	['equipment_symbols_tx_overhead', 'icon-opacity', STATUS_ICON_BASE_OPACITY, 'grid'],
+	['equipment_symbols_overhead', 'icon-opacity', STATUS_ICON_BASE_OPACITY, 'grid'],
+	['converter_symbol', 'icon-opacity', STATUS_ICON_BASE_OPACITY, 'grid'],
+	[
+		'switchgear_fill',
+		'fill-opacity',
+		SWITCHGEAR_FILL_BASE_OPACITY,
+		'circuit-dim',
+		DIMMED_FILL_OPACITY
+	],
+	['switchgear_outline', 'line-opacity', SUBSTATION_OUTLINE_BASE_OPACITY, 'circuit-dim'],
+	['generator_polygon', 'fill-opacity', 0.25, 'circuit-dim', DIMMED_FILL_OPACITY]
+];
 
 export function updatePowerGridHighlight(
 	map: MapLibreMap,
 	gridFilter: GridFilter | null,
 	isDarkBg: boolean,
-	circuitIds: readonly number[] = [],
-	highlightWayIds: readonly number[] = []
+	circuitIds: readonly number[] = []
 ): void {
-	const lineMatch =
-		highlightWayIds.length > 0
-			? wayMatchExpression(highlightWayIds)
-			: circuitMatchExpression(circuitIds);
-	if (lineMatch !== null) {
-		const match = lineMatch;
-		const subMatch: ExpressionSpecification | null =
-			highlightWayIds.length > 0 ? null : circuitMatchExpression(circuitIds);
-		const baseLineOpacity: ExpressionSpecification = [
-			'case',
-			['==', ['get', 'disused'], true],
-			0.45,
-			0.95
-		];
-		const matchedLineOpacity: ExpressionSpecification = ['case', match, baseLineOpacity, 0.15];
-		const matchOpacity = (
-			base: ExpressionSpecification | number,
-			dimmed = 0.15
-		): ExpressionSpecification => ['case', match, base, dimmed] as ExpressionSpecification;
+	const circuitMatch = circuitMatchExpression(circuitIds);
+	const isCircuitMode = circuitMatch !== null;
+	const match = circuitMatch ?? gridFilterMatchExpression(gridFilter);
 
-		const matchedBayOpacity: ExpressionSpecification = [
-			'interpolate',
-			['linear'],
-			['zoom'],
-			15.5,
-			matchedLineOpacity,
-			17,
-			[
-				'case',
-				match,
-				['case', ['==', ['get', 'disused'], true], 0.32, isDarkBg ? 0.58 : 0.42],
-				0.15
-			]
-		];
-		const matchedOverheadCasingOpacity: ExpressionSpecification = [
-			'interpolate',
-			['linear'],
-			['zoom'],
-			15.5,
-			0,
-			16.8,
-			matchedLineOpacity
-		];
-		setLayerPaintIfPresent(map, 'line_substation_casing', 'line-opacity', matchedLineOpacity);
-		setLayerPaintIfPresent(
-			map,
-			'line_overhead_casing',
-			'line-opacity',
-			matchedOverheadCasingOpacity
-		);
-		for (const layer of POWER_LINE_LAYERS) {
-			if (!map.getLayer(layer.id)) continue;
-			const baseColor = lineColorPaint(layer, null, isDarkBg);
-			map.setPaintProperty(layer.id, 'line-color', ['case', match, baseColor, '#4b5563']);
-			map.setPaintProperty(
-				layer.id,
-				'line-opacity',
-				layer.id === 'line_bay' ? matchedBayOpacity : matchedLineOpacity
-			);
-		}
-		const baseJunctionColor = lineColorPaint({ voltageProperty: 'max_voltage' }, null, isDarkBg);
-		const matchedJunctionColor: ExpressionSpecification = [
-			'case',
-			match,
-			baseJunctionColor,
-			'#4b5563'
-		];
-		for (const jId of ['line_junction_ground', 'line_junction_overhead'] as const) {
-			if (map.getLayer(jId)) {
-				map.setPaintProperty(jId, 'circle-color', matchedJunctionColor);
-				map.setPaintProperty(jId, 'circle-opacity', matchedLineOpacity);
-				map.setPaintProperty(jId, 'circle-stroke-opacity', matchedLineOpacity);
-			}
-		}
-		for (const rId of ['line_junction_riser', 'equipment_dropper'] as const) {
-			if (map.getLayer(rId)) {
-				map.setPaintProperty(rId, 'icon-color', matchedJunctionColor);
-			}
-		}
-
-		setLayerPaintIfPresent(map, 'line_construction', 'line-opacity', matchOpacity(0.8));
-		setLayerPaintIfPresent(map, 'line_label', 'text-opacity', matchOpacity(1, 0.12));
-		const subMatchOpacity = (
-			base: ExpressionSpecification | number,
-			dimmed = 0.15
-		): ExpressionSpecification | number =>
-			subMatch ? (['case', subMatch, base, dimmed] as ExpressionSpecification) : dimmed;
-		setLayerPaintIfPresent(
-			map,
-			'substation_fill',
-			'fill-opacity',
-			subMatchOpacity(SUBSTATION_FILL_BASE_OPACITY, 0.05)
-		);
-		setLayerPaintIfPresent(
-			map,
-			'substation_outline',
-			'line-opacity',
-			subMatchOpacity(SUBSTATION_OUTLINE_BASE_OPACITY)
-		);
-		setLayerPaintIfPresent(
-			map,
-			'substation_point',
-			'circle-opacity',
-			subMatchOpacity(STATUS_ICON_BASE_OPACITY)
-		);
-		setLayerPaintIfPresent(
-			map,
-			'substation_point',
-			'circle-stroke-opacity',
-			subMatchOpacity(STATUS_ICON_BASE_OPACITY)
-		);
-		setLayerPaintIfPresent(
-			map,
-			'substation_label',
-			'text-opacity',
-			subMatchOpacity(STATUS_TEXT_BASE_OPACITY)
-		);
-		setLayerPaintIfPresent(
-			map,
-			'substation_label_outline',
-			'text-opacity',
-			subMatchOpacity(STATUS_TEXT_BASE_OPACITY)
-		);
-
-		const dim = 0.15;
-		const dimFill = 0.05;
-		setLayerPaintIfPresent(map, 'switchgear_fill', 'fill-opacity', dimFill);
-		setLayerPaintIfPresent(map, 'switchgear_outline', 'line-opacity', dim);
-		setLayerPaintIfPresent(map, 'generator_polygon', 'fill-opacity', dimFill);
-		setLayerPaintIfPresent(map, 'plant_outline', 'line-opacity', dim);
-		setLayerPaintIfPresent(map, 'line_portal_casing', 'line-opacity', dim);
-		setLayerPaintIfPresent(map, 'line_portal', 'line-opacity', dim);
-		setLayerPaintIfPresent(map, 'portal_post', 'circle-opacity', dim);
-		setLayerPaintIfPresent(map, 'portal_post', 'circle-stroke-opacity', dim);
-		setLayerPaintIfPresent(map, 'equipment_label', 'text-opacity', dim);
-		setLayerPaintIfPresent(map, 'support_symbols', 'icon-opacity', dim);
-		setLayerPaintIfPresent(map, 'equipment_symbols_ground', 'icon-opacity', dim);
-		setLayerPaintIfPresent(map, 'equipment_symbols_tx_overhead', 'icon-opacity', dim);
-		setLayerPaintIfPresent(map, 'equipment_symbols_overhead', 'icon-opacity', dim);
-		setLayerPaintIfPresent(map, 'converter_symbol', 'icon-opacity', dim);
-		setLayerPaintIfPresent(map, 'plant_label', 'icon-opacity', dim);
-		setLayerPaintIfPresent(map, 'plant_label', 'text-opacity', dim);
-		setLayerPaintIfPresent(map, 'plant_label_minor', 'icon-opacity', dim);
-		setLayerPaintIfPresent(map, 'plant_label_minor', 'text-opacity', dim);
-		setLayerPaintIfPresent(map, 'generator_label', 'icon-opacity', dim);
-		setLayerPaintIfPresent(map, 'generator_label', 'text-opacity', dim);
-		const seamMatch: ExpressionSpecification = [
-			'case',
-			['in', ['get', 'circuit_id'], ['literal', [...circuitIds]]],
-			0.95,
-			0.2
-		];
-		setLayerPaintIfPresent(map, 'grid_seam_line', 'line-opacity', seamMatch);
-		setLayerPaintIfPresent(map, 'grid_seam_point', 'circle-opacity', seamMatch);
-		setLayerPaintIfPresent(map, 'grid_seam_point', 'circle-stroke-opacity', seamMatch);
-		return;
+	const lineOpacity = lineOpacityPaint(match);
+	const bayOpacity = bayOpacityPaint(match, isDarkBg);
+	if (map.getLayer('line_substation_casing')) {
+		map.setPaintProperty('line_substation_casing', 'line-opacity', lineOpacity);
 	}
-
-	const lineOpacity = lineOpacityPaint(gridFilter);
-	const bayOpacity = bayOpacityPaint(gridFilter, isDarkBg);
-	setLayerPaintIfPresent(map, 'line_substation_casing', 'line-opacity', lineOpacity);
-	setLayerPaintIfPresent(
-		map,
-		'line_overhead_casing',
-		'line-opacity',
-		overheadCasingOpacityPaint(gridFilter)
-	);
+	if (map.getLayer('line_overhead_casing')) {
+		map.setPaintProperty('line_overhead_casing', 'line-opacity', overheadCasingOpacityPaint(match));
+	}
 	for (const layer of POWER_LINE_LAYERS) {
 		if (!map.getLayer(layer.id)) continue;
-		map.setPaintProperty(layer.id, 'line-color', lineColorPaint(layer, gridFilter, isDarkBg));
+		map.setPaintProperty(layer.id, 'line-color', lineColorPaint(layer, match, isDarkBg));
 		map.setPaintProperty(
 			layer.id,
 			'line-opacity',
 			layer.id === 'line_bay' ? bayOpacity : lineOpacity
 		);
 	}
-	const junctionColor = lineColorPaint({ voltageProperty: 'max_voltage' }, gridFilter, isDarkBg);
+
+	const junctionColor = lineColorPaint({ voltageProperty: 'max_voltage' }, match, isDarkBg);
 	for (const jId of ['line_junction_ground', 'line_junction_overhead'] as const) {
 		if (map.getLayer(jId)) {
 			map.setPaintProperty(jId, 'circle-color', junctionColor);
@@ -2317,61 +1887,27 @@ export function updatePowerGridHighlight(
 		}
 	}
 
-	const setOpacity = (
-		layerId: string,
-		prop:
-			| 'line-opacity'
-			| 'fill-opacity'
-			| 'circle-opacity'
-			| 'circle-stroke-opacity'
-			| 'icon-opacity'
-			| 'text-opacity',
-		base: ExpressionSpecification | number,
-		dimmed = 0.15
-	) => {
-		setLayerPaintIfPresent(map, layerId, prop, gridOpacityPaint(base, gridFilter, dimmed));
-	};
+	for (const [layerId, propSpec, base, mode, dimmed = DIMMED_OPACITY] of HIGHLIGHT_OPACITY_RULES) {
+		if (!map.getLayer(layerId)) continue;
+		const value =
+			isCircuitMode && mode !== 'match'
+				? dimmed
+				: mode === 'circuit-dim'
+					? base
+					: matchedOpacity(base, match, dimmed);
+		for (const prop of Array.isArray(propSpec) ? propSpec : [propSpec]) {
+			map.setPaintProperty(layerId, prop, value);
+		}
+	}
 
-	setOpacity('line_construction', 'line-opacity', 0.8);
-	setOpacity('line_label', 'text-opacity', 1);
-	setOpacity('substation_fill', 'fill-opacity', SUBSTATION_FILL_BASE_OPACITY, 0.05);
-	setOpacity('substation_outline', 'line-opacity', SUBSTATION_OUTLINE_BASE_OPACITY);
-	setOpacity('substation_point', 'circle-opacity', STATUS_ICON_BASE_OPACITY);
-	setOpacity('substation_point', 'circle-stroke-opacity', STATUS_ICON_BASE_OPACITY);
-	setOpacity('substation_label', 'text-opacity', STATUS_TEXT_BASE_OPACITY);
-	setOpacity('substation_label_outline', 'text-opacity', STATUS_TEXT_BASE_OPACITY);
-	setOpacity('plant_outline', 'line-opacity', PLANT_OUTLINE_BASE_OPACITY);
-	setOpacity('plant_label', 'icon-opacity', STATUS_ICON_BASE_OPACITY);
-	setOpacity('plant_label', 'text-opacity', STATUS_TEXT_BASE_OPACITY);
-	setOpacity('plant_label_minor', 'icon-opacity', STATUS_ICON_BASE_OPACITY);
-	setOpacity('plant_label_minor', 'text-opacity', STATUS_TEXT_BASE_OPACITY);
-	setOpacity('generator_label', 'icon-opacity', STATUS_ICON_BASE_OPACITY);
-	setOpacity('generator_label', 'text-opacity', STATUS_TEXT_BASE_OPACITY);
-
-	const iconOp = gridOpacityPaint(STATUS_ICON_BASE_OPACITY, gridFilter, 0.15);
-	const textOp = gridOpacityPaint(STATUS_TEXT_BASE_OPACITY, gridFilter, 0.15);
-	setLayerPaintIfPresent(map, 'switchgear_fill', 'fill-opacity', SWITCHGEAR_FILL_BASE_OPACITY);
-	setLayerPaintIfPresent(
-		map,
-		'switchgear_outline',
-		'line-opacity',
-		SUBSTATION_OUTLINE_BASE_OPACITY
-	);
-	setLayerPaintIfPresent(map, 'generator_polygon', 'fill-opacity', 0.25);
-	setLayerPaintIfPresent(map, 'line_portal_casing', 'line-opacity', iconOp);
-	setLayerPaintIfPresent(map, 'line_portal', 'line-opacity', iconOp);
-	setLayerPaintIfPresent(map, 'portal_post', 'circle-opacity', iconOp);
-	setLayerPaintIfPresent(map, 'portal_post', 'circle-stroke-opacity', iconOp);
-	setLayerPaintIfPresent(map, 'equipment_label', 'text-opacity', textOp);
-	setLayerPaintIfPresent(map, 'support_symbols', 'icon-opacity', iconOp);
-	setLayerPaintIfPresent(map, 'equipment_symbols_ground', 'icon-opacity', iconOp);
-	setLayerPaintIfPresent(map, 'equipment_symbols_tx_overhead', 'icon-opacity', iconOp);
-	setLayerPaintIfPresent(map, 'equipment_symbols_overhead', 'icon-opacity', iconOp);
-	setLayerPaintIfPresent(map, 'converter_symbol', 'icon-opacity', iconOp);
-	const seamOp = seamGridOpacityPaint(gridFilter);
-	setLayerPaintIfPresent(map, 'grid_seam_line', 'line-opacity', seamOp);
-	setLayerPaintIfPresent(map, 'grid_seam_point', 'circle-opacity', seamOp);
-	setLayerPaintIfPresent(map, 'grid_seam_point', 'circle-stroke-opacity', seamOp);
+	const seamOp = seamOpacityPaint(gridFilter, circuitIds);
+	if (map.getLayer('grid_seam_line')) {
+		map.setPaintProperty('grid_seam_line', 'line-opacity', seamOp);
+	}
+	if (map.getLayer('grid_seam_point')) {
+		map.setPaintProperty('grid_seam_point', 'circle-opacity', seamOp);
+		map.setPaintProperty('grid_seam_point', 'circle-stroke-opacity', seamOp);
+	}
 }
 
 export function updatePowerTimeFilter(
@@ -2379,7 +1915,7 @@ export function updatePowerTimeFilter(
 	timestamp: number,
 	idPrefix = HISTORY_LAYER_PREFIX
 ): void {
-	for (const { id, filter } of LAYER_BASE_FILTERS) {
+	for (const { id, filter } of LAYER_META) {
 		const layerId = `${idPrefix}${id}`;
 		if (map.getLayer(layerId)) {
 			map.setFilter(layerId, withTimeFilter(filter, timestamp));
@@ -2408,7 +1944,6 @@ const parallaxStateByMap = new WeakMap<MapLibreMap, Map<string, ParallaxAppliedS
  * on every zoom animation frame.
  */
 export function updatePowerParallax(map: MapLibreMap, idPrefix = ''): void {
-	// Skip entirely when this overlay prefix is not attached to the current style.
 	const sentinel = map.getLayer(`${idPrefix}line_overhead_shadow`);
 	if (!sentinel) return;
 
@@ -2423,7 +1958,8 @@ export function updatePowerParallax(map: MapLibreMap, idPrefix = ''): void {
 	if (pitchDeg > 0.1 && zoomFactor > 0) {
 		const pitchRad = (pitchDeg * Math.PI) / 180;
 		const latRad = (map.getCenter().lat * Math.PI) / 180;
-		const metersPerPx = (156543.03392 * Math.max(0.1, Math.cos(latRad))) / 2 ** zoom;
+		const metersPerPx =
+			(EARTH_CIRCUMFERENCE_M_PER_PX * Math.max(0.1, Math.cos(latRad))) / 2 ** zoom;
 		const rawLift = (OVERHEAD_PARALLAX_HEIGHT_M / metersPerPx) * Math.tan(pitchRad) * zoomFactor;
 		// Cap lift within MapLibre's vector tile buffer so lines never clip across tile seams.
 		groundTranslateY = -Math.round(Math.min(36, rawLift) * 4) / 4;
@@ -2441,6 +1977,14 @@ export function updatePowerParallax(map: MapLibreMap, idPrefix = ''): void {
 		parallaxStateByMap.set(map, byPrefix);
 	}
 	const prev = byPrefix.get(idPrefix);
+	const next: ParallaxAppliedState = {
+		sentinel,
+		groundTranslateY,
+		shadowOpacity,
+		spanOpacity,
+		legSize
+	};
+
 	// All parallax layers initialize to the neutral (pitch = 0) defaults in buildPowerLayers().
 	if (
 		prev &&
@@ -2459,13 +2003,7 @@ export function updatePowerParallax(map: MapLibreMap, idPrefix = ''): void {
 		spanOpacity === 0 &&
 		legSize === 0.01
 	) {
-		byPrefix.set(idPrefix, {
-			sentinel,
-			groundTranslateY,
-			shadowOpacity,
-			spanOpacity,
-			legSize
-		});
+		byPrefix.set(idPrefix, next);
 		return;
 	}
 
@@ -2474,58 +2012,36 @@ export function updatePowerParallax(map: MapLibreMap, idPrefix = ''): void {
 	const spanChanged = !prevValid || prevValid.spanOpacity !== spanOpacity;
 	const legSizeChanged = !prevValid || prevValid.legSize !== legSize;
 	const shadowChanged = !prevValid || prevValid.shadowOpacity !== shadowOpacity;
-
-	byPrefix.set(idPrefix, {
-		sentinel,
-		groundTranslateY,
-		shadowOpacity,
-		spanOpacity,
-		legSize
-	});
+	byPrefix.set(idPrefix, next);
 
 	if (translateChanged) {
 		const translate: [number, number] = [0, groundTranslateY];
 		for (const baseId of PARALLAX_LINE_LAYER_IDS) {
 			const layerId = `${idPrefix}${baseId}`;
-			if (map.getLayer(layerId)) {
-				map.setPaintProperty(layerId, 'line-translate', translate);
-			}
+			if (map.getLayer(layerId)) map.setPaintProperty(layerId, 'line-translate', translate);
 		}
-
 		const labelId = `${idPrefix}line_label`;
-		if (map.getLayer(labelId)) {
-			map.setPaintProperty(labelId, 'text-translate', translate);
-		}
-
+		if (map.getLayer(labelId)) map.setPaintProperty(labelId, 'text-translate', translate);
 		for (const baseId of ['support_symbols', 'equipment_symbols_overhead'] as const) {
 			const layerId = `${idPrefix}${baseId}`;
-			if (map.getLayer(layerId)) {
-				map.setPaintProperty(layerId, 'icon-translate', translate);
-			}
+			if (map.getLayer(layerId)) map.setPaintProperty(layerId, 'icon-translate', translate);
 		}
-
-		const overheadJunctionId = `${idPrefix}line_junction_overhead`;
-		if (map.getLayer(overheadJunctionId)) {
-			map.setPaintProperty(overheadJunctionId, 'circle-translate', translate);
-		}
-
-		const portalTopId = `${idPrefix}portal_post_top`;
-		if (map.getLayer(portalTopId)) {
-			map.setPaintProperty(portalTopId, 'circle-translate', translate);
+		for (const baseId of ['line_junction_overhead', 'portal_post_top'] as const) {
+			const layerId = `${idPrefix}${baseId}`;
+			if (map.getLayer(layerId)) map.setPaintProperty(layerId, 'circle-translate', translate);
 		}
 	}
 
 	if (spanChanged) {
-		const portalTopId = `${idPrefix}portal_post_top`;
-		if (map.getLayer(portalTopId)) {
-			map.setPaintProperty(portalTopId, 'circle-opacity', spanOpacity);
-			map.setPaintProperty(portalTopId, 'circle-stroke-opacity', spanOpacity);
-		}
-
-		const supportBaseId = `${idPrefix}support_base`;
-		if (map.getLayer(supportBaseId)) {
-			map.setPaintProperty(supportBaseId, 'circle-opacity', spanOpacity * 0.85);
-			map.setPaintProperty(supportBaseId, 'circle-stroke-opacity', spanOpacity * 0.85);
+		for (const [baseId, factor] of [
+			['portal_post_top', 1],
+			['support_base', 0.85]
+		] as const) {
+			const layerId = `${idPrefix}${baseId}`;
+			if (map.getLayer(layerId)) {
+				map.setPaintProperty(layerId, 'circle-opacity', spanOpacity * factor);
+				map.setPaintProperty(layerId, 'circle-stroke-opacity', spanOpacity * factor);
+			}
 		}
 	}
 
@@ -2538,23 +2054,16 @@ export function updatePowerParallax(map: MapLibreMap, idPrefix = ''): void {
 			'line_junction_riser'
 		] as const) {
 			const layerId = `${idPrefix}${baseId}`;
-			if (map.getLayer(layerId)) {
-				if (legSizeChanged) {
-					map.setLayoutProperty(layerId, 'icon-size', legSize);
-				}
-				if (spanChanged) {
-					map.setPaintProperty(layerId, 'icon-opacity', spanOpacity);
-				}
-			}
+			if (!map.getLayer(layerId)) continue;
+			if (legSizeChanged) map.setLayoutProperty(layerId, 'icon-size', legSize);
+			if (spanChanged) map.setPaintProperty(layerId, 'icon-opacity', spanOpacity);
 		}
 	}
 
 	if (shadowChanged) {
 		for (const baseId of ['line_overhead_shadow', 'line_portal_shadow'] as const) {
 			const layerId = `${idPrefix}${baseId}`;
-			if (map.getLayer(layerId)) {
-				map.setPaintProperty(layerId, 'line-opacity', shadowOpacity);
-			}
+			if (map.getLayer(layerId)) map.setPaintProperty(layerId, 'line-opacity', shadowOpacity);
 		}
 	}
 }

@@ -35,7 +35,8 @@ import {
 	attachGraphOverlayInteractions,
 	type GraphOverlayState,
 	setGraphJunctionPulsePhase,
-	syncGraphOverlay
+	syncGraphOverlay,
+	updateGraphOverlayHover
 } from '#lib/graph-overlay.js';
 import {
 	collectViewportGrids,
@@ -215,21 +216,13 @@ const canZoomSelectedBbox = $derived(
 );
 
 const focusedGraphOverlayState = $derived.by<GraphOverlayState>(() => {
-	const empty: GraphOverlayState = {
-		active: false,
-		edges: [],
-		hoveredCircuitId: null,
-		hoveredJunctionEdgeId: null,
-		isDarkBg
-	};
+	const empty: GraphOverlayState = { active: false, edges: [], isDarkBg };
 	if (!showComputed || selectedFeatures.length !== 1) return empty;
 	const p = selectedFeatures[0].props;
 	if (isSolvedCircuitProps(p)) {
 		return {
 			active: true,
 			edges: parseCircuitEdges(p.circuit_edges),
-			hoveredCircuitId,
-			hoveredJunctionEdgeId: hoveredJunctionEdge?.id ?? null,
 			isDarkBg
 		};
 	}
@@ -237,8 +230,6 @@ const focusedGraphOverlayState = $derived.by<GraphOverlayState>(() => {
 		return {
 			active: true,
 			edges: [hoveredJunctionEdge],
-			hoveredCircuitId,
-			hoveredJunctionEdgeId: hoveredJunctionEdge.id,
 			isDarkBg
 		};
 	}
@@ -308,15 +299,10 @@ function createPaneRuntime() {
 				map.setStyle(getBasemapStyle(next));
 			}
 		},
-		syncGridHighlight(
-			filter: GridFilter,
-			dark: boolean,
-			circuitIds: readonly number[],
-			wayIds: readonly number[] = []
-		) {
+		syncGridHighlight(filter: GridFilter, dark: boolean, circuitIds: readonly number[]) {
 			void styleVersion;
 			if (!map || !styleLoaded || !map.getSource('power')) return;
-			updatePowerGridHighlight(map, filter, dark, circuitIds, wayIds);
+			updatePowerGridHighlight(map, filter, dark, circuitIds);
 		},
 		syncSeamVisibility(visible: boolean) {
 			void styleVersion;
@@ -1127,16 +1113,6 @@ onMount(() => {
 		mainPane.handoff.reset(ts === null ? 'live' : 'history');
 		attachMapOverlays(map, { visibility, isDarkBg }, ts, mainGridFilter);
 		syncMainParallax();
-		syncDataViewerOverlay(map, true, {
-			active: activeTool === 'data' && !splitView,
-			datasets,
-			colorModeId: effectiveDataColorModeId,
-			hiddenCategories: hiddenDataCategories,
-			activeFilterIds: activeDataFilterIds,
-			showLabels: showDataLabels,
-			isDarkBg,
-			highlight: dataViewerHighlight
-		});
 		mainPane.bumpStyleVersion();
 		if (reloadFresh && freshTimer === undefined) {
 			freshTimer = setTimeout(clearReloadFresh, 5_000);
@@ -1233,16 +1209,6 @@ $effect(() => {
 		comparePane.handoff.reset(ts === null ? 'live' : 'history');
 		attachMapOverlays(leftMap, { visibility, isDarkBg }, ts, compareGridFilter);
 		syncCompareParallax();
-		syncDataViewerOverlay(leftMap, true, {
-			active: activeTool === 'data' && splitView,
-			datasets,
-			colorModeId: effectiveDataColorModeId,
-			hiddenCategories: hiddenDataCategories,
-			activeFilterIds: activeDataFilterIds,
-			showLabels: showDataLabels,
-			isDarkBg,
-			highlight: dataViewerHighlight
-		});
 		comparePane.bumpStyleVersion();
 	});
 
@@ -1395,6 +1361,26 @@ $effect(() => {
 		comparePane.map ?? null,
 		comparePane.styleLoaded,
 		compareIsLive ? state : { ...state, active: false }
+	);
+});
+
+// Update graph overlay hover styling via paint expressions (no GeoJSON setData/Supercluster rebuild)
+$effect(() => {
+	void mainPane.styleVersion;
+	void comparePane.styleVersion;
+	const cid = hoveredCircuitId;
+	const jid = hoveredJunctionEdge?.id ?? null;
+	updateGraphOverlayHover(
+		mainPane.map ?? null,
+		mainPane.styleLoaded,
+		mainIsLive ? cid : null,
+		mainIsLive ? jid : null
+	);
+	updateGraphOverlayHover(
+		comparePane.map ?? null,
+		comparePane.styleLoaded,
+		compareIsLive ? cid : null,
+		compareIsLive ? jid : null
 	);
 });
 

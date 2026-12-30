@@ -4,12 +4,12 @@ import { config } from '#lib/config.js';
 export type ImageryMode = 'streets' | 'imagery' | 'off';
 export type BasemapId = 'light' | 'dark' | 'imagery' | 'none-light' | 'none-dark';
 
-export const OPENFREEMAP_STYLES: Record<'light' | 'dark', string> = {
+const OPENFREEMAP_STYLES: Record<'light' | 'dark', string> = {
 	light: 'https://tiles.openfreemap.org/styles/positron',
 	dark: 'https://tiles.openfreemap.org/styles/dark'
 };
 
-export function blankStyleSpec(isDark: boolean): StyleSpecification {
+function blankStyleSpec(isDark: boolean): StyleSpecification {
 	return {
 		version: 8,
 		glyphs: 'https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf',
@@ -26,7 +26,7 @@ export function blankStyleSpec(isDark: boolean): StyleSpecification {
 	};
 }
 
-export function satelliteStyleSpec(): StyleSpecification {
+function satelliteStyleSpec(): StyleSpecification {
 	return {
 		version: 8,
 		glyphs: 'https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf',

@@ -136,15 +136,10 @@ function registerParallaxSprites(map: maplibregl.Map): void {
 
 export function registerPowerSprite(map: maplibregl.Map): void {
 	const spriteUrl = `${window.location.origin}/sprites/power`;
-	const mapWithSprite = map as maplibregl.Map & {
-		addSprite?: (id: string, url: string) => void;
-	};
-	if (typeof mapWithSprite.addSprite === 'function') {
-		try {
-			mapWithSprite.addSprite('power', spriteUrl);
-		} catch {
-			// Sprite already registered on this style
-		}
+	try {
+		map.addSprite('power', spriteUrl);
+	} catch {
+		// Sprite already registered on this style
 	}
 	registerParallaxSprites(map);
 }
@@ -193,18 +188,21 @@ export function bindMapNavigation(
 	};
 	window.addEventListener('hashchange', onHashChange);
 
-	map.on('movestart', (e: maplibregl.MapLibreEvent & { originalEvent?: Event }) => {
+	const onMoveStart = (e: maplibregl.MapLibreEvent & { originalEvent?: Event }) => {
 		if (e.originalEvent) {
 			userInteracted = true;
 		}
-	});
+	};
 
-	map.on('moveend', () => {
+	const onMoveEnd = () => {
 		if (!geoIpApplied && !userInteracted) return;
 		const view = currentMapView(map);
 		writeMapHash(view, getImagery());
 		savePersistedView(view);
-	});
+	};
+
+	map.on('movestart', onMoveStart);
+	map.on('moveend', onMoveEnd);
 
 	if (!geoIpApplied) {
 		void fetchGeoIpView().then((geo) => {
@@ -217,6 +215,8 @@ export function bindMapNavigation(
 
 	return () => {
 		window.removeEventListener('hashchange', onHashChange);
+		map.off('movestart', onMoveStart);
+		map.off('moveend', onMoveEnd);
 	};
 }
 

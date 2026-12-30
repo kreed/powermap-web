@@ -1,4 +1,9 @@
-import type { GeoJSONSource, Map as MapLibreMap, MapMouseEvent } from 'maplibre-gl';
+import type {
+	ExpressionSpecification,
+	GeoJSONSource,
+	Map as MapLibreMap,
+	MapMouseEvent
+} from 'maplibre-gl';
 import * as maplibregl from 'maplibre-gl';
 import {
 	type CircuitEdge,
@@ -7,6 +12,7 @@ import {
 	isBoundaryEdge
 } from '#lib/circuits.js';
 import { voltageTextColor } from '#lib/style/palette.js';
+import { EARTH_CIRCUMFERENCE_M_PER_PX } from '#lib/style/power-layers.js';
 
 const JUNCTION_SOURCE_ID = 'graph_junctions_src';
 const BARRIER_SOURCE_ID = 'graph_barriers_src';
@@ -24,8 +30,6 @@ export const GRAPH_OVERLAY_INTERACTIVE_LAYERS = [
 export interface GraphOverlayState {
 	active: boolean;
 	edges: readonly CircuitEdge[];
-	hoveredCircuitId: number | null;
-	hoveredJunctionEdgeId: number | null;
 	isDarkBg: boolean;
 }
 
@@ -55,13 +59,22 @@ type LineFeatureCollection = {
 const EMPTY_POINTS: PointFeatureCollection = { type: 'FeatureCollection', features: [] };
 const EMPTY_LINES: LineFeatureCollection = { type: 'FeatureCollection', features: [] };
 
-const EARTH_CIRCUMFERENCE_M_PER_PX = 156543.03392;
-
-interface PendingPoint {
+interface PlacedEdgePoint {
 	edge: CircuitEdge;
 	origin: [number, number];
+	coord: [number, number];
 	isBarrier: boolean;
+	fanned: boolean;
 }
+
+interface MapOverlayCache {
+	sentinel: unknown;
+	placed: PlacedEdgePoint[];
+	hoveredCircuitId: number | null;
+	hoveredJunctionEdgeId: number | null;
+}
+
+const cacheByMap = new WeakMap<MapLibreMap, MapOverlayCache>();
 
 /**
  * Fan out markers that share the exact same coordinate (e.g. multiple lines
@@ -72,17 +85,11 @@ interface PendingPoint {
 function layoutEdgePoints(
 	edges: readonly CircuitEdge[],
 	zoom: number
-): {
-	placed: Array<{
-		edge: CircuitEdge;
-		origin: [number, number];
-		coord: [number, number];
-		isBarrier: boolean;
-		fanned: boolean;
-	}>;
-	hasCoincident: boolean;
-} {
-	const groups = new Map<string, PendingPoint[]>();
+): { placed: PlacedEdgePoint[]; hasCoincident: boolean } {
+	const groups = new Map<
+		string,
+		Array<{ edge: CircuitEdge; origin: [number, number]; isBarrier: boolean }>
+	>();
 	for (const edge of edges) {
 		const pts = edge.pts;
 		if (!pts || pts.length === 0) continue;
@@ -90,19 +97,13 @@ function layoutEdgePoints(
 		for (const origin of pts) {
 			const key = `${origin[0].toFixed(5)},${origin[1].toFixed(5)}`;
 			const list = groups.get(key);
-			const item: PendingPoint = { edge, origin, isBarrier };
+			const item = { edge, origin, isBarrier };
 			if (list) list.push(item);
 			else groups.set(key, [item]);
 		}
 	}
 
-	const placed: Array<{
-		edge: CircuitEdge;
-		origin: [number, number];
-		coord: [number, number];
-		isBarrier: boolean;
-		fanned: boolean;
-	}> = [];
+	const placed: PlacedEdgePoint[] = [];
 	let hasCoincident = false;
 
 	for (const items of groups.values()) {
@@ -169,7 +170,7 @@ function layoutEdgePoints(
 	return { placed, hasCoincident };
 }
 
-function ensureGraphOverlayLayers(map: MapLibreMap): void {
+function ensureGraphOverlayLayers(map: MapLibreMap, isDarkBg: boolean): void {
 	if (!map.getSource(JUNCTION_SOURCE_ID)) {
 		map.addSource(JUNCTION_SOURCE_ID, {
 			type: 'geojson',
@@ -180,22 +181,13 @@ function ensureGraphOverlayLayers(map: MapLibreMap): void {
 		});
 	}
 	if (!map.getSource(BARRIER_SOURCE_ID)) {
-		map.addSource(BARRIER_SOURCE_ID, {
-			type: 'geojson',
-			data: EMPTY_POINTS
-		});
+		map.addSource(BARRIER_SOURCE_ID, { type: 'geojson', data: EMPTY_POINTS });
 	}
 	if (!map.getSource(PULSE_SOURCE_ID)) {
-		map.addSource(PULSE_SOURCE_ID, {
-			type: 'geojson',
-			data: EMPTY_POINTS
-		});
+		map.addSource(PULSE_SOURCE_ID, { type: 'geojson', data: EMPTY_POINTS });
 	}
 	if (!map.getSource(LEADER_SOURCE_ID)) {
-		map.addSource(LEADER_SOURCE_ID, {
-			type: 'geojson',
-			data: EMPTY_LINES
-		});
+		map.addSource(LEADER_SOURCE_ID, { type: 'geojson', data: EMPTY_LINES });
 	}
 
 	if (!map.getLayer('graph_junction_leader')) {
@@ -205,7 +197,7 @@ function ensureGraphOverlayLayers(map: MapLibreMap): void {
 			source: LEADER_SOURCE_ID,
 			paint: {
 				'line-width': 1.5,
-				'line-color': ['case', ['==', ['get', 'isDark'], true], '#e5e5e5', '#525252'],
+				'line-color': isDarkBg ? '#e5e5e5' : '#525252',
 				'line-opacity': 0.55,
 				'line-dasharray': [2, 2]
 			}
@@ -234,9 +226,9 @@ function ensureGraphOverlayLayers(map: MapLibreMap): void {
 			type: 'circle',
 			source: BARRIER_SOURCE_ID,
 			paint: {
-				'circle-radius': ['case', ['==', ['get', 'highlighted'], true], 8, 5.5],
-				'circle-color': ['case', ['==', ['get', 'isDark'], true], '#171717', '#ffffff'],
-				'circle-stroke-width': ['case', ['==', ['get', 'highlighted'], true], 3, 2.2],
+				'circle-radius': 5.5,
+				'circle-color': isDarkBg ? '#171717' : '#ffffff',
+				'circle-stroke-width': 2.2,
 				'circle-stroke-color': ['case', ['==', ['get', 'isIntertie'], true], '#6366f1', '#94a3b8'],
 				'circle-opacity': 0.92
 			}
@@ -271,9 +263,7 @@ function ensureGraphOverlayLayers(map: MapLibreMap): void {
 				'text-font': ['Noto Sans Bold'],
 				'text-allow-overlap': true
 			},
-			paint: {
-				'text-color': '#171717'
-			}
+			paint: { 'text-color': '#171717' }
 		});
 	}
 
@@ -284,18 +274,75 @@ function ensureGraphOverlayLayers(map: MapLibreMap): void {
 			source: JUNCTION_SOURCE_ID,
 			filter: ['!', ['has', 'point_count']],
 			paint: {
-				'circle-radius': ['case', ['==', ['get', 'highlighted'], true], 8.5, 6],
+				'circle-radius': 6,
 				'circle-color': '#ffffff',
-				'circle-stroke-width': ['case', ['==', ['get', 'highlighted'], true], 3.2, 2.4],
-				'circle-stroke-color': [
-					'case',
-					['==', ['get', 'highlighted'], true],
-					'#f59e0b',
-					['coalesce', ['get', 'color'], '#f59e0b']
-				]
+				'circle-stroke-width': 2.4,
+				'circle-stroke-color': ['coalesce', ['get', 'color'], '#f59e0b']
 			}
 		});
 	}
+}
+
+function highlightMatchExpr(
+	hoveredCircuitId: number | null,
+	hoveredJunctionEdgeId: number | null
+): ExpressionSpecification | null {
+	const ids: number[] = [];
+	if (hoveredCircuitId !== null) ids.push(hoveredCircuitId);
+	if (hoveredJunctionEdgeId !== null && hoveredJunctionEdgeId !== hoveredCircuitId) {
+		ids.push(hoveredJunctionEdgeId);
+	}
+	if (ids.length === 0) return null;
+	if (ids.length === 1) return ['==', ['get', 'edgeId'], ids[0]];
+	return ['in', ['get', 'edgeId'], ['literal', ids]];
+}
+
+function applyHoverPaint(
+	map: MapLibreMap,
+	hoveredCircuitId: number | null,
+	hoveredJunctionEdgeId: number | null
+): void {
+	const hl = highlightMatchExpr(hoveredCircuitId, hoveredJunctionEdgeId);
+	const pickNum = (on: number, off: number): number | ExpressionSpecification =>
+		hl ? ['case', hl, on, off] : off;
+	if (map.getLayer('graph_barrier_point')) {
+		map.setPaintProperty('graph_barrier_point', 'circle-radius', pickNum(8, 5.5));
+		map.setPaintProperty('graph_barrier_point', 'circle-stroke-width', pickNum(3, 2.2));
+	}
+	if (map.getLayer('graph_junction_point')) {
+		const baseColor: ExpressionSpecification = ['coalesce', ['get', 'color'], '#f59e0b'];
+		map.setPaintProperty('graph_junction_point', 'circle-radius', pickNum(8.5, 6));
+		map.setPaintProperty('graph_junction_point', 'circle-stroke-width', pickNum(3.2, 2.4));
+		map.setPaintProperty(
+			'graph_junction_point',
+			'circle-stroke-color',
+			hl ? ['case', hl, '#f59e0b', baseColor] : baseColor
+		);
+	}
+}
+
+function syncPulseSource(
+	map: MapLibreMap,
+	placed: readonly PlacedEdgePoint[],
+	hoveredJunctionEdgeId: number | null
+): void {
+	const pSrc = map.getSource(PULSE_SOURCE_ID) as GeoJSONSource | undefined;
+	if (!pSrc) return;
+	if (hoveredJunctionEdgeId === null || placed.length === 0) {
+		pSrc.setData(EMPTY_POINTS);
+		return;
+	}
+	const features: PointFeatureCollection['features'] = [];
+	for (const item of placed) {
+		if (item.edge.id === hoveredJunctionEdgeId) {
+			features.push({
+				type: 'Feature',
+				geometry: { type: 'Point', coordinates: item.coord },
+				properties: {}
+			});
+		}
+	}
+	pSrc.setData({ type: 'FeatureCollection', features });
 }
 
 export function syncGraphOverlay(
@@ -304,7 +351,7 @@ export function syncGraphOverlay(
 	state: GraphOverlayState
 ): boolean {
 	if (!map || !styleLoaded) return false;
-	ensureGraphOverlayLayers(map);
+	ensureGraphOverlayLayers(map, state.isDarkBg);
 
 	const jSrc = map.getSource(JUNCTION_SOURCE_ID) as GeoJSONSource | undefined;
 	const bSrc = map.getSource(BARRIER_SOURCE_ID) as GeoJSONSource | undefined;
@@ -312,60 +359,57 @@ export function syncGraphOverlay(
 	const lSrc = map.getSource(LEADER_SOURCE_ID) as GeoJSONSource | undefined;
 	if (!jSrc || !bSrc || !pSrc || !lSrc) return false;
 
+	map.setPaintProperty(
+		'graph_junction_leader',
+		'line-color',
+		state.isDarkBg ? '#e5e5e5' : '#525252'
+	);
+	map.setPaintProperty(
+		'graph_barrier_point',
+		'circle-color',
+		state.isDarkBg ? '#171717' : '#ffffff'
+	);
+
+	const sentinel = map.getLayer('graph_junction_point');
+	const prev = cacheByMap.get(map);
+	const hoveredCircuitId = prev?.hoveredCircuitId ?? null;
+	const hoveredJunctionEdgeId = prev?.hoveredJunctionEdgeId ?? null;
+
 	if (!state.active) {
 		jSrc.setData(EMPTY_POINTS);
 		bSrc.setData(EMPTY_POINTS);
 		pSrc.setData(EMPTY_POINTS);
 		lSrc.setData(EMPTY_LINES);
+		cacheByMap.set(map, { sentinel, placed: [], hoveredCircuitId, hoveredJunctionEdgeId });
 		return false;
 	}
 
 	const junctionFeatures: PointFeatureCollection['features'] = [];
 	const barrierFeatures: PointFeatureCollection['features'] = [];
-	const pulseFeatures: PointFeatureCollection['features'] = [];
 	const leaderFeatures: LineFeatureCollection['features'] = [];
 
 	const { placed, hasCoincident } = layoutEdgePoints(state.edges, map.getZoom());
 
-	for (const item of placed) {
-		const { edge, origin, coord, isBarrier, fanned } = item;
-		const highlighted =
-			state.hoveredCircuitId === edge.id || state.hoveredJunctionEdgeId === edge.id;
-		const pulsing = state.hoveredJunctionEdgeId === edge.id;
-		const label = edgeDisplayLabel(edge);
-		const color = voltageTextColor(edge.mv, false, state.isDarkBg) ?? '#f59e0b';
-		const kindLabel = edgeLinkKindLabel(edge.lk, edge.it === true);
-
+	for (const { edge, origin, coord, isBarrier, fanned } of placed) {
 		const feature = {
 			type: 'Feature' as const,
 			geometry: { type: 'Point' as const, coordinates: coord },
 			properties: {
 				edgeId: edge.id,
-				label,
+				label: edgeDisplayLabel(edge),
 				voltage: edge.v ?? '',
-				kindLabel,
+				kindLabel: edgeLinkKindLabel(edge.lk, edge.it === true),
 				isIntertie: edge.it === true,
-				isDark: state.isDarkBg,
-				highlighted,
-				color
+				color: voltageTextColor(edge.mv, false, state.isDarkBg)
 			}
 		};
-		if (isBarrier) {
-			barrierFeatures.push(feature);
-		} else {
-			junctionFeatures.push(feature);
-		}
+		if (isBarrier) barrierFeatures.push(feature);
+		else junctionFeatures.push(feature);
+
 		if (fanned) {
 			leaderFeatures.push({
 				type: 'Feature',
 				geometry: { type: 'LineString', coordinates: [origin, coord] },
-				properties: { isDark: state.isDarkBg }
-			});
-		}
-		if (pulsing) {
-			pulseFeatures.push({
-				type: 'Feature',
-				geometry: { type: 'Point', coordinates: coord },
 				properties: {}
 			});
 		}
@@ -373,9 +417,47 @@ export function syncGraphOverlay(
 
 	jSrc.setData({ type: 'FeatureCollection', features: junctionFeatures });
 	bSrc.setData({ type: 'FeatureCollection', features: barrierFeatures });
-	pSrc.setData({ type: 'FeatureCollection', features: pulseFeatures });
 	lSrc.setData({ type: 'FeatureCollection', features: leaderFeatures });
+
+	cacheByMap.set(map, { sentinel, placed, hoveredCircuitId, hoveredJunctionEdgeId });
+	applyHoverPaint(map, hoveredCircuitId, hoveredJunctionEdgeId);
+	syncPulseSource(map, placed, hoveredJunctionEdgeId);
 	return hasCoincident;
+}
+
+/**
+ * Updates hover highlight styling via MapLibre paint expressions without calling `setData()`
+ * on the clustered junction/barrier/leader sources.
+ */
+export function updateGraphOverlayHover(
+	map: MapLibreMap | null,
+	styleLoaded: boolean,
+	hoveredCircuitId: number | null,
+	hoveredJunctionEdgeId: number | null
+): void {
+	if (!map || !styleLoaded) return;
+	const sentinel = map.getLayer('graph_junction_point');
+	if (!sentinel) return;
+
+	const prev = cacheByMap.get(map);
+	const sameSentinel = prev?.sentinel === sentinel;
+	const prevCircuitId = sameSentinel ? prev.hoveredCircuitId : null;
+	const prevJunctionId = sameSentinel ? prev.hoveredJunctionEdgeId : null;
+	const placed = sameSentinel ? prev.placed : [];
+
+	if (
+		sameSentinel &&
+		prevCircuitId === hoveredCircuitId &&
+		prevJunctionId === hoveredJunctionEdgeId
+	) {
+		return;
+	}
+
+	cacheByMap.set(map, { sentinel, placed, hoveredCircuitId, hoveredJunctionEdgeId });
+	applyHoverPaint(map, hoveredCircuitId, hoveredJunctionEdgeId);
+	if (!sameSentinel || prevJunctionId !== hoveredJunctionEdgeId) {
+		syncPulseSource(map, placed, hoveredJunctionEdgeId);
+	}
 }
 
 /** Update the subtle expanding sonar ring phase (0..1) on the hovered junction(s). */
@@ -410,12 +492,19 @@ export function attachGraphOverlayInteractions(
 		className: 'graph-overlay-tooltip'
 	});
 	let hoveredOverlayCircuitId: number | null = null;
+	let hasOverlayHover = false;
 
 	const presentLayers = () =>
 		GRAPH_OVERLAY_INTERACTIVE_LAYERS.filter((id) => Boolean(map.getLayer(id)));
 
 	const clearHover = () => {
 		tooltip.remove();
+		if (hasOverlayHover) {
+			hasOverlayHover = false;
+			if (map.getCanvas().style.cursor === 'pointer') {
+				map.getCanvas().style.cursor = '';
+			}
+		}
 		if (hoveredOverlayCircuitId !== null) {
 			hoveredOverlayCircuitId = null;
 			callbacks.onHoverCircuitId(null);
@@ -430,6 +519,7 @@ export function attachGraphOverlayInteractions(
 			clearHover();
 			return;
 		}
+		hasOverlayHover = true;
 		map.getCanvas().style.cursor = 'pointer';
 		const top = hits[0];
 		const props = (top.properties ?? {}) as Record<string, unknown>;

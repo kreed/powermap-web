@@ -8,7 +8,7 @@ meta {
 way[power=portal] {
 	width: 2;
 	color: #ffffff;
-	casing-color: #09090b;
+	casing-color: {{HALO_COLOR}};
 	casing-width: 1;
 }
 
@@ -16,7 +16,7 @@ way[power=portal] > node {
 	symbol-shape: circle;
 	symbol-size: 7;
 	symbol-fill-color: #f8fafc;
-	symbol-stroke-color: #09090b;
+	symbol-stroke-color: {{HALO_COLOR}};
 }
 
 way[power=~/^(line|minor_line|cable|minor_cable)$/],
@@ -81,8 +81,8 @@ way[power=disused][disused=~/^(line|minor_line|cable|minor_cable)$/] {
 	z-index: 1;
 	opacity: 0.95;
 	font-size: 13;
-	text-color: #f3f4f6;
-	text-halo-color: #09090b;
+	text-color: {{LABEL_COLOR}};
+	text-halo-color: {{HALO_COLOR}};
 	text-halo-radius: 2;
 	text-position: line;
 	text: eval(cond(has_tag_key("cables"),
@@ -121,12 +121,11 @@ way.ohmsm_line[construction:power] {
 	_is_construction: 1;
 }
 
-way.ohmsm_line[power=minor_line],
-way.ohmsm_line[construction:power=minor_line],
-way.ohmsm_line[disused:power=minor_line],
-way.ohmsm_line[power=minor_cable],
-way.ohmsm_line[construction:power=minor_cable],
-way.ohmsm_line[disused:power=minor_cable] {
+way.ohmsm_line[power=~/^(minor_line|minor_cable)$/],
+way.ohmsm_line[construction:power=~/^(minor_line|minor_cable)$/],
+way.ohmsm_line[disused:power=~/^(minor_line|minor_cable)$/],
+way.ohmsm_line[power=construction][construction=~/^(minor_line|minor_cable)$/],
+way.ohmsm_line[power=disused][disused=~/^(minor_line|minor_cable)$/] {
 	width: 2;
 }
 
@@ -140,7 +139,7 @@ way.ohmsm_line[power=disused][disused=~/^(cable|minor_cable)$/] {
 
 way[line=bay][is_prop_set("_tracks", "default")]::ohmsm_casing {
 	width: 5.2;
-	color: #09090b;
+	color: {{HALO_COLOR}};
 	linecap: none;
 	opacity: 0.95;
 	z-index: 1.5;
@@ -148,7 +147,7 @@ way[line=bay][is_prop_set("_tracks", "default")]::ohmsm_casing {
 
 way[line=busbar][is_prop_set("_tracks", "default")]::ohmsm_casing {
 	width: 9.5;
-	color: #09090b;
+	color: {{HALO_COLOR}};
 	linecap: none;
 	opacity: 0.95;
 	z-index: 1.5;
@@ -339,8 +338,8 @@ area.ohmsm_substation[substation=traction] {
 
 area.ohmsm_substation[power=construction],
 area.ohmsm_substation[construction:power=~/^(substation|switchgear)$/] {
-	color: #fcd34d;
-	fill-color: #fcd34d;
+	color: {{CONSTRUCTION_COLOR}};
+	fill-color: {{CONSTRUCTION_COLOR}};
 	opacity: 0.75;
 	fill-opacity: 0.16;
 }
@@ -348,16 +347,18 @@ area.ohmsm_substation[construction:power=~/^(substation|switchgear)$/] {
 area.ohmsm_substation[power=disused],
 area.ohmsm_substation[disused:power=~/^(substation|switchgear)$/],
 area.ohmsm_substation[disused=yes] {
-	color: #9ca3af;
-	fill-color: #9ca3af;
+	color: {{DISUSED_COLOR}};
+	fill-color: {{DISUSED_COLOR}};
 	opacity: 0.4;
 	fill-opacity: 0.12;
 }
 
 area[power=plant],
 area[construction:power=plant],
-area[disused:power=plant] {
-	color: #a3a3a3;
+area[disused:power=plant],
+area[power=construction][construction=plant],
+area[power=disused][disused=plant] {
+	color: {{PLANT_OUTLINE_COLOR}};
 	width: 1.5;
 	fill-opacity: 0;
 }

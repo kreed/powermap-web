@@ -6,27 +6,10 @@
 //   npm run build:style
 
 import { mkdirSync, writeFileSync } from 'node:fs';
-import { registerHooks } from 'node:module';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-
-// power-layers.ts uses TypeScript ESM `.js` relative imports resolved by Vite;
-// map them back to `.ts` when executed directly under Node.
-registerHooks({
-	resolve(specifier, context, nextResolve) {
-		if (specifier.endsWith('.js') && specifier.startsWith('.')) {
-			try {
-				return nextResolve(specifier, context);
-			} catch {
-				return nextResolve(specifier.replace(/\.js$/, '.ts'), context);
-			}
-		}
-		return nextResolve(specifier, context);
-	}
-});
-
-const { buildPowerLayers } = await import('../src/lib/style/power-layers.ts');
+import { buildPowerLayers } from '../src/lib/style/power-layers.ts';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const defaultOut = resolve(__dirname, '../static/power-overlay.json');
@@ -50,7 +33,8 @@ const layers = buildPowerLayers({
 	visibility: { lines: true, substations: true, plants: true, equipment: true },
 	isDarkBg: true,
 	gridFilter: null,
-	enableParallax: false
+	enableParallax: false,
+	interactive: false
 }).map((layer) => {
 	if (layer.type === 'symbol' && layer.layout && 'text-field' in layer.layout) {
 		return {

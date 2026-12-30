@@ -179,81 +179,58 @@ function buildDatasetBaseFilter(
 }
 
 function combineFilters(...parts: FilterSpecification[]): FilterSpecification {
-	if (parts.length === 1) return parts[0];
-	return ['all', ...parts] as FilterSpecification;
+	return parts.length === 1 ? parts[0] : (['all', ...parts] as FilterSpecification);
 }
 
 function isHighlightedExpr(selectedGroupIds: readonly string[]): ExpressionSpecification {
 	return ['in', ['get', '_dv_group'], ['literal', [...selectedGroupIds]]];
 }
 
-function lineWidthExpr(
-	hasAnySelection: boolean,
-	selectedGroupIds: readonly string[]
-): ExpressionSpecification {
-	if (!hasAnySelection) {
-		return [
-			'interpolate',
-			['linear'],
-			['zoom'],
-			9,
-			['match', ['get', '_dv_size'], 'lg', 2.6, 'sm', 1.0, 1.5],
-			12,
-			['match', ['get', '_dv_size'], 'lg', 4.0, 'sm', 1.6, 2.4],
-			15,
-			['match', ['get', '_dv_size'], 'lg', 5.4, 'sm', 2.5, 3.8]
-		];
-	}
-	if (selectedGroupIds.length === 0) {
-		return ['interpolate', ['linear'], ['zoom'], 9, 1.1, 12, 1.6, 15, 2.4];
-	}
-	const sel = isHighlightedExpr(selectedGroupIds);
-	return [
-		'interpolate',
-		['linear'],
-		['zoom'],
-		9,
-		['case', sel, 3.2, 1.1],
-		12,
-		['case', sel, 4.6, 1.6],
-		15,
-		['case', sel, 6.2, 2.4]
-	];
+function zoomLinear(...stops: unknown[]): ExpressionSpecification {
+	return ['interpolate', ['linear'], ['zoom'], ...stops] as ExpressionSpecification;
 }
 
-function casingWidthExpr(
+function sizeWidthExpr(
 	hasAnySelection: boolean,
-	selectedGroupIds: readonly string[]
+	selectedGroupIds: readonly string[],
+	normalStops: readonly [number, number, number, number][],
+	selStops: readonly [number, number, number][]
 ): ExpressionSpecification {
 	if (!hasAnySelection) {
-		return [
-			'interpolate',
-			['linear'],
-			['zoom'],
-			9,
-			['match', ['get', '_dv_size'], 'lg', 4.4, 'sm', 2.2, 3.0],
-			12,
-			['match', ['get', '_dv_size'], 'lg', 6.4, 'sm', 3.2, 4.4],
-			15,
-			['match', ['get', '_dv_size'], 'lg', 8.2, 'sm', 4.4, 6.2]
-		];
+		return zoomLinear(
+			...normalStops.flatMap(([z, lg, sm, md]) => [
+				z,
+				['match', ['get', '_dv_size'], 'lg', lg, 'sm', sm, md]
+			])
+		);
 	}
 	if (selectedGroupIds.length === 0) {
-		return ['interpolate', ['linear'], ['zoom'], 9, 2.0, 12, 2.8, 15, 4.0];
+		return zoomLinear(...selStops.flatMap(([z, , lo]) => [z, lo]));
 	}
 	const sel = isHighlightedExpr(selectedGroupIds);
-	return [
-		'interpolate',
-		['linear'],
-		['zoom'],
-		9,
-		['case', sel, 5.8, 2.0],
-		12,
-		['case', sel, 8.2, 2.8],
-		15,
-		['case', sel, 10.4, 4.0]
-	];
+	return zoomLinear(...selStops.flatMap(([z, hi, lo]) => [z, ['case', sel, hi, lo]]));
 }
+
+const LINE_NORMAL_STOPS: readonly [number, number, number, number][] = [
+	[9, 2.6, 1.0, 1.5],
+	[12, 4.0, 1.6, 2.4],
+	[15, 5.4, 2.5, 3.8]
+];
+const LINE_SEL_STOPS: readonly [number, number, number][] = [
+	[9, 3.2, 1.1],
+	[12, 4.6, 1.6],
+	[15, 6.2, 2.4]
+];
+const CASING_NORMAL_STOPS: readonly [number, number, number, number][] = [
+	[9, 4.4, 2.2, 3.0],
+	[12, 6.4, 3.2, 4.4],
+	[15, 8.2, 4.4, 6.2]
+];
+const CASING_SEL_STOPS: readonly [number, number, number][] = [
+	[9, 5.8, 2.0],
+	[12, 8.2, 2.8],
+	[15, 10.4, 4.0]
+];
 
 function sortKeyExpr(
 	hasAnySelection: boolean,
@@ -276,29 +253,68 @@ function opacityForSelection(
 	return ['case', isHighlightedExpr(selectedGroupIds), selectedOpacity, dimmedOpacity];
 }
 
-function setOrAddLayer(
-	map: MapLibreMap,
-	spec: Parameters<MapLibreMap['addLayer']>[0],
-	visibility: 'visible' | 'none',
-	filter: FilterSpecification
-): void {
-	const id = spec.id;
+const RING_RADIUS_EXPR = zoomLinear(8, 9.5, 12, 11.5, 15, 13.5);
+const CIRCLE_RADIUS_BASE = zoomLinear(
+	8,
+	['match', ['get', '_dv_size'], 'lg', 6.5, 'sm', 4.0, 5.0],
+	12,
+	['match', ['get', '_dv_size'], 'lg', 8.0, 'sm', 5.0, 6.2],
+	15,
+	['match', ['get', '_dv_size'], 'lg', 9.5, 'sm', 6.0, 7.5]
+);
+const ICON_SIZE_BASE = zoomLinear(
+	8,
+	['match', ['get', '_dv_size'], 'lg', 1.15, 'sm', 0.78, 0.95],
+	12,
+	['match', ['get', '_dv_size'], 'lg', 1.4, 'sm', 0.95, 1.15],
+	15,
+	['match', ['get', '_dv_size'], 'lg', 1.6, 'sm', 1.1, 1.3]
+);
+
+interface UpsertLayerSpec {
+	id: string;
+	type: 'fill' | 'line' | 'circle' | 'symbol';
+	source: string;
+	minzoom?: number;
+	filter: FilterSpecification;
+	/** Applied once on `addLayer`; never re-set on updates (avoids layout re-bucketing). */
+	staticLayout?: Record<string, unknown>;
+	/** Applied on both creation and updates. */
+	layout: Record<string, unknown>;
+	/** Applied once on `addLayer`. */
+	staticPaint?: Record<string, unknown>;
+	/** Applied on both creation and updates. */
+	paint: Record<string, unknown>;
+}
+
+function upsertLayer(map: MapLibreMap, spec: UpsertLayerSpec): void {
+	const { id, type, source, minzoom, filter, staticLayout, layout, staticPaint, paint } = spec;
 	if (!map.getLayer(id)) {
-		map.addLayer(spec);
+		map.addLayer({
+			id,
+			type,
+			source,
+			...(minzoom !== undefined ? { minzoom } : {}),
+			filter,
+			layout: { ...staticLayout, ...layout },
+			paint: { ...staticPaint, ...paint }
+		} as Parameters<MapLibreMap['addLayer']>[0]);
 		return;
 	}
-	map.setLayoutProperty(id, 'visibility', visibility);
 	map.setFilter(id, filter);
-	if ('layout' in spec && spec.layout) {
-		for (const [k, v] of Object.entries(spec.layout)) {
-			if (k === 'visibility') continue;
-			map.setLayoutProperty(id, k as Parameters<MapLibreMap['setLayoutProperty']>[1], v);
-		}
+	for (const [k, v] of Object.entries(layout)) {
+		map.setLayoutProperty(
+			id,
+			k as Parameters<MapLibreMap['setLayoutProperty']>[1],
+			v as Parameters<MapLibreMap['setLayoutProperty']>[2]
+		);
 	}
-	if ('paint' in spec && spec.paint) {
-		for (const [k, v] of Object.entries(spec.paint)) {
-			map.setPaintProperty(id, k as Parameters<MapLibreMap['setPaintProperty']>[1], v);
-		}
+	for (const [k, v] of Object.entries(paint)) {
+		map.setPaintProperty(
+			id,
+			k as Parameters<MapLibreMap['setPaintProperty']>[1],
+			v as Parameters<MapLibreMap['setPaintProperty']>[2]
+		);
 	}
 }
 
@@ -313,20 +329,24 @@ function removeStaleDataViewerResources(
 		for (const layer of style.layers) {
 			if (!layer.id.startsWith('dv-')) continue;
 			const sourceId = 'source' in layer ? layer.source : undefined;
-			if (typeof sourceId === 'string' && !activeDatasetIds.has(sourceId)) {
-				if (map.getLayer(layer.id)) {
-					map.removeLayer(layer.id);
-				}
+			if (
+				typeof sourceId === 'string' &&
+				!activeDatasetIds.has(sourceId) &&
+				map.getLayer(layer.id)
+			) {
+				map.removeLayer(layer.id);
 			}
 		}
 	}
 
 	if (style.sources) {
 		for (const sourceId of Object.keys(style.sources)) {
-			if (sourceId.startsWith('dv-') && !activeDatasetIds.has(sourceId)) {
-				if (map.getSource(sourceId)) {
-					map.removeSource(sourceId);
-				}
+			if (
+				sourceId.startsWith('dv-') &&
+				!activeDatasetIds.has(sourceId) &&
+				map.getSource(sourceId)
+			) {
+				map.removeSource(sourceId);
 			}
 		}
 	}
@@ -364,8 +384,7 @@ export function syncDataViewerOverlay(
 		return;
 	}
 
-	const anyPoints = datasets.some((d) => d.hasPoints);
-	if (anyPoints) {
+	if (datasets.some((d) => d.hasPoints)) {
 		ensureSdfIcons(map);
 	}
 
@@ -383,25 +402,28 @@ export function syncDataViewerOverlay(
 	const textColor = isDarkBg ? '#f8fafc' : '#0f172a';
 	const textHalo = isDarkBg ? 'rgba(10, 10, 14, 0.92)' : 'rgba(255, 255, 255, 0.95)';
 
-	// Register GeoJSON sources first
-	for (const ds of datasets) {
+	// Register GeoJSON sources and compute shared per-dataset expressions once
+	const resolved = datasets.map((ds) => {
 		if (!map.getSource(ds.id)) {
 			map.addSource(ds.id, { type: 'geojson', data: ds.geojson });
 		}
-	}
+		const mode = resolveDatasetColorMode(ds, colorModeId);
+		return {
+			ds,
+			mode,
+			colorExpr: buildColorExpression(ds, mode),
+			baseFilter: buildDatasetBaseFilter(ds, mode, hiddenCategories, activeFilterIds),
+			selGroups: highlightByDataset.get(ds.id) ?? []
+		};
+	});
 
 	// Pass 1: Geometry layers (territories -> corridors -> lines -> points)
-	for (const ds of datasets) {
+	for (const { ds, colorExpr, baseFilter, selGroups } of resolved) {
 		const vis: 'visible' | 'none' = ds.visible ? 'visible' : 'none';
-		const mode = resolveDatasetColorMode(ds, colorModeId);
-		const colorExpr = buildColorExpression(ds, mode);
-		const baseFilter = buildDatasetBaseFilter(ds, mode, hiddenCategories, activeFilterIds);
-		const selGroups = highlightByDataset.get(ds.id) ?? [];
-
-		const casingColorExpr: string | ExpressionSpecification =
-			hasAnySelection && selGroups.length > 0
-				? ['case', isHighlightedExpr(selGroups), selCasingColor, baseCasingColor]
-				: baseCasingColor;
+		const hasSel = hasAnySelection && selGroups.length > 0;
+		const casingColorExpr: string | ExpressionSpecification = hasSel
+			? ['case', isHighlightedExpr(selGroups), selCasingColor, baseCasingColor]
+			: baseCasingColor;
 
 		const lineOpacity = opacityForSelection(hasAnySelection, selGroups, 0.94, 1.0, 0.14);
 		const casingOpacity = opacityForSelection(hasAnySelection, selGroups, 0.9, 0.95, 0.1);
@@ -438,436 +460,281 @@ export function syncDataViewerOverlay(
 				territoryFillBase + 0.22,
 				0.04
 			);
-			const outlineColorExpr: ExpressionSpecification =
-				hasAnySelection && selGroups.length > 0
-					? ['case', isHighlightedExpr(selGroups), selCasingColor, colorExpr]
-					: colorExpr;
-			const outlineWidthExpr: ExpressionSpecification =
-				hasAnySelection && selGroups.length > 0
-					? [
-							'interpolate',
-							['linear'],
-							['zoom'],
-							9,
-							['case', isHighlightedExpr(selGroups), 2.5, 0.9],
-							13,
-							['case', isHighlightedExpr(selGroups), 3.6, 1.4]
-						]
-					: ['interpolate', ['linear'], ['zoom'], 9, 1.1, 13, 2.0];
+			const outlineColorExpr: ExpressionSpecification = hasSel
+				? ['case', isHighlightedExpr(selGroups), selCasingColor, colorExpr]
+				: colorExpr;
+			const outlineWidthExpr: ExpressionSpecification = hasSel
+				? [
+						'interpolate',
+						['linear'],
+						['zoom'],
+						9,
+						['case', isHighlightedExpr(selGroups), 2.5, 0.9],
+						13,
+						['case', isHighlightedExpr(selGroups), 3.6, 1.4]
+					]
+				: ['interpolate', ['linear'], ['zoom'], 9, 1.1, 13, 2.0];
 			const outlineOpacity = opacityForSelection(hasAnySelection, selGroups, 0.88, 1.0, 0.14);
 
-			setOrAddLayer(
-				map,
-				{
-					id: `${ds.id}-territory-fill`,
-					type: 'fill',
-					source: ds.id,
-					filter: territoryFilter,
-					layout: { visibility: vis },
-					paint: {
-						'fill-color': colorExpr,
-						'fill-opacity': territoryFillOpacity
-					}
-				},
-				vis,
-				territoryFilter
-			);
+			upsertLayer(map, {
+				id: `${ds.id}-territory-fill`,
+				type: 'fill',
+				source: ds.id,
+				filter: territoryFilter,
+				layout: { visibility: vis },
+				paint: { 'fill-color': colorExpr, 'fill-opacity': territoryFillOpacity }
+			});
 
-			setOrAddLayer(
-				map,
-				{
-					id: `${ds.id}-territory-outline`,
-					type: 'line',
-					source: ds.id,
-					filter: territorySolidFilter,
-					layout: { visibility: vis },
-					paint: {
-						'line-color': outlineColorExpr,
-						'line-width': outlineWidthExpr,
-						'line-opacity': outlineOpacity
-					}
-				},
-				vis,
-				territorySolidFilter
-			);
+			upsertLayer(map, {
+				id: `${ds.id}-territory-outline`,
+				type: 'line',
+				source: ds.id,
+				filter: territorySolidFilter,
+				layout: { visibility: vis },
+				paint: {
+					'line-color': outlineColorExpr,
+					'line-width': outlineWidthExpr,
+					'line-opacity': outlineOpacity
+				}
+			});
 
-			setOrAddLayer(
-				map,
-				{
-					id: `${ds.id}-territory-outline-dashed`,
-					type: 'line',
-					source: ds.id,
-					filter: territoryDashedFilter,
-					layout: { visibility: vis },
-					paint: {
-						'line-color': outlineColorExpr,
-						'line-width': outlineWidthExpr,
-						'line-dasharray': [4, 3],
-						'line-opacity': outlineOpacity
-					}
-				},
-				vis,
-				territoryDashedFilter
-			);
+			upsertLayer(map, {
+				id: `${ds.id}-territory-outline-dashed`,
+				type: 'line',
+				source: ds.id,
+				filter: territoryDashedFilter,
+				layout: { visibility: vis },
+				staticPaint: { 'line-dasharray': [4, 3] },
+				paint: {
+					'line-color': outlineColorExpr,
+					'line-width': outlineWidthExpr,
+					'line-opacity': outlineOpacity
+				}
+			});
 
 			const corridorFillOpacity = opacityForSelection(hasAnySelection, selGroups, 0.78, 0.92, 0.12);
-			const corridorOutlineWidth: ExpressionSpecification =
-				hasAnySelection && selGroups.length > 0
-					? [
-							'interpolate',
-							['linear'],
-							['zoom'],
-							9,
-							['case', isHighlightedExpr(selGroups), 2.4, 0.8],
-							13,
-							['case', isHighlightedExpr(selGroups), 2.8, 0.7]
-						]
-					: ['interpolate', ['linear'], ['zoom'], 9, 1.4, 12, 1.2, 15, 0.9];
+			const corridorOutlineWidth: ExpressionSpecification = hasSel
+				? [
+						'interpolate',
+						['linear'],
+						['zoom'],
+						9,
+						['case', isHighlightedExpr(selGroups), 2.4, 0.8],
+						13,
+						['case', isHighlightedExpr(selGroups), 2.8, 0.7]
+					]
+				: ['interpolate', ['linear'], ['zoom'], 9, 1.4, 12, 1.2, 15, 0.9];
 
-			setOrAddLayer(
-				map,
-				{
-					id: `${ds.id}-corridor-fill`,
-					type: 'fill',
-					source: ds.id,
-					filter: corridorFilter,
-					layout: { visibility: vis },
-					paint: {
-						'fill-color': colorExpr,
-						'fill-opacity': corridorFillOpacity
-					}
-				},
-				vis,
-				corridorFilter
-			);
+			upsertLayer(map, {
+				id: `${ds.id}-corridor-fill`,
+				type: 'fill',
+				source: ds.id,
+				filter: corridorFilter,
+				layout: { visibility: vis },
+				paint: { 'fill-color': colorExpr, 'fill-opacity': corridorFillOpacity }
+			});
 
-			setOrAddLayer(
-				map,
-				{
-					id: `${ds.id}-corridor-outline`,
-					type: 'line',
-					source: ds.id,
-					filter: corridorFilter,
-					layout: { visibility: vis },
-					paint: {
-						'line-color': outlineColorExpr,
-						'line-width': corridorOutlineWidth,
-						'line-opacity': lineOpacity
-					}
-				},
-				vis,
-				corridorFilter
-			);
+			upsertLayer(map, {
+				id: `${ds.id}-corridor-outline`,
+				type: 'line',
+				source: ds.id,
+				filter: corridorFilter,
+				layout: { visibility: vis },
+				paint: {
+					'line-color': outlineColorExpr,
+					'line-width': corridorOutlineWidth,
+					'line-opacity': lineOpacity
+				}
+			});
 		}
 
 		if (ds.hasLines) {
-			const isLine: FilterSpecification = ['==', ['geometry-type'], 'LineString'];
-			const lineFilter = combineFilters(isLine, ...baseFilter);
+			const lineFilter = combineFilters(['==', ['geometry-type'], 'LineString'], ...baseFilter);
 			const solidLineFilter = combineFilters(lineFilter, ['!=', ['get', '_dv_dashed'], true]);
 			const dashedLineFilter = combineFilters(lineFilter, ['==', ['get', '_dv_dashed'], true]);
-			const casingW = casingWidthExpr(hasAnySelection, selGroups);
-			const lineW = lineWidthExpr(hasAnySelection, selGroups);
-
-			setOrAddLayer(
-				map,
-				{
-					id: `${ds.id}-line-casing`,
-					type: 'line',
-					source: ds.id,
-					filter: lineFilter,
-					layout: {
-						'line-cap': 'round',
-						'line-join': 'round',
-						'line-sort-key': sortKey,
-						visibility: vis
-					},
-					paint: {
-						'line-color': casingColorExpr,
-						'line-width': casingW,
-						'line-opacity': casingOpacity
-					}
-				},
-				vis,
-				lineFilter
+			const casingW = sizeWidthExpr(
+				hasAnySelection,
+				selGroups,
+				CASING_NORMAL_STOPS,
+				CASING_SEL_STOPS
 			);
+			const lineW = sizeWidthExpr(hasAnySelection, selGroups, LINE_NORMAL_STOPS, LINE_SEL_STOPS);
 
-			setOrAddLayer(
-				map,
-				{
-					id: `${ds.id}-line-solid`,
-					type: 'line',
-					source: ds.id,
-					filter: solidLineFilter,
-					layout: {
-						'line-cap': 'round',
-						'line-join': 'round',
-						'line-sort-key': sortKey,
-						visibility: vis
-					},
-					paint: {
-						'line-color': colorExpr,
-						'line-width': lineW,
-						'line-opacity': lineOpacity
-					}
-				},
-				vis,
-				solidLineFilter
-			);
+			upsertLayer(map, {
+				id: `${ds.id}-line-casing`,
+				type: 'line',
+				source: ds.id,
+				filter: lineFilter,
+				staticLayout: { 'line-cap': 'round', 'line-join': 'round' },
+				layout: { 'line-sort-key': sortKey, visibility: vis },
+				paint: {
+					'line-color': casingColorExpr,
+					'line-width': casingW,
+					'line-opacity': casingOpacity
+				}
+			});
 
-			setOrAddLayer(
-				map,
-				{
-					id: `${ds.id}-line-dashed`,
-					type: 'line',
-					source: ds.id,
-					filter: dashedLineFilter,
-					layout: {
-						'line-cap': 'butt',
-						'line-join': 'round',
-						'line-sort-key': sortKey,
-						visibility: vis
-					},
-					paint: {
-						'line-color': colorExpr,
-						'line-width': lineW,
-						'line-dasharray': [3.5, 2.5],
-						'line-opacity': lineOpacity
-					}
-				},
-				vis,
-				dashedLineFilter
-			);
+			upsertLayer(map, {
+				id: `${ds.id}-line-solid`,
+				type: 'line',
+				source: ds.id,
+				filter: solidLineFilter,
+				staticLayout: { 'line-cap': 'round', 'line-join': 'round' },
+				layout: { 'line-sort-key': sortKey, visibility: vis },
+				paint: { 'line-color': colorExpr, 'line-width': lineW, 'line-opacity': lineOpacity }
+			});
+
+			upsertLayer(map, {
+				id: `${ds.id}-line-dashed`,
+				type: 'line',
+				source: ds.id,
+				filter: dashedLineFilter,
+				staticLayout: { 'line-cap': 'butt', 'line-join': 'round' },
+				layout: { 'line-sort-key': sortKey, visibility: vis },
+				staticPaint: { 'line-dasharray': [3.5, 2.5] },
+				paint: { 'line-color': colorExpr, 'line-width': lineW, 'line-opacity': lineOpacity }
+			});
 		}
 
 		if (ds.hasPoints) {
-			const isPoint: FilterSpecification = ['==', ['geometry-type'], 'Point'];
-			const pointFilter = combineFilters(isPoint, ...baseFilter);
+			const pointFilter = combineFilters(['==', ['geometry-type'], 'Point'], ...baseFilter);
 			const ringFilter = combineFilters(pointFilter, ['==', ['get', '_dv_ring'], true]);
 			const circleFilter = combineFilters(pointFilter, ['==', ['get', '_dv_shape'], 'circle']);
 			const symbolFilter = combineFilters(pointFilter, ['!=', ['get', '_dv_shape'], 'circle']);
 
 			const pointOpacity = opacityForSelection(hasAnySelection, selGroups, 0.96, 1.0, 0.22);
-			const circleRadiusBase: ExpressionSpecification = [
-				'interpolate',
-				['linear'],
-				['zoom'],
-				8,
-				['match', ['get', '_dv_size'], 'lg', 6.5, 'sm', 4.0, 5.0],
-				12,
-				['match', ['get', '_dv_size'], 'lg', 8.0, 'sm', 5.0, 6.2],
-				15,
-				['match', ['get', '_dv_size'], 'lg', 9.5, 'sm', 6.0, 7.5]
-			];
-			const circleRadius: ExpressionSpecification =
-				hasAnySelection && selGroups.length > 0
-					? ['case', isHighlightedExpr(selGroups), 10, circleRadiusBase]
-					: circleRadiusBase;
+			const circleRadius: ExpressionSpecification = hasSel
+				? ['case', isHighlightedExpr(selGroups), 10, CIRCLE_RADIUS_BASE]
+				: CIRCLE_RADIUS_BASE;
+			const iconSize: ExpressionSpecification = hasSel
+				? ['case', isHighlightedExpr(selGroups), 1.65, ICON_SIZE_BASE]
+				: ICON_SIZE_BASE;
 
-			const ringRadius: ExpressionSpecification = [
-				'interpolate',
-				['linear'],
-				['zoom'],
-				8,
-				9.5,
-				12,
-				11.5,
-				15,
-				13.5
-			];
-
-			setOrAddLayer(
-				map,
-				{
-					id: `${ds.id}-point-ring`,
-					type: 'circle',
-					source: ds.id,
-					filter: ringFilter,
-					layout: { visibility: vis },
-					paint: {
-						'circle-radius': ringRadius,
-						'circle-color': 'rgba(0, 0, 0, 0)',
-						'circle-stroke-width': 2.2,
-						'circle-stroke-color': colorExpr,
-						'circle-stroke-opacity': pointOpacity
-					}
+			upsertLayer(map, {
+				id: `${ds.id}-point-ring`,
+				type: 'circle',
+				source: ds.id,
+				filter: ringFilter,
+				layout: { visibility: vis },
+				staticPaint: {
+					'circle-radius': RING_RADIUS_EXPR,
+					'circle-color': 'rgba(0, 0, 0, 0)',
+					'circle-stroke-width': 2.2
 				},
-				vis,
-				ringFilter
-			);
+				paint: {
+					'circle-stroke-color': colorExpr,
+					'circle-stroke-opacity': pointOpacity
+				}
+			});
 
-			setOrAddLayer(
-				map,
-				{
-					id: `${ds.id}-point-circle`,
-					type: 'circle',
-					source: ds.id,
-					filter: circleFilter,
-					layout: {
-						'circle-sort-key': sortKey,
-						visibility: vis
-					},
-					paint: {
-						'circle-radius': circleRadius,
-						'circle-color': colorExpr,
-						'circle-opacity': pointOpacity,
-						'circle-stroke-width':
-							hasAnySelection && selGroups.length > 0
-								? ['case', isHighlightedExpr(selGroups), 3, 2]
-								: 2,
-						'circle-stroke-color': pointStrokeColor,
-						'circle-stroke-opacity': pointOpacity
-					}
+			upsertLayer(map, {
+				id: `${ds.id}-point-circle`,
+				type: 'circle',
+				source: ds.id,
+				filter: circleFilter,
+				layout: { 'circle-sort-key': sortKey, visibility: vis },
+				paint: {
+					'circle-radius': circleRadius,
+					'circle-color': colorExpr,
+					'circle-opacity': pointOpacity,
+					'circle-stroke-width': hasSel ? ['case', isHighlightedExpr(selGroups), 3, 2] : 2,
+					'circle-stroke-color': pointStrokeColor,
+					'circle-stroke-opacity': pointOpacity
+				}
+			});
+
+			upsertLayer(map, {
+				id: `${ds.id}-point-symbol`,
+				type: 'symbol',
+				source: ds.id,
+				filter: symbolFilter,
+				staticLayout: {
+					'icon-image': ['match', ['get', '_dv_shape'], 'square', SDF_SQUARE_ID, SDF_DIAMOND_ID],
+					'icon-allow-overlap': true,
+					'icon-ignore-placement': true
 				},
-				vis,
-				circleFilter
-			);
-
-			const iconSizeBase: ExpressionSpecification = [
-				'interpolate',
-				['linear'],
-				['zoom'],
-				8,
-				['match', ['get', '_dv_size'], 'lg', 1.15, 'sm', 0.78, 0.95],
-				12,
-				['match', ['get', '_dv_size'], 'lg', 1.4, 'sm', 0.95, 1.15],
-				15,
-				['match', ['get', '_dv_size'], 'lg', 1.6, 'sm', 1.1, 1.3]
-			];
-			const iconSize: ExpressionSpecification =
-				hasAnySelection && selGroups.length > 0
-					? ['case', isHighlightedExpr(selGroups), 1.65, iconSizeBase]
-					: iconSizeBase;
-
-			setOrAddLayer(
-				map,
-				{
-					id: `${ds.id}-point-symbol`,
-					type: 'symbol',
-					source: ds.id,
-					filter: symbolFilter,
-					layout: {
-						'icon-image': ['match', ['get', '_dv_shape'], 'square', SDF_SQUARE_ID, SDF_DIAMOND_ID],
-						'icon-size': iconSize,
-						'icon-allow-overlap': true,
-						'icon-ignore-placement': true,
-						'symbol-sort-key': sortKey,
-						visibility: vis
-					},
-					paint: {
-						'icon-color': colorExpr,
-						'icon-halo-color': pointStrokeColor,
-						'icon-halo-width': 2.2,
-						'icon-opacity': pointOpacity
-					}
-				},
-				vis,
-				symbolFilter
-			);
+				layout: { 'icon-size': iconSize, 'symbol-sort-key': sortKey, visibility: vis },
+				staticPaint: { 'icon-halo-width': 2.2 },
+				paint: {
+					'icon-color': colorExpr,
+					'icon-halo-color': pointStrokeColor,
+					'icon-opacity': pointOpacity
+				}
+			});
 		}
 	}
 
 	// Pass 2: Label layers on top of all geometry
-	for (const ds of datasets) {
+	for (const { ds, mode, baseFilter, selGroups } of resolved) {
 		const labelVis: 'visible' | 'none' = ds.visible && showLabels ? 'visible' : 'none';
-		const mode = resolveDatasetColorMode(ds, colorModeId);
 		const labelExpr = buildLabelExpression(mode);
-		const baseFilter = buildDatasetBaseFilter(ds, mode, hiddenCategories, activeFilterIds);
-		const selGroups = highlightByDataset.get(ds.id) ?? [];
 		const labelOpacity = opacityForSelection(hasAnySelection, selGroups, 1.0, 1.0, 0.14);
+		const labelPaint = {
+			'text-color': textColor,
+			'text-halo-color': textHalo,
+			'text-opacity': labelOpacity
+		};
 
 		if (ds.hasPolygons) {
-			const polyLabelFilter = combineFilters(['==', ['geometry-type'], 'Polygon'], ...baseFilter);
-			setOrAddLayer(
-				map,
-				{
-					id: `${ds.id}-label-polygon`,
-					type: 'symbol',
-					source: ds.id,
-					minzoom: ds.labelMinZoom,
-					filter: polyLabelFilter,
-					layout: {
-						'text-field': labelExpr,
-						'text-font': ['Noto Sans Bold'],
-						'text-size': ['interpolate', ['linear'], ['zoom'], 11, 9.5, 14, 12],
-						'text-justify': 'center',
-						visibility: labelVis
-					},
-					paint: {
-						'text-color': textColor,
-						'text-halo-color': textHalo,
-						'text-halo-width': 1.8,
-						'text-opacity': labelOpacity
-					}
+			upsertLayer(map, {
+				id: `${ds.id}-label-polygon`,
+				type: 'symbol',
+				source: ds.id,
+				minzoom: ds.labelMinZoom,
+				filter: combineFilters(['==', ['geometry-type'], 'Polygon'], ...baseFilter),
+				staticLayout: {
+					'text-font': ['Noto Sans Bold'],
+					'text-size': ['interpolate', ['linear'], ['zoom'], 11, 9.5, 14, 12],
+					'text-justify': 'center'
 				},
-				labelVis,
-				polyLabelFilter
-			);
+				layout: { 'text-field': labelExpr, visibility: labelVis },
+				staticPaint: { 'text-halo-width': 1.8 },
+				paint: labelPaint
+			});
 		}
 
 		if (ds.hasLines) {
-			const lineLabelFilter = combineFilters(
-				['==', ['geometry-type'], 'LineString'],
-				...baseFilter
-			);
-			setOrAddLayer(
-				map,
-				{
-					id: `${ds.id}-label-line`,
-					type: 'symbol',
-					source: ds.id,
-					minzoom: ds.labelMinZoom,
-					filter: lineLabelFilter,
-					layout: {
-						'symbol-placement': 'line',
-						'symbol-spacing': hasAnySelection ? 220 : 320,
-						'text-field': labelExpr,
-						'text-font': ['Noto Sans Bold'],
-						'text-size': ['interpolate', ['linear'], ['zoom'], 12, 10, 15, 12],
-						'text-max-angle': 30,
-						visibility: labelVis
-					},
-					paint: {
-						'text-color': textColor,
-						'text-halo-color': textHalo,
-						'text-halo-width': 1.8,
-						'text-opacity': labelOpacity
-					}
+			upsertLayer(map, {
+				id: `${ds.id}-label-line`,
+				type: 'symbol',
+				source: ds.id,
+				minzoom: ds.labelMinZoom,
+				filter: combineFilters(['==', ['geometry-type'], 'LineString'], ...baseFilter),
+				staticLayout: {
+					'symbol-placement': 'line',
+					'text-font': ['Noto Sans Bold'],
+					'text-size': ['interpolate', ['linear'], ['zoom'], 12, 10, 15, 12],
+					'text-max-angle': 30
 				},
-				labelVis,
-				lineLabelFilter
-			);
+				layout: {
+					'symbol-spacing': hasAnySelection ? 220 : 320,
+					'text-field': labelExpr,
+					visibility: labelVis
+				},
+				staticPaint: { 'text-halo-width': 1.8 },
+				paint: labelPaint
+			});
 		}
 
 		if (ds.hasPoints) {
-			const pointLabelFilter = combineFilters(['==', ['geometry-type'], 'Point'], ...baseFilter);
-			setOrAddLayer(
-				map,
-				{
-					id: `${ds.id}-label-point`,
-					type: 'symbol',
-					source: ds.id,
-					minzoom: Math.min(ds.labelMinZoom, 9.5),
-					filter: pointLabelFilter,
-					layout: {
-						'text-field': labelExpr,
-						'text-font': ['Noto Sans Bold'],
-						'text-size': ['interpolate', ['linear'], ['zoom'], 9.5, 10, 13, 12],
-						'text-variable-anchor': ['top', 'bottom', 'left', 'right'],
-						'text-radial-offset': 0.95,
-						'text-justify': 'auto',
-						'text-max-width': 12,
-						visibility: labelVis
-					},
-					paint: {
-						'text-color': textColor,
-						'text-halo-color': textHalo,
-						'text-halo-width': 2,
-						'text-opacity': labelOpacity
-					}
+			upsertLayer(map, {
+				id: `${ds.id}-label-point`,
+				type: 'symbol',
+				source: ds.id,
+				minzoom: Math.min(ds.labelMinZoom, 9.5),
+				filter: combineFilters(['==', ['geometry-type'], 'Point'], ...baseFilter),
+				staticLayout: {
+					'text-font': ['Noto Sans Bold'],
+					'text-size': ['interpolate', ['linear'], ['zoom'], 9.5, 10, 13, 12],
+					'text-variable-anchor': ['top', 'bottom', 'left', 'right'],
+					'text-radial-offset': 0.95,
+					'text-justify': 'auto',
+					'text-max-width': 12
 				},
-				labelVis,
-				pointLabelFilter
-			);
+				layout: { 'text-field': labelExpr, visibility: labelVis },
+				staticPaint: { 'text-halo-width': 2 },
+				paint: labelPaint
+			});
 		}
 	}
 }

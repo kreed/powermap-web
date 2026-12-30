@@ -54,11 +54,11 @@ export function attachFeatureInspector(
 		);
 	};
 
-	let lastCursor = '';
 	const setCursor = (next: string) => {
-		if (next === lastCursor) return;
-		lastCursor = next;
-		map.getCanvas().style.cursor = next;
+		const canvas = map.getCanvas();
+		if (canvas.style.cursor !== next) {
+			canvas.style.cursor = next;
+		}
 	};
 
 	let pendingPoint: MapMouseEvent['point'] | null = null;
