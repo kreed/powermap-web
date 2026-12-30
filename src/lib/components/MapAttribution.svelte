@@ -1,4 +1,5 @@
 <script lang="ts">
+import { config } from '#lib/config.js';
 import type { ImageryMode } from '#lib/style/basemaps.js';
 
 interface Props {
@@ -7,6 +8,9 @@ interface Props {
 }
 
 let { imagery, zClass = 'z-10' }: Props = $props();
+
+const isDefaultEsri =
+	config.imageryUrl.includes('arcgisonline.com') && config.imageryAttribution.startsWith('© Esri');
 </script>
 
 <!-- OSM.org-style non-collapsible bottom-right attribution -->
@@ -21,12 +25,17 @@ let { imagery, zClass = 'z-10' }: Props = $props();
 	>
 	{#if imagery === 'imagery'}
 		·
-		<a
-			href="https://goto.arcgisonline.com/maps/World_Imagery"
-			target="_blank"
-			rel="noopener noreferrer"
-			class="hover:underline">© Esri</a
-		>
+		{#if isDefaultEsri}
+			<a
+				href="https://goto.arcgisonline.com/maps/World_Imagery"
+				target="_blank"
+				rel="noopener noreferrer"
+				title={config.imageryAttribution}
+				class="hover:underline">© Esri</a
+			>
+		{:else}
+			<span>{config.imageryAttribution}</span>
+		{/if}
 	{:else if imagery === 'streets'}
 		·
 		<a

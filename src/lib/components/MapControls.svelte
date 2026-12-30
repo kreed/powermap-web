@@ -7,7 +7,6 @@ import {
 	Palette,
 	SlidersHorizontal
 } from '@lucide/svelte';
-import { onMount } from 'svelte';
 import type { ImageryMode } from '#lib/style/basemaps.js';
 import {
 	HVDC_COLORS,
@@ -21,29 +20,25 @@ interface Props {
 	imagery: ImageryMode;
 	isDarkBg: boolean;
 	visibility: LayerVisibility;
-	showComputed: boolean;
+	showConnectivity: boolean;
 	onImageryChange: (mode: ImageryMode) => void;
 	onVisibilityChange: (key: keyof LayerVisibility) => void;
-	onShowComputedChange: (next: boolean) => void;
+	onShowConnectivityChange: (next: boolean) => void;
 }
 
 let {
 	imagery,
 	isDarkBg,
 	visibility,
-	showComputed,
+	showConnectivity,
 	onImageryChange,
 	onVisibilityChange,
-	onShowComputedChange
+	onShowConnectivityChange
 }: Props = $props();
 
-let open = $state(false);
+let open = $state(typeof window !== 'undefined' ? window.innerWidth >= 640 : true);
 let layersOpen = $state(false);
 let legendOpen = $state(false);
-
-onMount(() => {
-	open = window.innerWidth >= 640;
-});
 
 const imageryOptions: { id: ImageryMode; label: string }[] = [
 	{ id: 'streets', label: 'Streets' },
@@ -135,6 +130,7 @@ const legendGroups = $derived(
 				<button
 					type="button"
 					onclick={() => (layersOpen = !layersOpen)}
+					aria-expanded={layersOpen}
 					class="flex w-full items-center justify-between text-[11px] font-medium uppercase tracking-wider text-neutral-500 hover:text-neutral-900 dark:text-neutral-400 dark:hover:text-neutral-200"
 				>
 					<span class="flex items-center gap-1.5">
@@ -171,8 +167,8 @@ const legendGroups = $derived(
 								<span>Grid connectivity</span>
 								<input
 									type="checkbox"
-									checked={showComputed}
-									onchange={() => onShowComputedChange(!showComputed)}
+									checked={showConnectivity}
+									onchange={() => onShowConnectivityChange(!showConnectivity)}
 									class="h-3.5 w-3.5 rounded border-neutral-300 bg-white accent-amber-500 dark:border-neutral-700 dark:bg-neutral-900 dark:accent-amber-400"
 								/>
 							</label>
@@ -186,6 +182,7 @@ const legendGroups = $derived(
 				<button
 					type="button"
 					onclick={() => (legendOpen = !legendOpen)}
+					aria-expanded={legendOpen}
 					class="flex w-full items-center justify-between text-[11px] font-medium uppercase tracking-wider text-neutral-500 hover:text-neutral-900 dark:text-neutral-400 dark:hover:text-neutral-200"
 				>
 					<span class="flex items-center gap-1.5">

@@ -1,29 +1,26 @@
+<script module lang="ts">
+import type { GridFilterEntry } from '#lib/grids.js';
+
+export type SplitBadge =
+	| { kind: 'label'; text: string; tone?: 'emerald' | 'amber' | 'neutral'; dot?: boolean }
+	| { kind: 'grids'; entries: readonly GridFilterEntry[] };
+</script>
+
 <script lang="ts">
 import { GripVertical } from '@lucide/svelte';
-import { activeGridEntries, type GridFilter } from '#lib/grids.js';
-import { formatMonthYear } from '#lib/map.js';
-import type { MapTool } from './PowerMap.svelte';
 
 interface Props {
 	splitPercent: number;
-	activeTool: MapTool;
-	leftTs: number | null;
-	rightTs: number | null;
-	leftGrid: GridFilter;
-	rightGrid: GridFilter;
-	dataOverlayLabel?: string;
+	leftBadge?: SplitBadge | null;
+	rightBadge?: SplitBadge | null;
 	getBounds: () => DOMRect | undefined;
 	onSplitPercentChange: (pct: number) => void;
 }
 
 let {
 	splitPercent,
-	activeTool,
-	leftTs,
-	rightTs,
-	leftGrid,
-	rightGrid,
-	dataOverlayLabel = 'Data',
+	leftBadge = null,
+	rightBadge = null,
 	getBounds,
 	onSplitPercentChange
 }: Props = $props();
@@ -53,32 +50,17 @@ function onPointerUp() {
 }
 </script>
 
-{#snippet sideBadge(side: 'left' | 'right', ts: number | null, grid: GridFilter)}
-	{const entries = $derived(activeGridEntries(grid))}
-	<div
-		class="pointer-events-none absolute top-3 whitespace-nowrap rounded-md border border-neutral-200/90 bg-white/90 px-2 py-0.5 font-mono text-[11px] font-semibold shadow-sm backdrop-blur-sm dark:border-neutral-800 dark:bg-neutral-950/90 {side ===
-		'left'
-			? 'right-5'
-			: 'left-5'}"
-	>
-		{#if activeTool === 'history'}
-			{#if ts === null}
-				<span class="inline-flex items-center gap-1.5 text-emerald-600 dark:text-emerald-400">
-					<span class="h-1.5 w-1.5 rounded-full bg-emerald-500 dark:bg-emerald-400"></span>
-					Today
-				</span>
-			{:else}
-				<span class="text-neutral-900 dark:text-neutral-100">{formatMonthYear(ts)}</span>
-			{/if}
-		{:else if activeTool === 'grid'}
-			{#if entries.length === 0}
-				<span class="inline-flex items-center gap-1.5 text-emerald-600 dark:text-emerald-400">
-					<span class="h-1.5 w-1.5 rounded-full bg-emerald-500 dark:bg-emerald-400"></span>
-					All grids
-				</span>
-			{:else}
+{#snippet sideBadge(side: 'left' | 'right', badge: SplitBadge | null)}
+	{#if badge}
+		<div
+			class="pointer-events-none absolute top-3 whitespace-nowrap rounded-md border border-neutral-200/90 bg-white/90 px-2 py-0.5 font-mono text-[11px] font-semibold shadow-sm backdrop-blur-sm dark:border-neutral-800 dark:bg-neutral-950/90 {side ===
+			'left'
+				? 'right-5'
+				: 'left-5'}"
+		>
+			{#if badge.kind === 'grids'}
 				<span class="inline-flex max-w-44 items-center gap-1.5 overflow-hidden">
-					{#each entries.slice(0, 2) as entry (entry.id)}
+					{#each badge.entries.slice(0, 2) as entry (entry.id)}
 						<span
 							class="inline-flex max-w-32 items-center gap-0.5 truncate {entry.mode === 'include'
 								? 'text-amber-700 dark:text-amber-300'
@@ -88,27 +70,32 @@ function onPointerUp() {
 							<span class="truncate">{entry.id}</span>
 						</span>
 					{/each}
-					{#if entries.length > 2}
+					{#if badge.entries.length > 2}
 						<span class="shrink-0 text-neutral-500 dark:text-neutral-400">
-							+{entries.length - 2}
+							+{badge.entries.length - 2}
 						</span>
 					{/if}
 				</span>
-			{/if}
-		{:else if activeTool === 'data'}
-			{#if side === 'left'}
-				<span class="inline-flex max-w-44 items-center gap-1.5 truncate text-amber-700 dark:text-amber-300">
-					<span class="h-1.5 w-1.5 shrink-0 rounded-full bg-amber-500 dark:bg-amber-400"></span>
-					<span class="truncate">{dataOverlayLabel}</span>
-				</span>
 			{:else}
-				<span class="inline-flex items-center gap-1.5 text-emerald-600 dark:text-emerald-400">
-					<span class="h-1.5 w-1.5 rounded-full bg-emerald-500 dark:bg-emerald-400"></span>
-					Base map
+				<span
+					class="inline-flex max-w-44 items-center gap-1.5 truncate {badge.tone === 'emerald'
+						? 'text-emerald-600 dark:text-emerald-400'
+						: badge.tone === 'amber'
+							? 'text-amber-700 dark:text-amber-300'
+							: 'text-neutral-900 dark:text-neutral-100'}"
+				>
+					{#if badge.dot}
+						<span
+							class="h-1.5 w-1.5 shrink-0 rounded-full {badge.tone === 'amber'
+								? 'bg-amber-500 dark:bg-amber-400'
+								: 'bg-emerald-500 dark:bg-emerald-400'}"
+						></span>
+					{/if}
+					<span class="truncate">{badge.text}</span>
 				</span>
 			{/if}
-		{/if}
-	</div>
+		</div>
+	{/if}
 {/snippet}
 
 <div
@@ -135,6 +122,6 @@ function onPointerUp() {
 	>
 		<GripVertical class="h-4 w-4" />
 	</div>
-	{@render sideBadge('left', leftTs, leftGrid)}
-	{@render sideBadge('right', rightTs, rightGrid)}
+	{@render sideBadge('left', leftBadge)}
+	{@render sideBadge('right', rightBadge)}
 </div>
