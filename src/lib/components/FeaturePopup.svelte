@@ -1,5 +1,5 @@
 <script lang="ts">
-import { AlertTriangle, ArrowLeft, ArrowRight, ExternalLink, Filter, Maximize2, X } from '@lucide/svelte';
+import { ArrowLeft, ArrowRight, ExternalLink, Filter, Maximize2, X } from '@lucide/svelte';
 import { mode } from 'mode-watcher';
 import type { Snippet } from 'svelte';
 import { isInternalPath, substationStrategyInfo, ungriddedReasonLabel } from '#lib/circuits.js';
@@ -150,11 +150,7 @@ const multiCircuitBbox = $derived(
 				feature.kind === 'circuit' && isInternal ? feature.substationRef : undefined
 			)}
 			{const featureBbox = $derived(
-				feature.kind === 'circuit'
-					? (feature.circuit.bbox ?? null)
-					: feature.kind === 'seam'
-						? feature.seam.bbox
-						: null
+				feature.kind === 'circuit' ? (feature.circuit.bbox ?? null) : null
 			)}
 			{const titleColor = $derived(
 				circuit ? voltageTextColor(circuit.mv, circuit.dc, isDarkUi) : undefined
@@ -205,11 +201,6 @@ const multiCircuitBbox = $derived(
 						</h3>
 						{#if feature.kind === 'data_viewer' && feature.data.subtitle}
 							<p class="text-[11px] text-amber-600 dark:text-amber-400">{feature.data.subtitle}</p>
-						{:else if feature.kind === 'seam' && feature.seam.seedA && feature.seam.seedB}
-							<p class="inline-flex items-center gap-1 text-[11px] font-medium text-rose-600 dark:text-rose-400">
-								<AlertTriangle class="h-3 w-3 shrink-0" />
-								<span>{feature.seam.seedA} ↔ {feature.seam.seedB}</span>
-							</p>
 						{:else if voltageText || strategy || showPathSubtitle}
 							<p class="text-[11px] font-medium">
 								{#if voltageText}
@@ -258,12 +249,10 @@ const multiCircuitBbox = $derived(
 						<button
 							type="button"
 							onclick={() => inspector.zoomToBbox(featureBbox)}
-							class={feature.kind === 'seam'
-								? 'inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-rose-500/40 bg-rose-500/10 px-2.5 py-1.5 text-[11px] font-medium text-rose-700 transition-colors hover:bg-rose-500/20 dark:border-rose-400/35 dark:bg-rose-400/10 dark:text-rose-300 dark:hover:bg-rose-400/20'
-								: 'inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-amber-500/40 bg-amber-500/10 px-2.5 py-1.5 text-[11px] font-medium text-amber-800 transition-colors hover:bg-amber-500/20 dark:border-amber-400/35 dark:bg-amber-400/10 dark:text-amber-300 dark:hover:bg-amber-400/20'}
+							class="inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-amber-500/40 bg-amber-500/10 px-2.5 py-1.5 text-[11px] font-medium text-amber-800 transition-colors hover:bg-amber-500/20 dark:border-amber-400/35 dark:bg-amber-400/10 dark:text-amber-300 dark:hover:bg-amber-400/20"
 						>
 							<Maximize2 class="h-3 w-3" />
-							<span>{feature.kind === 'seam' ? 'Zoom to seam' : 'Zoom to fit'}</span>
+							<span>Zoom to fit</span>
 						</button>
 					</div>
 				{/if}

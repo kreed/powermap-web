@@ -13,7 +13,7 @@ import {
 	updatePowerTimeFilter
 } from '#lib/style/power-layers.js';
 
-export const HISTORY_CLICKABLE_LAYER_IDS = clickableLayerIds(HISTORY_LAYER_PREFIX, false);
+export const HISTORY_CLICKABLE_LAYER_IDS = clickableLayerIds(HISTORY_LAYER_PREFIX);
 
 const MODE_HANDOFF_TIMEOUT_MS = 2_000;
 const MIN_FILTER_INTERVAL_MS = 33;

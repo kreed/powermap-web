@@ -583,7 +583,7 @@ const EQUIPMENT_ICON_EXPR: ExpressionSpecification = [
 	['concat', 'power:', ['get', 'kind']]
 ];
 
-const BASE_CLICKABLE_LAYER_IDS = [
+export const CLICKABLE_LAYER_IDS = [
 	'converter_symbol',
 	'equipment_symbols_overhead',
 	'equipment_symbols_tx_overhead',
@@ -604,15 +604,8 @@ const BASE_CLICKABLE_LAYER_IDS = [
 	'plant_fill'
 ];
 
-export const CLICKABLE_LAYER_IDS = [
-	'grid_seam_point',
-	'grid_seam_line',
-	...BASE_CLICKABLE_LAYER_IDS
-];
-
-export function clickableLayerIds(idPrefix = '', includeSeams = !idPrefix): string[] {
-	const base = includeSeams ? CLICKABLE_LAYER_IDS : BASE_CLICKABLE_LAYER_IDS;
-	return idPrefix ? base.map((id) => `${idPrefix}${id}`) : [...base];
+export function clickableLayerIds(idPrefix = ''): string[] {
+	return idPrefix ? CLICKABLE_LAYER_IDS.map((id) => `${idPrefix}${id}`) : [...CLICKABLE_LAYER_IDS];
 }
 
 const PLANT_FILL_FILTER: FilterSpecification = ['==', ['get', 'kind'], 'plant'];
@@ -756,7 +749,6 @@ const LAYER_META: ReadonlyArray<{
 	{ id: 'plant_label', category: 'plants', filter: PLANT_LABEL_FILTER }
 ];
 
-const SEAM_LAYER_IDS = ['grid_seam_line', 'grid_seam_point'] as const;
 const HOVER_LAYER_IDS = ['circuit_hover_line', 'circuit_hover_substation'] as const;
 
 function withTimeFilter(
@@ -787,10 +779,8 @@ interface PowerLayerOptions {
 	visible?: boolean;
 	/** Include pitch-driven 3D parallax shadow/mast/dropper layers and translate props (defaults to true). */
 	enableParallax?: boolean;
-	/** Include interactive-only hover and grid-seam layers (defaults to true). */
+	/** Include interactive-only hover layers (defaults to true). */
 	interactive?: boolean;
-	/** Show computed grid overlap seam layers (defaults to false). */
-	showSeams?: boolean;
 }
 
 export function buildPowerLayers({
@@ -802,8 +792,7 @@ export function buildPowerLayers({
 	timeFilter,
 	visible = true,
 	enableParallax = true,
-	interactive = true,
-	showSeams = false
+	interactive = true
 }: PowerLayerOptions): LayerSpecification[] {
 	const id = (base: string) => `${idPrefix}${base}`;
 	const vis = (enabled: boolean): 'visible' | 'none' => (visible && enabled ? 'visible' : 'none');
@@ -1654,46 +1643,6 @@ export function buildPowerLayers({
 		}
 	];
 
-	if (includeInteractive) {
-		const seamColor = isDarkBg ? '#fb7185' : '#e11d48';
-		const seamOpacity = seamOpacityPaint(gridFilter, []);
-		const seamVis = vis(showSeams && visibility.lines);
-		layers.push(
-			{
-				id: id('grid_seam_line'),
-				type: 'line',
-				source,
-				'source-layer': 'power-seam',
-				minzoom: 0,
-				filter: ['==', ['geometry-type'], 'LineString'],
-				layout: { visibility: seamVis, 'line-cap': 'round', 'line-join': 'round' },
-				paint: {
-					'line-color': seamColor,
-					'line-width': ['interpolate', ['linear'], ['zoom'], 8, 3.5, 14, 6.5],
-					'line-dasharray': [2, 1.2],
-					'line-opacity': seamOpacity
-				}
-			},
-			{
-				id: id('grid_seam_point'),
-				type: 'circle',
-				source,
-				'source-layer': 'power-seam',
-				minzoom: 0,
-				filter: ['==', ['geometry-type'], 'Point'],
-				layout: { visibility: seamVis },
-				paint: {
-					'circle-color': seamColor,
-					'circle-stroke-color': theme.halo,
-					'circle-stroke-width': ['interpolate', ['linear'], ['zoom'], 3, 1.5, 12, 2.5],
-					'circle-radius': ['interpolate', ['linear'], ['zoom'], 3, 4.5, 12, 7.5],
-					'circle-opacity': seamOpacity,
-					'circle-stroke-opacity': seamOpacity
-				}
-			}
-		);
-	}
-
 	return layers;
 }
 
@@ -1712,15 +1661,6 @@ export function updatePowerLayerVisibility(
 				'visibility',
 				master && visibility[category] ? 'visible' : 'none'
 			);
-		}
-	}
-}
-
-export function updatePowerSeamVisibility(map: MapLibreMap, visible: boolean): void {
-	const value: 'visible' | 'none' = visible ? 'visible' : 'none';
-	for (const layerId of SEAM_LAYER_IDS) {
-		if (map.getLayer(layerId)) {
-			map.setLayoutProperty(layerId, 'visibility', value);
 		}
 	}
 }
@@ -1746,27 +1686,6 @@ export function setPowerCircuitHoverHighlight(
 		map.setPaintProperty(layerId, 'line-color', hoverColor);
 		map.setLayoutProperty(layerId, 'visibility', 'visible');
 	}
-}
-
-function seamOpacityPaint(
-	gridFilter: GridFilter | null,
-	circuitIds: readonly number[]
-): ExpressionSpecification | number {
-	if (circuitIds.length > 0) {
-		return ['case', ['in', ['get', 'circuit_id'], ['literal', [...circuitIds]]], 0.95, 0.2];
-	}
-	if (!gridFilter || !hasGridFilter(gridFilter)) return 0.95;
-	const parts: ExpressionSpecification[] = [];
-	if (gridFilter.include.length > 0) {
-		const inc: ExpressionSpecification = ['literal', [...gridFilter.include]];
-		parts.push(['any', ['in', ['get', 'seed_a'], inc], ['in', ['get', 'seed_b'], inc]]);
-	}
-	if (gridFilter.exclude.length > 0) {
-		const exc: ExpressionSpecification = ['literal', [...gridFilter.exclude]];
-		parts.push(['!', ['all', ['in', ['get', 'seed_a'], exc], ['in', ['get', 'seed_b'], exc]]]);
-	}
-	const cond: ExpressionSpecification = parts.length === 1 ? parts[0] : ['all', ...parts];
-	return ['case', cond, 0.95, 0.2];
 }
 
 function circuitMatchExpression(circuitIds: readonly number[]): ExpressionSpecification | null {
@@ -1898,15 +1817,6 @@ export function updatePowerGridHighlight(
 		for (const prop of Array.isArray(propSpec) ? propSpec : [propSpec]) {
 			map.setPaintProperty(layerId, prop, value);
 		}
-	}
-
-	const seamOp = seamOpacityPaint(gridFilter, circuitIds);
-	if (map.getLayer('grid_seam_line')) {
-		map.setPaintProperty('grid_seam_line', 'line-opacity', seamOp);
-	}
-	if (map.getLayer('grid_seam_point')) {
-		map.setPaintProperty('grid_seam_point', 'circle-opacity', seamOp);
-		map.setPaintProperty('grid_seam_point', 'circle-stroke-opacity', seamOp);
 	}
 }
 

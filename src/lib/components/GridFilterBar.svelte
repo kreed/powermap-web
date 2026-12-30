@@ -4,7 +4,6 @@ import {
 	Check,
 	ChevronDown,
 	ChevronUp,
-	Crosshair,
 	Minus,
 	Plus,
 	Search,
@@ -17,15 +16,12 @@ import {
 	EMPTY_GRID_FILTER,
 	formatGridKm,
 	type GridFilter,
-	type GridSeamSummary,
 	type GridSelectionState,
 	getGridSelectionState,
 	gridDisplayLabel,
 	gridSubLabel,
 	hasGridFilter,
 	otherCollidingSeeds,
-	seamElementKindLabel,
-	seamReasonLabel,
 	type ViewportGrid
 } from '#lib/grids.js';
 import PaneIcon from './PaneIcon.svelte';
@@ -37,7 +33,6 @@ interface Props {
 	grids: ViewportGrid[];
 	onLeftGridChange: (next: GridFilter) => void;
 	onRightGridChange: (next: GridFilter) => void;
-	onJumpToSeam?: (seam: GridSeamSummary, side: 'left' | 'right') => void;
 }
 
 let {
@@ -46,13 +41,11 @@ let {
 	rightGrid,
 	grids,
 	onLeftGridChange,
-	onRightGridChange,
-	onJumpToSeam
+	onRightGridChange
 }: Props = $props();
 
 let openSide = $state<'left' | 'right' | null>(null);
 let searchQuery = $state('');
-let expandedOverlapGridId = $state<string | null>(null);
 let barRef: HTMLDivElement | undefined;
 
 function focusOnMount(el: HTMLInputElement) {
@@ -89,16 +82,6 @@ function toggleMenu(side: 'left' | 'right') {
 function closeMenu() {
 	openSide = null;
 	searchQuery = '';
-	expandedOverlapGridId = null;
-}
-
-function toggleOverlapExpand(gridId: string) {
-	expandedOverlapGridId = expandedOverlapGridId === gridId ? null : gridId;
-}
-
-function handleJumpSeam(seam: GridSeamSummary, side: 'left' | 'right') {
-	closeMenu();
-	onJumpToSeam?.(seam, side);
 }
 
 $effect(() => {
@@ -405,89 +388,47 @@ function handleWindowKeydown(e: KeyboardEvent) {
 								{const overlapOthers = $derived(
 									hasOverlap ? otherCollidingSeeds(grid.id, grid.collidingSeeds) : []
 								)}
-								{const seamsExpanded = $derived(expandedOverlapGridId === grid.id)}
-								<div class="mt-0.5">
-									<div class="flex items-center gap-1">
-										<button
-											type="button"
-											aria-pressed={state !== 'none'}
-											aria-label={stateHint(label, state)}
-											title={stateHint(label, state)}
-											onclick={() => handleRowClick(side, grid.id)}
-											class="flex min-w-0 flex-1 items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left transition-colors {state ===
-											'include'
-												? 'bg-amber-500/12 font-medium text-amber-900 hover:bg-amber-500/18 dark:bg-amber-400/15 dark:text-amber-200'
-												: state === 'exclude'
-													? 'bg-rose-500/12 font-medium text-rose-800 hover:bg-rose-500/18 dark:bg-rose-500/15 dark:text-rose-200'
-													: 'text-neutral-800 hover:bg-neutral-100 dark:text-neutral-200 dark:hover:bg-neutral-900'}"
-										>
-											<span class="flex min-w-0 items-center gap-2">
-												{@render triStateBox(state)}
-												<span class="truncate">{label}</span>
-												{#if sub}
-													<span
-														class="shrink-0 font-mono text-[10px] text-neutral-400 dark:text-neutral-500"
-													>
-														{sub}
-													</span>
-												{/if}
-												{#if hasOverlap}
-													<span
-														class="inline-flex shrink-0 items-center gap-0.5 rounded bg-rose-500/15 px-1.5 py-0.5 text-[10px] font-medium text-rose-700 dark:bg-rose-500/20 dark:text-rose-300"
-														title={`Overlaps ${overlapOthers.join(', ')}`}
-													>
-														<AlertTriangle class="h-2.5 w-2.5" />
-														<span>overlaps {overlapOthers.join(', ')}</span>
-													</span>
-												{/if}
-											</span>
-											{#if kmLabel}
-												<span
-													class="shrink-0 font-mono text-[11px] tabular-nums text-neutral-500 dark:text-neutral-400"
-												>
-													{kmLabel}
-												</span>
-											{/if}
-										</button>
-										{#if hasOverlap && grid.seams.length > 0 && onJumpToSeam}
-											<button
-												type="button"
-												onclick={() => toggleOverlapExpand(grid.id)}
-												aria-expanded={seamsExpanded}
-												title={seamsExpanded ? 'Hide suspect seams' : 'Show suspect seams'}
-												class="shrink-0 rounded-lg border border-rose-500/35 bg-rose-500/10 px-1.5 py-1 text-[10px] font-medium text-rose-700 transition-colors hover:bg-rose-500/20 dark:border-rose-400/30 dark:text-rose-300 dark:hover:bg-rose-400/20"
+								<button
+									type="button"
+									aria-pressed={state !== 'none'}
+									aria-label={stateHint(label, state)}
+									title={stateHint(label, state)}
+									onclick={() => handleRowClick(side, grid.id)}
+									class="mt-0.5 flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left transition-colors {state ===
+									'include'
+										? 'bg-amber-500/12 font-medium text-amber-900 hover:bg-amber-500/18 dark:bg-amber-400/15 dark:text-amber-200'
+										: state === 'exclude'
+											? 'bg-rose-500/12 font-medium text-rose-800 hover:bg-rose-500/18 dark:bg-rose-500/15 dark:text-rose-200'
+											: 'text-neutral-800 hover:bg-neutral-100 dark:text-neutral-200 dark:hover:bg-neutral-900'}"
+								>
+									<span class="flex min-w-0 items-center gap-2">
+										{@render triStateBox(state)}
+										<span class="truncate">{label}</span>
+										{#if sub}
+											<span
+												class="shrink-0 font-mono text-[10px] text-neutral-400 dark:text-neutral-500"
 											>
-												{grid.seams.length} {grid.seams.length === 1 ? 'seam' : 'seams'}
-											</button>
+												{sub}
+											</span>
 										{/if}
-									</div>
-									{#if seamsExpanded && grid.seams.length > 0 && onJumpToSeam}
-										<div
-											class="mt-1 ml-6 space-y-1 rounded-lg border border-rose-500/25 bg-rose-500/6 p-1.5 dark:border-rose-400/20 dark:bg-rose-500/10"
+										{#if hasOverlap}
+											<span
+												class="inline-flex shrink-0 items-center gap-0.5 rounded bg-rose-500/15 px-1.5 py-0.5 text-[10px] font-medium text-rose-700 dark:bg-rose-500/20 dark:text-rose-300"
+												title={`Overlaps ${overlapOthers.join(', ')}`}
+											>
+												<AlertTriangle class="h-2.5 w-2.5" />
+												<span>overlaps {overlapOthers.join(', ')}</span>
+											</span>
+										{/if}
+									</span>
+									{#if kmLabel}
+										<span
+											class="shrink-0 font-mono text-[11px] tabular-nums text-neutral-500 dark:text-neutral-400"
 										>
-											{#each grid.seams as seam}
-												<div class="flex items-center justify-between gap-2 text-[11px]">
-													<div class="min-w-0">
-														<div class="truncate font-medium text-neutral-900 dark:text-neutral-100">
-															{seam.label ?? seamElementKindLabel(seam.elementKind)}
-														</div>
-														<div class="truncate text-[10px] text-neutral-500 dark:text-neutral-400">
-															{seam.seedA} ↔ {seam.seedB} · {seamReasonLabel(seam.reason)}
-														</div>
-													</div>
-													<button
-														type="button"
-														onclick={() => handleJumpSeam(seam, side)}
-														class="inline-flex shrink-0 items-center gap-1 rounded border border-rose-500/40 bg-rose-500/10 px-1.5 py-0.5 text-[10px] font-medium text-rose-700 hover:bg-rose-500/20 dark:border-rose-400/35 dark:text-rose-300 dark:hover:bg-rose-400/20"
-													>
-														<Crosshair class="h-2.5 w-2.5" />
-														<span>Jump</span>
-													</button>
-												</div>
-											{/each}
-										</div>
+											{kmLabel}
+										</span>
 									{/if}
-								</div>
+								</button>
 							{/each}
 						{/if}
 					</div>
@@ -495,28 +436,6 @@ function handleWindowKeydown(e: KeyboardEvent) {
 			{/if}
 		</div>
 	</div>
-
-	{#if singleInfo && singleInfo.collidingSeeds.length > 1 && singleInfo.seams.length > 0 && onJumpToSeam}
-		<div
-			class="mt-1.5 flex flex-wrap items-center gap-1.5 rounded-lg border border-rose-500/30 bg-rose-500/8 px-2 py-1 text-[11px] dark:border-rose-400/25 dark:bg-rose-500/10"
-		>
-			<span class="inline-flex items-center gap-1 font-medium text-rose-700 dark:text-rose-300">
-				<AlertTriangle class="h-3 w-3 shrink-0" />
-				<span>Suspect seams:</span>
-			</span>
-			{#each singleInfo.seams.slice(0, 4) as seam}
-				<button
-					type="button"
-					onclick={() => handleJumpSeam(seam, side)}
-					title={`${seam.seedA} ↔ ${seam.seedB}: ${seamReasonLabel(seam.reason)}`}
-					class="inline-flex max-w-44 items-center gap-1 rounded border border-rose-500/35 bg-white/80 px-1.5 py-0.5 text-[10px] font-medium text-rose-700 transition-colors hover:bg-rose-500/15 dark:border-rose-400/30 dark:bg-neutral-950/70 dark:text-rose-300 dark:hover:bg-rose-400/20"
-				>
-					<Crosshair class="h-2.5 w-2.5 shrink-0" />
-					<span class="truncate">{seam.label ?? seamReasonLabel(seam.reason)}</span>
-				</button>
-			{/each}
-		</div>
-	{/if}
 {/snippet}
 
 <div bind:this={barRef} class="flex min-w-0 flex-col">
