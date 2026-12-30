@@ -176,8 +176,6 @@ export function seamReasonLabel(reason: string): string {
 	switch (reason) {
 		case 'coarse_substation_bridge':
 			return 'Coarse substation bridge (no internal wiring)';
-		case 'voltage_mismatch':
-			return 'Voltage mismatch at shared node';
 		case 'unsplit_substation_line':
 			return 'Unsplit line entering substation';
 		case 'synthetic_circuit':

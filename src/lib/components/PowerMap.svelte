@@ -10,21 +10,14 @@ import { mode } from 'mode-watcher';
 import { onMount, untrack } from 'svelte';
 import { slide } from 'svelte/transition';
 import {
-	type AnomalyKind,
-	anomalyToFeatureProps,
-	type CircuitAnomaly,
 	type CircuitBbox,
 	type CircuitEdge,
 	type CircuitSummary,
 	edgeToCircuitProps,
 	extractSolvedCircuitId,
-	isQaWarningProps,
 	isSolvedCircuitProps,
-	parseCircuitAnomalies,
 	parseCircuitEdges,
 	parseCircuitSummaries,
-	parseQaPoint,
-	parseQaWayIds,
 	summaryToCircuitProps,
 	unionCircuitBboxes
 } from '#lib/circuits.js';
@@ -204,18 +197,9 @@ const highlightedCircuitIds = $derived(
 		: activeCircuitIds
 );
 
-const highlightedWayIds = $derived.by(() => {
-	if (selectedFeatures.length !== 1) return [];
-	const p = selectedFeatures[0].props;
-	return isQaWarningProps(p) ? parseQaWayIds(p) : [];
-});
-
 const canZoomSelectedBbox = $derived(
 	selectedFeatures.some(
-		(f) =>
-			isSolvedCircuitProps(f.props) ||
-			isQaWarningProps(f.props) ||
-			f.props.kind === 'grid_seam'
+		(f) => isSolvedCircuitProps(f.props) || f.props.kind === 'grid_seam'
 	)
 );
 
@@ -223,8 +207,6 @@ const focusedGraphOverlayState = $derived.by<GraphOverlayState>(() => {
 	const empty: GraphOverlayState = {
 		active: false,
 		edges: [],
-		anomalies: [],
-		activeQaNodeId: null,
 		hoveredCircuitId: null,
 		hoveredJunctionEdgeId: null,
 		isDarkBg
@@ -235,8 +217,6 @@ const focusedGraphOverlayState = $derived.by<GraphOverlayState>(() => {
 		return {
 			active: true,
 			edges: parseCircuitEdges(p.circuit_edges),
-			anomalies: parseCircuitAnomalies(p.circuit_anomalies),
-			activeQaNodeId: null,
 			hoveredCircuitId,
 			hoveredJunctionEdgeId: hoveredJunctionEdge?.id ?? null,
 			isDarkBg
@@ -246,29 +226,8 @@ const focusedGraphOverlayState = $derived.by<GraphOverlayState>(() => {
 		return {
 			active: true,
 			edges: [hoveredJunctionEdge],
-			anomalies: [],
-			activeQaNodeId: null,
 			hoveredCircuitId,
 			hoveredJunctionEdgeId: hoveredJunctionEdge.id,
-			isDarkBg
-		};
-	}
-	if (isQaWarningProps(p)) {
-		const nid = Number(p.qa_node_id);
-		const pt = parseQaPoint(p);
-		const ways = parseQaWayIds(p);
-		const k = (typeof p.qa_kind === 'string' ? p.qa_kind : 'voltage_mismatch') as AnomalyKind;
-		const anomalies: CircuitAnomaly[] =
-			Number.isFinite(nid) && nid > 0 && pt
-				? [{ nid, k, pt, ...(ways.length > 0 ? { w: ways } : {}) }]
-				: [];
-		return {
-			active: anomalies.length > 0,
-			edges: [],
-			anomalies,
-			activeQaNodeId: Number.isFinite(nid) && nid > 0 ? nid : null,
-			hoveredCircuitId: null,
-			hoveredJunctionEdgeId: null,
 			isDarkBg
 		};
 	}
@@ -686,27 +645,10 @@ function handleFocusConnection(edge: CircuitEdge) {
 	}
 }
 
-function handleOpenQaWarning(
-	anom: CircuitAnomaly,
-	parentLabel?: string,
-	parentCircuitId?: number
-) {
-	hoveredCircuitId = null;
-	hoveredJunctionEdge = null;
-	if (selectedFeatures.length > 0) {
-		circuitReturnStack = [...circuitReturnStack, selectedFeatures];
-	}
-	const lngLat: [number, number] = anom.pt ?? selectedFeatures[0]?.lngLat ?? [0, 0];
-	selectedFeatures = [
-		{
-			props: anomalyToFeatureProps(anom, parentLabel, parentCircuitId),
-			lngLat
-		}
-	];
+function handleZoomToPoint(pt: [number, number]) {
 	const map = mainPane.map;
-	if (map && anom.pt) {
-		map.flyTo({ center: anom.pt, zoom: Math.max(map.getZoom(), 16.5), duration: 500 });
-	}
+	if (!map) return;
+	map.flyTo({ center: pt, zoom: Math.max(map.getZoom(), 17), duration: 500 });
 }
 
 function handleJumpToSeam(seam: GridSeamSummary) {
@@ -1107,15 +1049,6 @@ onMount(() => {
 			const edge = focusedGraphOverlayState.edges.find((e) => e.id === edgeId);
 			if (edge) handleFocusConnection(edge);
 		},
-		onSelectAnomaly: (nodeId) => {
-			const anom = focusedGraphOverlayState.anomalies.find((a) => a.nid === nodeId);
-			if (!anom) return;
-			const cur = selectedFeatures[0]?.props;
-			const parentLabel =
-				typeof cur?.name === 'string' && cur.name.trim() ? cur.name.trim() : undefined;
-			const parentCid = cur ? (extractSolvedCircuitId(cur) ?? undefined) : undefined;
-			handleOpenQaWarning(anom, parentLabel, parentCid);
-		},
 		onHoverCircuitId: (cid) => {
 			hoveredCircuitId = cid;
 		}
@@ -1280,7 +1213,6 @@ $effect(() => {
 		const isComputedOnlyFeature = (f: InspectedFeature) =>
 			f.props.is_synthetic === true ||
 			f.props.kind === 'substation_bus' ||
-			f.props.kind === 'qa_warning' ||
 			f.props.kind === 'grid_seam';
 		if (selectedFeatures.some(isComputedOnlyFeature)) {
 			const safeReturn = circuitReturnStack.find((stackEntry) =>
@@ -1298,17 +1230,15 @@ $effect(() => {
 	}
 });
 
-// Sync grid, circuit, and QA incident way highlight paint across lines, substations, plants, and equipment
+// Sync grid and circuit highlight paint across lines, substations, plants, and equipment
 $effect(() => {
 	const cids = mainIsLive ? highlightedCircuitIds : [];
-	const wids = mainIsLive ? highlightedWayIds : [];
-	mainPane.syncGridHighlight(mainGridFilter, isDarkBg, cids, wids);
+	mainPane.syncGridHighlight(mainGridFilter, isDarkBg, cids);
 });
 
 $effect(() => {
 	const cids = compareIsLive ? highlightedCircuitIds : [];
-	const wids = compareIsLive ? highlightedWayIds : [];
-	comparePane.syncGridHighlight(compareGridFilter, isDarkBg, cids, wids);
+	comparePane.syncGridHighlight(compareGridFilter, isDarkBg, cids);
 });
 
 // Steady crisp hover highlight on the hovered section or circuit/link
@@ -1548,11 +1478,11 @@ function toggleLayer(key: keyof LayerVisibility) {
 				onHoverJunctionEdge={inspectedPaneIsLive
 					? (edge) => (hoveredJunctionEdge = edge)
 					: undefined}
-				onOpenQaWarning={inspectedPaneIsLive ? handleOpenQaWarning : undefined}
 				onHoverCircuitId={inspectedPaneIsLive ? (cid) => (hoveredCircuitId = cid) : undefined}
 				onJumpToSeam={inspectedPaneIsLive ? handleJumpToSeam : undefined}
 				onBack={circuitReturnStack.length > 0 ? handleBackFromCircuit : undefined}
 				onZoomToBbox={canZoomSelectedBbox ? handleZoomToBbox : undefined}
+				onZoomToPoint={inspectedPaneIsLive ? handleZoomToPoint : undefined}
 				onFocusFeature={(feature) => (selectedFeatures = [feature])}
 			/>
 		</div>

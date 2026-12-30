@@ -32,18 +32,14 @@ export type NonBridgingReason =
 export type CircuitLinkKind =
 	| 'shared_node'
 	| 'substation_endpoint'
-	| 'voltage_mismatch'
 	| 'dc_converter'
 	| 'async_tie'
 	| 'open_tie'
 	| 'frequency_barrier'
 	| 'tie';
 
-export type AnomalyKind = 'voltage_mismatch' | 'operator_mismatch' | 'unsplit_substation_line';
-
-export interface CircuitAnomaly {
+export interface CircuitBoundarySplit {
 	nid: number;
-	k: AnomalyKind;
 	pt?: [number, number];
 	w?: number[];
 }
@@ -80,8 +76,7 @@ export interface CircuitSummary {
 	nb?: boolean;
 	nbr?: NonBridgingReason;
 	nbnid?: number;
-	anom?: number;
-	anoms?: CircuitAnomaly[];
+	splits?: CircuitBoundarySplit[];
 	ec?: number;
 	edges?: CircuitEdge[];
 	name?: string;
@@ -141,7 +136,6 @@ const NON_BRIDGING_REASONS = new Set<string>([
 const CIRCUIT_LINK_KINDS = new Set<string>([
 	'shared_node',
 	'substation_endpoint',
-	'voltage_mismatch',
 	'dc_converter',
 	'async_tie',
 	'open_tie',
@@ -179,12 +173,6 @@ export function parseSubstationSolver(raw: unknown): SubstationSolverInfo | null
 	return info;
 }
 
-const ANOMALY_KINDS = new Set<string>([
-	'voltage_mismatch',
-	'operator_mismatch',
-	'unsplit_substation_line'
-]);
-
 function isCoordPair(raw: unknown): raw is [number, number] {
 	return (
 		Array.isArray(raw) &&
@@ -205,7 +193,11 @@ function parseCoordPairList(raw: unknown): [number, number][] {
 	return out;
 }
 
-export function parseCircuitAnomalies(raw: unknown): CircuitAnomaly[] {
+/**
+ * Parse substation-boundary way-split provenance records (`k === 'unsplit_substation_line'`)
+ * from the tile `anoms` / `circuit_splits` JSON payload.
+ */
+export function parseCircuitBoundarySplits(raw: unknown): CircuitBoundarySplit[] {
 	if (!raw) return [];
 	let parsed: unknown = raw;
 	if (typeof raw === 'string') {
@@ -216,129 +208,22 @@ export function parseCircuitAnomalies(raw: unknown): CircuitAnomaly[] {
 		}
 	}
 	if (!Array.isArray(parsed)) return [];
-	const out: CircuitAnomaly[] = [];
+	const out: CircuitBoundarySplit[] = [];
 	for (const item of parsed) {
 		if (!item || typeof item !== 'object') continue;
 		const rec = item as Record<string, unknown>;
 		const nid = Number(rec.nid);
 		if (!Number.isFinite(nid) || nid <= 0) continue;
-		if (typeof rec.k !== 'string' || !ANOMALY_KINDS.has(rec.k)) continue;
-		const k = rec.k as AnomalyKind;
-		const anom: CircuitAnomaly = { nid, k };
-		if (isCoordPair(rec.pt)) anom.pt = [rec.pt[0], rec.pt[1]];
+		if (rec.k !== undefined && rec.k !== 'unsplit_substation_line') continue;
+		const split: CircuitBoundarySplit = { nid };
+		if (isCoordPair(rec.pt)) split.pt = [rec.pt[0], rec.pt[1]];
 		if (Array.isArray(rec.w)) {
 			const ways = rec.w.map((v) => Number(v)).filter((n) => Number.isFinite(n) && n > 0);
-			if (ways.length > 0) anom.w = ways;
+			if (ways.length > 0) split.w = ways;
 		}
-		out.push(anom);
+		out.push(split);
 	}
 	return out;
-}
-
-export interface QaAnomalyInfo {
-	title: string;
-	summary: string;
-	fixHint: string;
-}
-
-export function qaAnomalyInfo(k: AnomalyKind): QaAnomalyInfo {
-	switch (k) {
-		case 'unsplit_substation_line':
-			return {
-				title: 'Unsplit substation line',
-				summary:
-					'An external line enters this substation and continues across internal switches or branches without being split at the substation boundary. The solver split it here so internal wiring stays separate from outgoing paths.',
-				fixHint:
-					'Split the way at this node in OSM and tag the internal segment line=busbar or line=bay.'
-			};
-		case 'voltage_mismatch':
-			return {
-				title: 'Voltage mismatch',
-				summary:
-					'Lines with disjoint voltage tags meet directly at this node outside a substation without a mapped transformer.',
-				fixHint:
-					'Check the voltage tags on the meeting ways, or map the transformer/substation where voltage changes.'
-			};
-		case 'operator_mismatch':
-			return {
-				title: 'Operator mismatch',
-				summary:
-					'Lines with different operator tags meet directly at this node without a mapped substation boundary.',
-				fixHint:
-					'Verify the operator tags on both ways, or map the boundary substation if one exists.'
-			};
-	}
-}
-
-export function isQaWarningProps(p: Record<string, unknown>): boolean {
-	return p.kind === 'qa_warning';
-}
-
-export function anomalyToFeatureProps(
-	anom: CircuitAnomaly,
-	parentLabel?: string,
-	parentCircuitId?: number
-): Record<string, unknown> {
-	const props: Record<string, unknown> = {
-		kind: 'qa_warning',
-		qa_kind: anom.k,
-		qa_node_id: anom.nid,
-		osm_type: 'N',
-		osm_id: anom.nid
-	};
-	if (anom.pt) {
-		props.qa_pt = JSON.stringify(anom.pt);
-		const [lon, lat] = anom.pt;
-		props.bbox = JSON.stringify([lon - 0.0015, lat - 0.0015, lon + 0.0015, lat + 0.0015]);
-	}
-	if (anom.w && anom.w.length > 0) {
-		props.qa_ways = JSON.stringify(anom.w);
-	}
-	if (parentLabel) props.qa_parent_label = parentLabel;
-	if (parentCircuitId !== undefined) props.qa_parent_circuit_id = parentCircuitId;
-	return props;
-}
-
-export function parseQaWayIds(p: Record<string, unknown>): number[] {
-	if (!isQaWarningProps(p)) return [];
-	const raw = p.qa_ways;
-	if (!raw) return [];
-	let parsed: unknown = raw;
-	if (typeof raw === 'string') {
-		try {
-			parsed = JSON.parse(raw);
-		} catch {
-			return [];
-		}
-	}
-	if (!Array.isArray(parsed)) return [];
-	return parsed.map((v) => Number(v)).filter((n) => Number.isFinite(n) && n > 0);
-}
-
-export function parseQaPoint(p: Record<string, unknown>): [number, number] | null {
-	if (!isQaWarningProps(p)) return null;
-	const raw = p.qa_pt;
-	if (!raw) return null;
-	let parsed: unknown = raw;
-	if (typeof raw === 'string') {
-		try {
-			parsed = JSON.parse(raw);
-		} catch {
-			return null;
-		}
-	}
-	return isCoordPair(parsed) ? [parsed[0], parsed[1]] : null;
-}
-
-export function anomalyKindLabel(k: AnomalyKind): string {
-	switch (k) {
-		case 'voltage_mismatch':
-			return 'Voltage mismatch';
-		case 'operator_mismatch':
-			return 'Operator mismatch';
-		case 'unsplit_substation_line':
-			return 'Unsplit substation line';
-	}
 }
 
 export function parseCircuitEdges(raw: unknown): CircuitEdge[] {
@@ -401,8 +286,6 @@ export function edgeLinkKindLabel(lk: CircuitLinkKind, isIntertie = false): stri
 	switch (lk) {
 		case 'substation_endpoint':
 			return 'Substation';
-		case 'voltage_mismatch':
-			return 'Voltage mismatch';
 		case 'dc_converter':
 			return isIntertie ? 'Intertie · Converter' : 'Converter';
 		case 'async_tie':
@@ -426,10 +309,6 @@ export function isBoundaryEdge(lk: CircuitLinkKind): boolean {
 		lk === 'frequency_barrier' ||
 		lk === 'tie'
 	);
-}
-
-export function isSuspiciousEdge(lk: CircuitLinkKind): boolean {
-	return lk === 'voltage_mismatch';
 }
 
 export function edgeDisplayLabel(edge: CircuitEdge, excludeSubstation?: string): string {
@@ -881,11 +760,8 @@ export function parseCircuitSummaries(props: Record<string, unknown>): CircuitSu
 		if (typeof rawNbnid === 'number' && Number.isFinite(rawNbnid) && rawNbnid > 0) {
 			summary.nbnid = rawNbnid;
 		}
-		if (typeof rec.anom === 'number' && Number.isFinite(rec.anom) && rec.anom > 0) {
-			summary.anom = rec.anom;
-		}
-		const anoms = parseCircuitAnomalies(rec.anoms);
-		if (anoms.length > 0) summary.anoms = anoms;
+		const splits = parseCircuitBoundarySplits(rec.anoms);
+		if (splits.length > 0) summary.splits = splits;
 		if (typeof rec.ec === 'number' && Number.isFinite(rec.ec) && rec.ec > 0) {
 			summary.ec = rec.ec;
 		}
@@ -983,8 +859,8 @@ export function sortLineCircuits(circuits: readonly CircuitSummary[]): CircuitSu
  */
 export function sortCircuitEdges(edges: readonly CircuitEdge[]): CircuitEdge[] {
 	return [...edges].sort((a, b) => {
-		const aPriority = isSuspiciousEdge(a.lk) || a.it ? 0 : 1;
-		const bPriority = isSuspiciousEdge(b.lk) || b.it ? 0 : 1;
+		const aPriority = a.it ? 0 : 1;
+		const bPriority = b.it ? 0 : 1;
 		if (aPriority !== bPriority) return aPriority - bPriority;
 		const mvDiff = (b.mv ?? -1) - (a.mv ?? -1);
 		if (mvDiff !== 0) return mvDiff;
@@ -1115,8 +991,7 @@ export function summaryToCircuitProps(
 	if (c.bc !== undefined) props.bus_count = c.bc;
 	if (c.nbr) props.non_bridging_reason = c.nbr;
 	if (c.nbnid !== undefined) props.non_bridging_via_node_id = c.nbnid;
-	if (c.anom !== undefined) props.anomaly_count = c.anom;
-	if (c.anoms && c.anoms.length > 0) props.circuit_anomalies = JSON.stringify(c.anoms);
+	if (c.splits && c.splits.length > 0) props.circuit_splits = JSON.stringify(c.splits);
 	if (c.ec !== undefined) props.circuit_edge_count = c.ec;
 	if (c.edges && c.edges.length > 0) props.circuit_edges = JSON.stringify(c.edges);
 	if (c.name) props.name = c.name;

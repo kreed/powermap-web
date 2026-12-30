@@ -178,15 +178,13 @@ import {
 	ExternalLink,
 	Filter,
 	GitCommitHorizontal,
+	Info,
 	Maximize2,
 	X
 } from '@lucide/svelte';
 import { mode } from 'mode-watcher';
 import type { Snippet } from 'svelte';
 import {
-	type AnomalyKind,
-	anomalyKindLabel,
-	type CircuitAnomaly,
 	type CircuitBbox,
 	type CircuitEdge,
 	type CircuitSummary,
@@ -194,25 +192,20 @@ import {
 	circuitSubtext,
 	edgeDisplayLabel,
 	edgeLinkKindLabel,
-	extractSolvedCircuitId,
 	formatCircuitKm,
 	formatCircuitLengthFull,
 	formatCircuitSubstations,
 	groupCircuitsByBusSection,
 	isBoundaryEdge,
-	isQaWarningProps,
 	isSolvedCircuitProps,
 	isSubstationBus,
-	isSuspiciousEdge,
 	nonBridgingReasonLabel,
-	parseCircuitAnomalies,
 	parseCircuitBbox,
+	parseCircuitBoundarySplits,
 	parseCircuitEdges,
 	parseCircuitSubstations,
 	parseCircuitSummaries,
-	parseQaWayIds,
 	parseSubstationSolver,
-	qaAnomalyInfo,
 	sortCircuitEdges,
 	sortLineCircuits,
 	substationNoBusReason,
@@ -257,15 +250,11 @@ interface Props {
 	onLocateConnection?: (edge: CircuitEdge) => void;
 	onFocusConnection?: (edge: CircuitEdge) => void;
 	onHoverJunctionEdge?: (edge: CircuitEdge | null) => void;
-	onOpenQaWarning?: (
-		anom: CircuitAnomaly,
-		parentLabel?: string,
-		parentCircuitId?: number
-	) => void;
 	onHoverCircuitId?: (circuitId: number | null) => void;
 	onJumpToSeam?: (seam: GridSeamSummary) => void;
 	onBack?: () => void;
 	onZoomToBbox?: (bbox: CircuitBbox) => void;
+	onZoomToPoint?: (pt: [number, number]) => void;
 	onFocusFeature?: (feature: InspectedFeature) => void;
 }
 
@@ -280,11 +269,11 @@ let {
 	onLocateConnection,
 	onFocusConnection,
 	onHoverJunctionEdge,
-	onOpenQaWarning,
 	onHoverCircuitId,
 	onJumpToSeam,
 	onBack,
 	onZoomToBbox,
+	onZoomToPoint,
 	onFocusFeature
 }: Props = $props();
 
@@ -361,10 +350,6 @@ function prettyCompensator(raw: unknown): string {
 }
 
 function featureTitle(p: Record<string, unknown>): string {
-	if (isQaWarningProps(p)) {
-		const k = (typeof p.qa_kind === 'string' ? p.qa_kind : 'voltage_mismatch') as AnomalyKind;
-		return qaAnomalyInfo(k).title;
-	}
 	if (isSeamProps(p)) {
 		if (p.label) return String(p.label);
 		return 'Grid overlap seam';
@@ -488,10 +473,6 @@ function featureRows(p: Record<string, unknown>): FeatureRow[] {
 		return list;
 	}
 
-	if (isQaWarningProps(p)) {
-		return [];
-	}
-
 	const list: FeatureRow[] = [];
 	if (p.kind && p.kind !== 'substation_bus') {
 		const typeValue =
@@ -604,18 +585,6 @@ function featureRows(p: Record<string, unknown>): FeatureRow[] {
 	}
 	if (p.construction === true) list.push({ label: 'Status', value: 'Under construction' });
 	if (p.disused === true) list.push({ label: 'Status', value: 'Disused' });
-	const parsedAnoms = showComputed ? parseCircuitAnomalies(p.circuit_anomalies) : [];
-	if (
-		showComputed &&
-		parsedAnoms.length === 0 &&
-		typeof p.anomaly_count === 'number' &&
-		p.anomaly_count > 0
-	) {
-		list.push({
-			label: 'Anomalies',
-			value: `${p.anomaly_count} internal junction ${p.anomaly_count === 1 ? 'warning' : 'warnings'}`
-		});
-	}
 	return list;
 }
 
@@ -637,26 +606,6 @@ function dataViewerLinks(dv: ParsedDataViewerFeature): FeatureLink[] {
 
 function featureLinks(p: Record<string, unknown>, lngLat: [number, number]): FeatureLink[] {
 	const links: FeatureLink[] = [];
-	if (isQaWarningProps(p)) {
-		const nid = Number(p.qa_node_id);
-		if (Number.isFinite(nid) && nid > 0) {
-			links.push({
-				label: `OSM #${nid}`,
-				href: `https://www.openstreetmap.org/node/${nid}`,
-				primary: true
-			});
-			links.push({
-				label: 'Edit in iD',
-				href: `https://www.openstreetmap.org/edit?editor=id&node=${nid}`
-			});
-			const bbox = parseCircuitBbox(p.bbox) ?? [lngLat[0], lngLat[1], lngLat[0], lngLat[1]];
-			links.push({
-				label: 'Open in JOSM',
-				href: josmRemoteUrl(bbox, 'N', nid)
-			});
-		}
-		return links;
-	}
 	if (isSeamProps(p)) {
 		const osmId = Number(p.osm_id);
 		const cid = Number(p.circuit_id);
@@ -861,7 +810,6 @@ function featureLinks(p: Record<string, unknown>, lngLat: [number, number]): Fea
 )}
 	{const label = $derived(edgeDisplayLabel(edge, excludeSubstation))}
 	{const nameColor = $derived(voltageTextColor(edge.mv, false, isDarkUi))}
-	{const suspicious = $derived(isSuspiciousEdge(edge.lk))}
 	{const canLocate = $derived(
 		Boolean(onLocateConnection && ((edge.pts && edge.pts.length > 0) || edge.bbox))
 	)}
@@ -904,13 +852,7 @@ function featureLinks(p: Record<string, unknown>, lngLat: [number, number]): Fea
 		{/each}
 		{#if notableKindText}
 			{#if parts.length > 0}<span aria-hidden="true">·</span>{/if}
-			<span
-				class={suspicious
-					? 'font-medium text-rose-600 dark:text-rose-400'
-					: edge.it
-						? 'font-medium text-indigo-600 dark:text-indigo-400'
-						: ''}
-			>
+			<span class={edge.it ? 'font-medium text-indigo-600 dark:text-indigo-400' : ''}>
 				{notableKindText}
 			</span>
 		{/if}
@@ -994,7 +936,6 @@ function featureLinks(p: Record<string, unknown>, lngLat: [number, number]): Fea
 			{const p = $derived(feature.props)}
 			{const dv = $derived(parseDataViewerFeature(p))}
 			{const seam = $derived(!dv && isSeamProps(p))}
-			{const qaWarning = $derived(!dv && isQaWarningProps(p))}
 			{const solvedCircuit = $derived(!dv && isSolvedCircuitProps(p))}
 			{const title = $derived(dv ? dv.title : featureTitle(p))}
 			{const rows = $derived<FeatureRow[]>(dv ? dv.rows : featureRows(p))}
@@ -1018,16 +959,16 @@ function featureLinks(p: Record<string, unknown>, lngLat: [number, number]): Fea
 			{const barrierEdges = $derived(
 				sortCircuitEdges(circuitEdges.filter((e) => isBoundaryEdge(e.lk)))
 			)}
-			{const circuitAnomalies = $derived(
-				showComputed && solvedCircuit ? parseCircuitAnomalies(p.circuit_anomalies) : []
+			{const boundarySplits = $derived(
+				showComputed && solvedCircuit ? parseCircuitBoundarySplits(p.circuit_splits) : []
 			)}
 			{const totalEdgeCount = $derived(
 				typeof p.circuit_edge_count === 'number' && p.circuit_edge_count > circuitEdges.length
 					? p.circuit_edge_count
 					: circuitEdges.length
 			)}
-			{const isSubstationFeature = $derived(!dv && !seam && !qaWarning && p.kind === 'substation')}
-			{const allCircuitSummaries = $derived(dv || seam || qaWarning ? [] : parseCircuitSummaries(p))}
+			{const isSubstationFeature = $derived(!dv && !seam && p.kind === 'substation')}
+			{const allCircuitSummaries = $derived(dv || seam ? [] : parseCircuitSummaries(p))}
 			{const busSummaries = $derived(showComputed ? allCircuitSummaries.filter(isSubstationBus) : [])}
 			{const mappedLineCircuits = $derived(
 				sortLineCircuits(allCircuitSummaries.filter((c) => c.k === 'mapped_circuit'))
@@ -1051,9 +992,7 @@ function featureLinks(p: Record<string, unknown>, lngLat: [number, number]): Fea
 					? groupCircuitsByBusSection(busSummaries, allLineCircuits)
 					: null
 			)}
-			{const featureBbox = $derived(
-				solvedCircuit || seam || qaWarning ? parseCircuitBbox(p.bbox) : null
-			)}
+			{const featureBbox = $derived(solvedCircuit || seam ? parseCircuitBbox(p.bbox) : null)}
 			{const circuitTitleColor = $derived(
 				solvedCircuit
 					? voltageTextColor(
@@ -1088,15 +1027,6 @@ function featureLinks(p: Record<string, unknown>, lngLat: [number, number]): Fea
 			)}
 			{const busExcludeSubstation = $derived(busParentSubName ?? undefined)}
 			{const currentGridId = $derived(gridIds[0] ?? null)}
-			{const qaInfo = $derived(
-				qaWarning
-					? qaAnomalyInfo(
-							(typeof p.qa_kind === 'string' ? p.qa_kind : 'voltage_mismatch') as AnomalyKind
-						)
-					: null
-			)}
-			{const qaNodeId = $derived(qaWarning ? Number(p.qa_node_id) : 0)}
-			{const qaWayIds = $derived(qaWarning ? parseQaWayIds(p) : [])}
 
 			<section class="p-3.5">
 				<div class="mb-2 flex items-start justify-between gap-2">
@@ -1117,13 +1047,6 @@ function featureLinks(p: Record<string, unknown>, lngLat: [number, number]): Fea
 							>
 								{dv.datasetName}
 							</span>
-						{:else if qaWarning}
-							<span
-								class="mb-1 inline-flex items-center gap-1 rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-medium text-amber-800 dark:bg-amber-400/15 dark:text-amber-300"
-							>
-								<AlertTriangle class="h-2.5 w-2.5 shrink-0" />
-								<span>Issue</span>
-							</span>
 						{/if}
 						<h3
 							class="text-sm font-semibold text-neutral-950 dark:text-white"
@@ -1133,10 +1056,6 @@ function featureLinks(p: Record<string, unknown>, lngLat: [number, number]): Fea
 						</h3>
 						{#if dv?.subtitle}
 							<p class="text-[11px] text-amber-600 dark:text-amber-400">{dv.subtitle}</p>
-						{:else if qaWarning}
-							<p class="text-[11px] text-neutral-500 dark:text-neutral-400">
-								Node #{qaNodeId}{p.qa_parent_label ? ` · ${p.qa_parent_label}` : ''}
-							</p>
 						{:else if seam && p.seed_a && p.seed_b}
 							<p class="inline-flex items-center gap-1 text-[11px] font-medium text-rose-600 dark:text-rose-400">
 								<AlertTriangle class="h-3 w-3 shrink-0" />
@@ -1195,55 +1114,8 @@ function featureLinks(p: Record<string, unknown>, lngLat: [number, number]): Fea
 								: 'inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-amber-500/40 bg-amber-500/10 px-2.5 py-1.5 text-[11px] font-medium text-amber-800 transition-colors hover:bg-amber-500/20 dark:border-amber-400/35 dark:bg-amber-400/10 dark:text-amber-300 dark:hover:bg-amber-400/20'}
 						>
 							<Maximize2 class="h-3 w-3" />
-							<span>{seam ? 'Zoom to seam' : qaWarning ? 'Zoom to node' : 'Zoom to fit'}</span>
+							<span>{seam ? 'Zoom to seam' : 'Zoom to fit'}</span>
 						</button>
-					</div>
-				{/if}
-
-				{#if qaWarning && qaInfo}
-					<div class="space-y-2.5 text-[11px]">
-						<p class="leading-relaxed text-neutral-700 dark:text-neutral-300">
-							{qaInfo.summary}
-						</p>
-						<div
-							class="rounded-lg border border-amber-500/35 bg-amber-500/8 p-2 dark:border-amber-400/30 dark:bg-amber-400/10"
-						>
-							<div class="font-medium text-amber-800 dark:text-amber-300">How to fix in OSM</div>
-							<p class="mt-0.5 leading-snug text-neutral-700 dark:text-neutral-300">
-								{qaInfo.fixHint}
-							</p>
-						</div>
-						<div class="border-t border-neutral-200/80 pt-2 dark:border-neutral-800/80">
-							<div
-								class="mb-1.5 text-[10px] font-medium uppercase tracking-wider text-neutral-500 dark:text-neutral-400"
-							>
-								Involved OSM elements
-							</div>
-							<div class="flex flex-wrap gap-1.5">
-								{#if qaNodeId > 0}
-									<a
-										href={`https://www.openstreetmap.org/node/${qaNodeId}`}
-										target="_blank"
-										rel="noopener noreferrer"
-										class="inline-flex items-center gap-1 rounded-md border border-neutral-200 bg-neutral-50 px-1.5 py-0.5 text-[10px] font-medium text-neutral-800 hover:border-amber-500/50 hover:text-amber-700 dark:border-neutral-800 dark:bg-neutral-900 dark:text-neutral-200 dark:hover:text-amber-300"
-									>
-										<span>Node #{qaNodeId}</span>
-										<ExternalLink class="h-2.5 w-2.5 shrink-0" />
-									</a>
-								{/if}
-								{#each qaWayIds as wid (wid)}
-									<a
-										href={`https://www.openstreetmap.org/way/${wid}`}
-										target="_blank"
-										rel="noopener noreferrer"
-										class="inline-flex items-center gap-1 rounded-md border border-neutral-200 bg-neutral-50 px-1.5 py-0.5 text-[10px] font-medium text-neutral-800 hover:border-amber-500/50 hover:text-amber-700 dark:border-neutral-800 dark:bg-neutral-900 dark:text-neutral-200 dark:hover:text-amber-300"
-									>
-										<span>Way #{wid}</span>
-										<ExternalLink class="h-2.5 w-2.5 shrink-0" />
-									</a>
-								{/each}
-							</div>
-						</div>
 					</div>
 				{/if}
 
@@ -1336,55 +1208,65 @@ function featureLinks(p: Record<string, unknown>, lngLat: [number, number]): Fea
 					</dl>
 				{/if}
 
-				{#if showComputed && solvedCircuit && circuitAnomalies.length > 0}
-					{const solvedCid = $derived(extractSolvedCircuitId(p) ?? undefined)}
+				{#if showComputed && solvedCircuit && boundarySplits.length > 0}
+					{const splitWayEntries = $derived.by(() => {
+						const byWay = new Map<number, [number, number] | undefined>();
+						for (const s of boundarySplits) {
+							for (const wid of s.w ?? []) {
+								if (!byWay.has(wid) || (!byWay.get(wid) && s.pt)) {
+									byWay.set(wid, s.pt);
+								}
+							}
+						}
+						return Array.from(byWay.entries());
+					})}
+					{const singleWay = $derived(splitWayEntries.length <= 1)}
 					<div
-						class="mt-2.5 rounded-lg border border-amber-500/35 bg-amber-500/8 p-2 text-[11px] dark:border-amber-400/30 dark:bg-amber-400/10"
+						class="mt-2.5 rounded-lg border border-neutral-200/90 bg-neutral-50/90 p-2 text-[11px] dark:border-neutral-800 dark:bg-neutral-900/70"
 					>
-						<div class="flex items-center gap-1.5 font-medium text-amber-800 dark:text-amber-300">
-							<AlertTriangle class="h-3.5 w-3.5 shrink-0" />
+						<div class="flex items-center gap-1.5 font-medium text-neutral-700 dark:text-neutral-200">
+							<Info class="h-3.5 w-3.5 shrink-0 text-neutral-500 dark:text-neutral-400" />
 							<span>
-								{circuitAnomalies.length === 1
-									? '1 issue'
-									: `${circuitAnomalies.length} issues`}
+								{splitWayEntries.length > 1
+									? `${splitWayEntries.length} ways split at substation boundary`
+									: 'Way split at substation boundary'}
 							</span>
 						</div>
-						<ul class="mt-1 space-y-0.5">
-							{#each circuitAnomalies as anom (`${anom.nid}:${anom.k}`)}
-								<li>
-									{#if onOpenQaWarning}
-										<button
-											type="button"
-											onclick={() => onOpenQaWarning(anom, title, solvedCid)}
-											class="flex w-full items-center justify-between gap-2 rounded px-1 py-0.5 text-left text-[11px] transition-colors hover:bg-amber-500/15"
+						<p class="mt-1 leading-snug text-neutral-600 dark:text-neutral-400">
+							{singleWay
+								? 'This OSM way enters a detailed substation without being split at the boundary, so the solver split it to separate internal wiring from outgoing paths.'
+								: 'These OSM ways enter a detailed substation without being split at the boundary, so the solver split them to separate internal wiring from outgoing paths.'}
+						</p>
+						{#if splitWayEntries.length > 0}
+							<div class="mt-1.5 flex flex-wrap gap-1">
+								{#each splitWayEntries as [wid, pt] (wid)}
+									<span
+										class="inline-flex items-center rounded-md border border-neutral-200 bg-white text-[10px] font-medium text-neutral-700 dark:border-neutral-700/80 dark:bg-neutral-950 dark:text-neutral-300"
+									>
+										<a
+											href={`https://www.openstreetmap.org/way/${wid}`}
+											target="_blank"
+											rel="noopener noreferrer"
+											class="inline-flex items-center gap-0.5 px-1.5 py-0.5 hover:text-amber-700 dark:hover:text-amber-300"
 										>
-											<span class="min-w-0 truncate text-neutral-800 dark:text-neutral-200">
-												{anomalyKindLabel(anom.k)}
-											</span>
-											<span class="inline-flex shrink-0 items-center gap-0.5 text-[10px] font-medium text-amber-700 dark:text-amber-300">
-												<span>Inspect</span>
-												<ChevronRight class="h-2.5 w-2.5 shrink-0" />
-											</span>
-										</button>
-									{:else}
-										<div class="flex items-center justify-between gap-2 text-[11px]">
-											<span class="text-neutral-700 dark:text-neutral-300">
-												{anomalyKindLabel(anom.k)}
-											</span>
-											<a
-												href={`https://www.openstreetmap.org/node/${anom.nid}`}
-												target="_blank"
-												rel="noopener noreferrer"
-												class="inline-flex shrink-0 items-center gap-0.5 text-amber-700 hover:underline dark:text-amber-300"
+											<span>Way #{wid}</span>
+											<ExternalLink class="h-2.5 w-2.5 shrink-0" />
+										</a>
+										{#if pt && onZoomToPoint}
+											<button
+												type="button"
+												onclick={() => onZoomToPoint(pt)}
+												title="Zoom to split node"
+												aria-label={`Zoom to split node on way #${wid}`}
+												class="inline-flex items-center border-l border-neutral-200 px-1 py-0.5 text-neutral-400 hover:text-amber-600 dark:border-neutral-700/80 dark:text-neutral-500 dark:hover:text-amber-400"
 											>
-												<span>node #{anom.nid}</span>
-												<ExternalLink class="h-2.5 w-2.5 shrink-0" />
-											</a>
-										</div>
-									{/if}
-								</li>
-							{/each}
-						</ul>
+												<GitCommitHorizontal class="h-2.5 w-2.5" />
+											</button>
+										{/if}
+									</span>
+								{/each}
+							</div>
+						{/if}
 					</div>
 				{/if}
 
@@ -1551,7 +1433,6 @@ function featureLinks(p: Record<string, unknown>, lngLat: [number, number]): Fea
 											? 'Internal path'
 											: `Internal path ${idx + 1} of ${busSummaries.length}`
 									)}
-									{const qaCount = $derived(sec.bus.anoms?.length ?? 0)}
 									<li
 										onmouseenter={() => onHoverCircuitId?.(sec.bus.id)}
 										onmouseleave={() => {
@@ -1579,15 +1460,6 @@ function featureLinks(p: Record<string, unknown>, lngLat: [number, number]): Fea
 														>
 															{strategy.label}
 														</span>
-														{#if qaCount > 0}
-															<span
-																class="inline-flex items-center gap-0.5 rounded bg-amber-500/15 px-1 py-0.5 text-[10px] font-medium text-amber-800 dark:bg-amber-400/15 dark:text-amber-300"
-																title={`${qaCount} ${qaCount === 1 ? 'issue' : 'issues'} — click internal path to inspect`}
-															>
-																<AlertTriangle class="h-2.5 w-2.5 shrink-0" />
-																<span>{qaCount}</span>
-															</span>
-														{/if}
 													</div>
 													<div class="mt-0.5 flex flex-wrap items-center gap-x-1.5 text-[11px]">
 														{#if sec.bus.v}
