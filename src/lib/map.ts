@@ -19,10 +19,10 @@ let workerInitialized = false;
 export function ensureMapLibreWorker(): void {
 	if (typeof window === 'undefined' || workerInitialized) return;
 	maplibregl.setWorkerUrl(workerUrl);
-	// MapLibre defaults to 1 worker on non-Safari browsers, serializing tile re-bucketing on 1 core.
+	// 2 workers parallelize tile decoding & history re-bucketing without spawning heavy
+	// worker pools whose simultaneous postMessage bursts stall main-thread frame pacing.
 	const cores = navigator.hardwareConcurrency || 4;
-	const maxWorkers = window.innerWidth < 640 ? 3 : 6;
-	maplibregl.setWorkerCount(Math.min(Math.max(cores - 2, 2), maxWorkers));
+	maplibregl.setWorkerCount(cores >= 4 ? 2 : 1);
 	workerInitialized = true;
 }
 
