@@ -69,11 +69,192 @@ export function gridFiltersEqual(a: GridFilter, b: GridFilter): boolean {
 	);
 }
 
+export interface GridSeamSummary {
+	seedA: string;
+	seedB: string;
+	elementKind: string;
+	reason: string;
+	lat: number;
+	lon: number;
+	bbox: [number, number, number, number];
+	circuitId?: number;
+	osmType?: string;
+	osmId?: number;
+	label?: string;
+}
+
 export interface ViewportGrid {
 	id: string;
 	name: string | null;
 	approxKm: number | null;
 	featureCount: number;
+	collidingSeeds: string[];
+	seams: GridSeamSummary[];
+}
+
+export function parseCollidingSeeds(raw: unknown): string[] {
+	if (typeof raw === 'string' && raw.length > 0) {
+		return raw
+			.split(';')
+			.map((s) => s.trim())
+			.filter(Boolean);
+	}
+	if (Array.isArray(raw)) {
+		return raw
+			.filter((s): s is string => typeof s === 'string' && s.trim().length > 0)
+			.map((s) => s.trim());
+	}
+	return [];
+}
+
+function isBbox4(raw: unknown): raw is [number, number, number, number] {
+	return (
+		Array.isArray(raw) &&
+		raw.length === 4 &&
+		raw.every((n) => typeof n === 'number' && Number.isFinite(n))
+	);
+}
+
+export function parseGridSeams(raw: unknown): GridSeamSummary[] {
+	if (!raw) return [];
+	let parsed: unknown = raw;
+	if (typeof raw === 'string') {
+		try {
+			parsed = JSON.parse(raw);
+		} catch {
+			return [];
+		}
+	}
+	if (!Array.isArray(parsed)) return [];
+
+	const out: GridSeamSummary[] = [];
+	for (const item of parsed) {
+		if (!item || typeof item !== 'object') continue;
+		const rec = item as Record<string, unknown>;
+		const seedA = typeof rec.a === 'string' ? rec.a.trim() : '';
+		const seedB = typeof rec.b === 'string' ? rec.b.trim() : '';
+		const elementKind = typeof rec.k === 'string' ? rec.k.trim() : '';
+		const reason = typeof rec.r === 'string' ? rec.r.trim() : '';
+		const lat = typeof rec.lat === 'number' ? rec.lat : Number.NaN;
+		const lon = typeof rec.lon === 'number' ? rec.lon : Number.NaN;
+		if (
+			!seedA ||
+			!seedB ||
+			!elementKind ||
+			!reason ||
+			!Number.isFinite(lat) ||
+			!Number.isFinite(lon)
+		) {
+			continue;
+		}
+		const bbox: [number, number, number, number] = isBbox4(rec.bbox)
+			? rec.bbox
+			: [lon, lat, lon, lat];
+		const seam: GridSeamSummary = { seedA, seedB, elementKind, reason, lat, lon, bbox };
+		if (typeof rec.cid === 'number' && Number.isFinite(rec.cid) && rec.cid !== 0) {
+			seam.circuitId = rec.cid;
+		}
+		if (typeof rec.ot === 'string' && rec.ot.trim()) {
+			seam.osmType = rec.ot.trim();
+		}
+		if (typeof rec.oid === 'number' && Number.isFinite(rec.oid) && rec.oid > 0) {
+			seam.osmId = rec.oid;
+		}
+		if (typeof rec.l === 'string' && rec.l.trim()) {
+			seam.label = rec.l.trim();
+		}
+		out.push(seam);
+	}
+	return out;
+}
+
+export function seamKey(s: GridSeamSummary): string {
+	return `${s.seedA}|${s.seedB}|${s.elementKind}|${s.reason}|${s.circuitId ?? ''}|${s.osmType ?? ''}|${s.osmId ?? ''}|${s.lat.toFixed(4)},${s.lon.toFixed(4)}`;
+}
+
+export function seamReasonLabel(reason: string): string {
+	switch (reason) {
+		case 'coarse_substation_bridge':
+			return 'Coarse substation bridge (no internal wiring)';
+		case 'unmarked_crossing':
+			return 'Unmarked 4-way crossing (shared node)';
+		case 'voltage_mismatch':
+			return 'Voltage mismatch at shared node';
+		case 'unsplit_substation_line':
+			return 'Unsplit line entering substation';
+		case 'synthetic_circuit':
+			return 'Inferred link';
+		case 'mapped_circuit':
+			return 'Mapped circuit';
+		case 'fine_substation_bus':
+			return 'Inferred section link';
+		case 'substation_endpoint':
+			return 'Substation endpoint bridge';
+		case 'shared_node':
+			return 'Shared line node';
+		default:
+			return reason.replace(/_/g, ' ').replace(/^\w/, (c) => c.toUpperCase());
+	}
+}
+
+export function seamElementKindLabel(kind: string): string {
+	switch (kind) {
+		case 'bus_coarse':
+			return 'Inferred section (coarse)';
+		case 'bus_fine':
+			return 'Inferred section (detailed)';
+		case 'circuit':
+			return 'Circuit';
+		case 'node':
+			return 'Junction node';
+		case 'way':
+			return 'Power line way';
+		default:
+			return kind.replace(/_/g, ' ').replace(/^\w/, (c) => c.toUpperCase());
+	}
+}
+
+export function seamToFeatureProps(seam: GridSeamSummary): Record<string, unknown> {
+	const props: Record<string, unknown> = {
+		kind: 'grid_seam',
+		seed_a: seam.seedA,
+		seed_b: seam.seedB,
+		element_kind: seam.elementKind,
+		reason: seam.reason,
+		bbox: JSON.stringify(seam.bbox)
+	};
+	if (seam.circuitId !== undefined) props.circuit_id = seam.circuitId;
+	if (seam.osmType) props.osm_type = seam.osmType;
+	if (seam.osmId !== undefined) props.osm_id = seam.osmId;
+	if (seam.label) props.label = seam.label;
+	return props;
+}
+
+export function josmRemoteUrl(
+	bbox: readonly [number, number, number, number],
+	osmType?: string,
+	osmId?: number
+): string {
+	const minSpan = 0.004;
+	const midLon = (bbox[0] + bbox[2]) / 2;
+	const midLat = (bbox[1] + bbox[3]) / 2;
+	const halfW = Math.max((bbox[2] - bbox[0]) / 2 + 0.001, minSpan / 2);
+	const halfH = Math.max((bbox[3] - bbox[1]) / 2 + 0.001, minSpan / 2);
+	const params = new URLSearchParams({
+		left: (midLon - halfW).toFixed(6),
+		right: (midLon + halfW).toFixed(6),
+		bottom: (midLat - halfH).toFixed(6),
+		top: (midLat + halfH).toFixed(6)
+	});
+	if (osmId && osmId > 0) {
+		const prefix = osmType === 'N' ? 'node' : osmType === 'R' ? 'relation' : 'way';
+		params.set('select', `${prefix}${osmId}`);
+	}
+	return `http://127.0.0.1:8111/load_and_zoom?${params.toString()}`;
+}
+
+export function otherCollidingSeeds(gridId: string, collidingSeeds: readonly string[]): string[] {
+	return collidingSeeds.filter((s) => s !== gridId);
 }
 
 /**
@@ -100,6 +281,7 @@ export interface GridFeatureLike {
  */
 export function extractViewportGrids(features: Iterable<GridFeatureLike>): ViewportGrid[] {
 	const byId = new Map<string, ViewportGrid>();
+	const seamKeysByGrid = new Map<string, Set<string>>();
 
 	for (const feature of features) {
 		const props = feature.properties;
@@ -116,6 +298,8 @@ export function extractViewportGrids(features: Iterable<GridFeatureLike>): Viewp
 		const rawName = props.grid_name;
 		const primaryName =
 			typeof rawName === 'string' && rawName.trim().length > 0 ? rawName.trim() : null;
+		const primaryColliding = parseCollidingSeeds(props.grid_colliding_seeds);
+		const primarySeams = parseGridSeams(props.grid_seams);
 
 		const seenInFeature = new Set<string>();
 		for (const id of ids) {
@@ -124,18 +308,42 @@ export function extractViewportGrids(features: Iterable<GridFeatureLike>): Viewp
 
 			let entry = byId.get(id);
 			if (!entry) {
-				entry = { id, name: null, approxKm: null, featureCount: 0 };
+				entry = {
+					id,
+					name: null,
+					approxKm: null,
+					featureCount: 0,
+					collidingSeeds: [],
+					seams: []
+				};
 				byId.set(id, entry);
 			}
 			entry.featureCount += 1;
 
-			// grid_km and grid_name in MVT describe the feature's primary grid_id.
+			// grid_km, grid_name, grid_colliding_seeds, and grid_seams in MVT describe the primary grid_id.
 			if (id === primaryId) {
 				if (primaryKm !== null && (entry.approxKm === null || primaryKm > entry.approxKm)) {
 					entry.approxKm = primaryKm;
 				}
 				if (primaryName !== null && entry.name === null) {
 					entry.name = primaryName;
+				}
+				if (primaryColliding.length > entry.collidingSeeds.length) {
+					entry.collidingSeeds = primaryColliding;
+				}
+				if (primarySeams.length > 0) {
+					let seenKeys = seamKeysByGrid.get(id);
+					if (!seenKeys) {
+						seenKeys = new Set();
+						seamKeysByGrid.set(id, seenKeys);
+					}
+					for (const seam of primarySeams) {
+						const k = seamKey(seam);
+						if (!seenKeys.has(k)) {
+							seenKeys.add(k);
+							entry.seams.push(seam);
+						}
+					}
 				}
 			}
 		}
