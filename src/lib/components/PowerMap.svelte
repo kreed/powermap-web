@@ -1,7 +1,3 @@
-<script module lang="ts">
-export type MapTool = 'none' | 'history' | 'grid' | 'data';
-</script>
-
 <script lang="ts">
 import { Columns2, Database, Filter, History, Upload, X } from '@lucide/svelte';
 import * as maplibregl from 'maplibre-gl';
@@ -54,19 +50,13 @@ import MapAttribution from './MapAttribution.svelte';
 import MapControls from './MapControls.svelte';
 import SplitDivider, { type SplitBadge } from './SplitDivider.svelte';
 
-interface Props {
-	initialTool?: MapTool;
-}
-
-let { initialTool = 'none' }: Props = $props();
+type MapTool = 'none' | 'history' | 'grid' | 'data';
 
 const nowTs = Math.floor(Date.now() / 1000);
 const defaultSplitLeftTs = Math.floor(Date.UTC(2015, 0, 1) / 1000);
 
-let activeTool = $state<MapTool>(untrack(() => initialTool));
-let showConnectivity = $state(
-	untrack(() => initialTool === 'grid' || loadPersistedShowConnectivity())
-);
+let activeTool = $state<MapTool>('none');
+let showConnectivity = $state(loadPersistedShowConnectivity());
 let imagery = $state<ImageryMode>(resolveInitialBasemap());
 let splitView = $state(false);
 let splitPercent = $state(50);

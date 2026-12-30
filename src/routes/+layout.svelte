@@ -16,9 +16,9 @@ import { page } from '$app/state';
 let { children } = $props();
 
 const navItems = [
-	{ href: '/', label: 'Map', icon: MapIcon, isActive: (p: string) => p === '/' || p === '/history' },
-	{ href: '/edit', label: 'Edit', icon: Pencil, isActive: (p: string) => p === '/edit' },
-	{ href: '/about', label: 'About', icon: Info, isActive: (p: string) => p === '/about' }
+	{ href: '/', label: 'Map', icon: MapIcon },
+	{ href: '/edit', label: 'Edit', icon: Pencil },
+	{ href: '/about', label: 'About', icon: Info }
 ] as const;
 
 const themeOptions = [
@@ -87,9 +87,8 @@ function handleWindowKeydown(e: KeyboardEvent) {
 					{const Icon = $derived(item.icon)}
 					<a
 						href={item.href}
-						class="flex items-center gap-1.5 rounded-md px-2 py-1.5 transition-colors sm:px-2.5 sm:py-1 {item.isActive(
-							page.url.pathname
-						)
+						class="flex items-center gap-1.5 rounded-md px-2 py-1.5 transition-colors sm:px-2.5 sm:py-1 {page
+							.url.pathname === item.href
 							? 'bg-neutral-200 text-neutral-950 dark:bg-neutral-800 dark:text-white'
 							: 'text-neutral-600 hover:bg-neutral-100 hover:text-neutral-900 dark:text-neutral-400 dark:hover:bg-neutral-900 dark:hover:text-neutral-200'}"
 					>
