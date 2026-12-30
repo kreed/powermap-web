@@ -21,11 +21,21 @@ interface Props {
 	imagery: ImageryMode;
 	isDarkBg: boolean;
 	visibility: LayerVisibility;
+	showComputed: boolean;
 	onImageryChange: (mode: ImageryMode) => void;
 	onVisibilityChange: (key: keyof LayerVisibility) => void;
+	onShowComputedChange: (next: boolean) => void;
 }
 
-let { imagery, isDarkBg, visibility, onImageryChange, onVisibilityChange }: Props = $props();
+let {
+	imagery,
+	isDarkBg,
+	visibility,
+	showComputed,
+	onImageryChange,
+	onVisibilityChange,
+	onShowComputedChange
+}: Props = $props();
 
 let open = $state(false);
 let layersOpen = $state(false);
@@ -153,6 +163,20 @@ const legendGroups = $derived(
 								/>
 							</label>
 						{/each}
+						<div class="border-t border-neutral-200/80 pt-1 dark:border-neutral-800/80">
+							<label
+								class="flex cursor-pointer items-center justify-between rounded-md px-1.5 py-1 hover:bg-neutral-100 dark:hover:bg-neutral-900/70"
+								title="Synchronous grids & inferred electrical connectivity"
+							>
+								<span>Grid connectivity</span>
+								<input
+									type="checkbox"
+									checked={showComputed}
+									onchange={() => onShowComputedChange(!showComputed)}
+									class="h-3.5 w-3.5 rounded border-neutral-300 bg-white accent-amber-500 dark:border-neutral-700 dark:bg-neutral-900 dark:accent-amber-400"
+								/>
+							</label>
+						</div>
 					</div>
 				{/if}
 			</div>

@@ -9,7 +9,11 @@ export interface MapView {
 
 const STORAGE_KEY = 'ohmsm:view';
 const BASEMAP_STORAGE_KEY = 'ohmsm:basemap';
+const COMPUTED_STORAGE_KEY = 'ohmsm:computed';
+const SUBSTATION_TAB_STORAGE_KEY = 'ohmsm:sub-tab';
 const VALID_BASEMAPS: ReadonlySet<string> = new Set<ImageryMode>(['streets', 'imagery', 'off']);
+
+export type SubstationTab = 'circuits' | 'connectivity';
 
 /** Global fallback when URL hash, localStorage, and GeoIP are all unavailable. */
 export const FALLBACK_VIEW: MapView = {
@@ -215,6 +219,48 @@ export function savePersistedBasemap(mode: ImageryMode): void {
 	if (typeof window === 'undefined') return;
 	try {
 		window.localStorage.setItem(BASEMAP_STORAGE_KEY, mode);
+	} catch {
+		// Ignore storage quota or private-mode errors
+	}
+}
+
+/** Load the persisted "Grid connectivity" toggle state from localStorage (defaults to off). */
+export function loadPersistedShowComputed(): boolean {
+	if (typeof window === 'undefined') return false;
+	try {
+		const raw = window.localStorage.getItem(COMPUTED_STORAGE_KEY)?.trim().toLowerCase();
+		return raw === '1' || raw === 'true';
+	} catch {
+		return false;
+	}
+}
+
+/** Persist the "Grid connectivity" toggle state to localStorage. */
+export function savePersistedShowComputed(enabled: boolean): void {
+	if (typeof window === 'undefined') return;
+	try {
+		window.localStorage.setItem(COMPUTED_STORAGE_KEY, enabled ? '1' : '0');
+	} catch {
+		// Ignore storage quota or private-mode errors
+	}
+}
+
+/** Load the persisted substation popup tab ('circuits' | 'connectivity') from localStorage. */
+export function loadPersistedSubstationTab(): SubstationTab {
+	if (typeof window === 'undefined') return 'circuits';
+	try {
+		const raw = window.localStorage.getItem(SUBSTATION_TAB_STORAGE_KEY)?.trim().toLowerCase();
+		return raw === 'connectivity' ? 'connectivity' : 'circuits';
+	} catch {
+		return 'circuits';
+	}
+}
+
+/** Persist the selected substation popup tab to localStorage. */
+export function savePersistedSubstationTab(tab: SubstationTab): void {
+	if (typeof window === 'undefined') return;
+	try {
+		window.localStorage.setItem(SUBSTATION_TAB_STORAGE_KEY, tab);
 	} catch {
 		// Ignore storage quota or private-mode errors
 	}

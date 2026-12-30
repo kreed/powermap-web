@@ -43,6 +43,36 @@ body {
 	color: rgb(229 229 229);
 }
 
+.graph-overlay-tooltip {
+	pointer-events: none;
+}
+
+.graph-overlay-tooltip .maplibregl-popup-content {
+	padding: 3px 8px;
+	border-radius: 6px;
+	background: rgb(255 255 255 / 0.96);
+	color: rgb(23 23 23);
+	border: 1px solid rgb(229 229 229);
+	box-shadow: 0 4px 12px rgb(0 0 0 / 0.14);
+}
+
+.graph-overlay-tooltip .maplibregl-popup-tip {
+	border-top-color: rgb(255 255 255 / 0.96);
+	border-bottom-color: rgb(255 255 255 / 0.96);
+}
+
+.dark .graph-overlay-tooltip .maplibregl-popup-content {
+	background: rgb(10 10 10 / 0.94);
+	color: rgb(245 245 245);
+	border-color: rgb(38 38 38);
+	box-shadow: 0 4px 14px rgb(0 0 0 / 0.45);
+}
+
+.dark .graph-overlay-tooltip .maplibregl-popup-tip {
+	border-top-color: rgb(10 10 10 / 0.94);
+	border-bottom-color: rgb(10 10 10 / 0.94);
+}
+
 @media (max-width: 639px) {
 	.maplibregl-ctrl-scale {
 		display: none;

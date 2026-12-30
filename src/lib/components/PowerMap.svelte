@@ -10,9 +10,23 @@ import { mode } from 'mode-watcher';
 import { onMount, untrack } from 'svelte';
 import { slide } from 'svelte/transition';
 import {
+	type AnomalyKind,
+	anomalyToFeatureProps,
+	type CircuitAnomaly,
 	type CircuitBbox,
+	type CircuitEdge,
 	type CircuitSummary,
-	summaryToCircuitProps
+	edgeToCircuitProps,
+	extractSolvedCircuitId,
+	isQaWarningProps,
+	isSolvedCircuitProps,
+	parseCircuitAnomalies,
+	parseCircuitEdges,
+	parseCircuitSummaries,
+	parseQaPoint,
+	parseQaWayIds,
+	summaryToCircuitProps,
+	unionCircuitBboxes
 } from '#lib/circuits.js';
 import {
 	collectGlobalColorModes,
@@ -24,18 +38,28 @@ import {
 	unionDatasetBboxes
 } from '#lib/data-viewer.js';
 import {
+	attachGraphOverlayInteractions,
+	type GraphOverlayState,
+	setGraphJunctionPulsePhase,
+	syncGraphOverlay
+} from '#lib/graph-overlay.js';
+import {
 	collectViewportGrids,
 	EMPTY_GRID_FILTER,
 	type GridFilter,
+	type GridSeamSummary,
 	gridFiltersEqual,
 	hasGridFilter,
+	seamToFeatureProps,
 	toggleIncludedGrid,
 	type ViewportGrid
 } from '#lib/grids.js';
 import {
+	loadPersistedShowComputed,
 	resolveInitialBasemap,
 	resolveInitialView,
 	savePersistedBasemap,
+	savePersistedShowComputed,
 	writeMapHash
 } from '#lib/location.js';
 import {
@@ -63,8 +87,11 @@ import {
 	HISTORY_MIN_TS,
 	HISTORY_SOURCE_ID,
 	type LayerVisibility,
+	POWER_LINE_LAYERS,
+	setPowerCircuitHoverHighlight,
 	updatePowerGridHighlight,
-	updatePowerParallax
+	updatePowerParallax,
+	updatePowerSeamVisibility
 } from '#lib/style/power-layers.js';
 import DataViewerBar from './DataViewerBar.svelte';
 import FeaturePopup, {
@@ -86,12 +113,8 @@ let { initialTool = 'none' }: Props = $props();
 const nowTs = Math.floor(Date.now() / 1000);
 const defaultSplitLeftTs = Math.floor(Date.UTC(2015, 0, 1) / 1000);
 
-const BASE_TOOL_TABS = [
-	{ id: 'history' as const, label: 'History', icon: History },
-	{ id: 'grid' as const, label: 'Grid Filter', icon: Filter }
-];
-
 let activeTool = $state<MapTool>(untrack(() => initialTool));
+let showComputed = $state(untrack(() => initialTool === 'grid' || loadPersistedShowComputed()));
 let imagery = $state<ImageryMode>(resolveInitialBasemap());
 let splitView = $state(false);
 let splitPercent = $state(50);
@@ -115,18 +138,22 @@ let dragDepth = $state(0);
 let dataDropError = $state<string | null>(null);
 let nextFallbackColorIdx = 0;
 
-const toolTabs = $derived(
-	datasets.length > 0
-		? [
-				...BASE_TOOL_TABS,
-				{
-					id: 'data' as const,
-					label: datasets.length > 1 ? `Data (${datasets.length})` : 'Data',
-					icon: Database
-				}
-			]
-		: BASE_TOOL_TABS
-);
+const toolTabs = $derived.by(() => {
+	const tabs: Array<{ id: Exclude<MapTool, 'none'>; label: string; icon: typeof History }> = [
+		{ id: 'history', label: 'History', icon: History }
+	];
+	if (showComputed) {
+		tabs.push({ id: 'grid', label: 'Grid Filter', icon: Filter });
+	}
+	if (datasets.length > 0) {
+		tabs.push({
+			id: 'data',
+			label: datasets.length > 1 ? `Data (${datasets.length})` : 'Data',
+			icon: Database
+		});
+	}
+	return tabs;
+});
 
 const globalColorModes = $derived(collectGlobalColorModes(datasets));
 const globalDataFilters = $derived(collectGlobalFilters(datasets));
@@ -143,7 +170,7 @@ const dataOverlayLabel = $derived.by(() => {
 	return `${visible.length} datasets`;
 });
 
-let visibility = $state<LayerVisibility>({
+const visibility = $state<LayerVisibility>({
 	lines: true,
 	substations: true,
 	plants: true,
@@ -151,14 +178,91 @@ let visibility = $state<LayerVisibility>({
 });
 let selectedFeatures = $state<InspectedFeature[]>([]);
 let selectedPane = $state<'left' | 'right'>('left');
-let circuitReturnFeatures = $state<InspectedFeature[] | null>(null);
+let circuitReturnStack = $state<InspectedFeature[][]>([]);
+let hoveredCircuitId = $state<number | null>(null);
+let hoveredJunctionEdgeId = $state<number | null>(null);
 
-const activeCircuitIds = $derived(
-	selectedFeatures
-		.filter((f) => f.props.kind === 'circuit')
-		.map((f) => Number(f.props.osm_id))
-		.filter((id) => Number.isFinite(id) && id > 0)
+const activeCircuitIds = $derived.by(() => {
+	const ids: number[] = [];
+	for (const f of selectedFeatures) {
+		const solvedId = extractSolvedCircuitId(f.props);
+		if (solvedId !== null) {
+			ids.push(solvedId);
+			continue;
+		}
+		if (f.props.kind === 'grid_seam') {
+			const cid = Number(f.props.circuit_id);
+			if (Number.isFinite(cid) && cid !== 0) ids.push(cid);
+		}
+	}
+	return Array.from(new Set(ids));
+});
+
+const highlightedCircuitIds = $derived(
+	hoveredCircuitId !== null && !activeCircuitIds.includes(hoveredCircuitId)
+		? [...activeCircuitIds, hoveredCircuitId]
+		: activeCircuitIds
 );
+
+const highlightedWayIds = $derived.by(() => {
+	if (selectedFeatures.length !== 1) return [];
+	const p = selectedFeatures[0].props;
+	return isQaWarningProps(p) ? parseQaWayIds(p) : [];
+});
+
+const canZoomSelectedBbox = $derived(
+	selectedFeatures.some(
+		(f) =>
+			isSolvedCircuitProps(f.props) ||
+			isQaWarningProps(f.props) ||
+			f.props.kind === 'grid_seam'
+	)
+);
+
+const focusedGraphOverlayState = $derived.by<GraphOverlayState>(() => {
+	const empty: GraphOverlayState = {
+		active: false,
+		edges: [],
+		anomalies: [],
+		activeQaNodeId: null,
+		hoveredCircuitId: null,
+		hoveredJunctionEdgeId: null,
+		isDarkBg
+	};
+	if (!showComputed || selectedFeatures.length !== 1) return empty;
+	const p = selectedFeatures[0].props;
+	if (isSolvedCircuitProps(p)) {
+		return {
+			active: true,
+			edges: parseCircuitEdges(p.circuit_edges),
+			anomalies: parseCircuitAnomalies(p.circuit_anomalies),
+			activeQaNodeId: null,
+			hoveredCircuitId,
+			hoveredJunctionEdgeId,
+			isDarkBg
+		};
+	}
+	if (isQaWarningProps(p)) {
+		const nid = Number(p.qa_node_id);
+		const pt = parseQaPoint(p);
+		const ways = parseQaWayIds(p);
+		const k = (typeof p.qa_kind === 'string' ? p.qa_kind : 'unmarked_crossing') as AnomalyKind;
+		const anomalies: CircuitAnomaly[] =
+			Number.isFinite(nid) && nid > 0 && pt
+				? [{ nid, k, pt, ...(ways.length > 0 ? { w: ways } : {}) }]
+				: [];
+		return {
+			active: anomalies.length > 0,
+			edges: [],
+			anomalies,
+			activeQaNodeId: Number.isFinite(nid) && nid > 0 ? nid : null,
+			hoveredCircuitId: null,
+			hoveredJunctionEdgeId: null,
+			isDarkBg
+		};
+	}
+	return empty;
+});
 
 const dataViewerHighlight = $derived.by<DataViewerHighlightItem[]>(() => {
 	const items: DataViewerHighlightItem[] = [];
@@ -223,10 +327,25 @@ function createPaneRuntime() {
 				map.setStyle(getBasemapStyle(next));
 			}
 		},
-		syncGridHighlight(filter: GridFilter, dark: boolean, circuitIds: readonly number[]) {
+		syncGridHighlight(
+			filter: GridFilter,
+			dark: boolean,
+			circuitIds: readonly number[],
+			wayIds: readonly number[] = []
+		) {
 			void styleVersion;
 			if (!map || !styleLoaded || !map.getSource('power')) return;
-			updatePowerGridHighlight(map, filter, dark, circuitIds);
+			updatePowerGridHighlight(map, filter, dark, circuitIds, wayIds);
+		},
+		syncSeamVisibility(visible: boolean) {
+			void styleVersion;
+			if (!map || !styleLoaded || !map.getSource('power')) return;
+			updatePowerSeamVisibility(map, visible);
+		},
+		setCircuitHoverHighlight(circuitId: number | null, dark: boolean) {
+			void styleVersion;
+			if (!map || !styleLoaded || !map.getSource('power')) return;
+			setPowerCircuitHoverHighlight(map, circuitId, dark);
 		},
 		syncTimeFilter(ts: number | null) {
 			void styleVersion;
@@ -296,42 +415,258 @@ function wirePaneInspector(
 			return baseLayers;
 		},
 		(features) => {
-			circuitReturnFeatures = null;
+			circuitReturnStack = [];
+			hoveredCircuitId = null;
+			hoveredJunctionEdgeId = null;
 			selectedPane = resolvePane();
 			selectedFeatures = features;
 		}
 	);
 }
 
-function handleViewCircuits(circuits: readonly CircuitSummary[]) {
+function enrichGridContext(
+	props: Record<string, unknown>,
+	gridId: string | undefined
+): Record<string, unknown> {
+	if (!gridId || props.grid_colliding_seeds) return props;
+	const info = viewportGrids.find((g) => g.id === gridId);
+	if (!info) return props;
+	if (!props.grid_name && info.name) props.grid_name = info.name;
+	if (info.collidingSeeds.length > 1) {
+		props.grid_colliding_seeds = `;${info.collidingSeeds.join(';')};`;
+	}
+	if (info.seams.length > 0) {
+		props.grid_seams = JSON.stringify(
+			info.seams.map((s) => ({
+				a: s.seedA,
+				b: s.seedB,
+				k: s.elementKind,
+				r: s.reason,
+				lat: s.lat,
+				lon: s.lon,
+				bbox: s.bbox,
+				...(s.circuitId !== undefined ? { cid: s.circuitId } : {}),
+				...(s.osmType ? { ot: s.osmType } : {}),
+				...(s.osmId !== undefined ? { oid: s.osmId } : {}),
+				...(s.label ? { l: s.label } : {})
+			}))
+		);
+	}
+	return props;
+}
+
+function handleViewCircuits(
+	circuits: readonly CircuitSummary[],
+	parentProps?: Record<string, unknown>
+) {
 	if (circuits.length === 0) return;
-	if (activeCircuitIds.length === 0 && selectedFeatures.length > 0) {
-		circuitReturnFeatures = selectedFeatures;
+	hoveredCircuitId = null;
+	hoveredJunctionEdgeId = null;
+	if (selectedFeatures.length > 0) {
+		circuitReturnStack = [...circuitReturnStack, selectedFeatures];
 	}
 	const lngLat = selectedFeatures[0]?.lngLat ?? [0, 0];
-	selectedFeatures = circuits.map((c) => ({ props: summaryToCircuitProps(c), lngLat }));
+	selectedFeatures = circuits.map((c) => ({
+		props: enrichGridContext(summaryToCircuitProps(c, parentProps), c.g),
+		lngLat
+	}));
+	const bbox = unionCircuitBboxes(
+		circuits.map((c) => c.bbox).filter((b): b is CircuitBbox => b !== undefined)
+	);
+	if (bbox) {
+		handleZoomToBbox(bbox);
+	}
+}
+
+function findRenderedCircuitProps(circuitId: number): Record<string, unknown> | null {
+	const map = mainPane.map;
+	if (!map || !mainPane.styleLoaded || !map.getSource('power')) return null;
+	const needle = `;${circuitId};`;
+	const scan = (
+		features: Array<{ properties?: Record<string, unknown> | null }>
+	): Record<string, unknown> | null => {
+		for (const feat of features) {
+			const p = feat.properties as Record<string, unknown> | null | undefined;
+			if (!p || typeof p.circuit_ids !== 'string' || !p.circuit_ids.includes(needle)) {
+				continue;
+			}
+			const match = parseCircuitSummaries(p).find((c) => c.id === circuitId);
+			if (match) {
+				return enrichGridContext(summaryToCircuitProps(match, p), match.g);
+			}
+		}
+		return null;
+	};
+
+	const layers = [
+		...POWER_LINE_LAYERS.map((l) => l.id),
+		'substation_point',
+		'substation_fill'
+	].filter((id) => map.getLayer(id));
+	if (layers.length > 0) {
+		const hit = scan(map.queryRenderedFeatures({ layers }));
+		if (hit) return hit;
+	}
+	for (const sourceLayer of ['power-line', 'power-polygon', 'power-point']) {
+		const hit = scan(map.querySourceFeatures('power', { sourceLayer }));
+		if (hit) return hit;
+	}
+	return null;
+}
+
+function handleLocateEdge(edge: CircuitEdge) {
+	const map = mainPane.map;
+	if (!map) return;
+	const pts = edge.pts;
+	if (pts && pts.length === 1) {
+		map.flyTo({ center: pts[0], zoom: Math.max(map.getZoom(), 16.5), duration: 500 });
+		return;
+	}
+	if (pts && pts.length > 1) {
+		let minLon = Number.POSITIVE_INFINITY;
+		let minLat = Number.POSITIVE_INFINITY;
+		let maxLon = Number.NEGATIVE_INFINITY;
+		let maxLat = Number.NEGATIVE_INFINITY;
+		for (const [lon, lat] of pts) {
+			if (lon < minLon) minLon = lon;
+			if (lat < minLat) minLat = lat;
+			if (lon > maxLon) maxLon = lon;
+			if (lat > maxLat) maxLat = lat;
+		}
+		map.fitBounds(
+			[
+				[minLon, minLat],
+				[maxLon, maxLat]
+			],
+			{ padding: 100, maxZoom: 17, duration: 500 }
+		);
+		return;
+	}
+	if (edge.bbox) {
+		handleZoomToBbox(edge.bbox);
+	}
+}
+
+function handleFocusConnection(edge: CircuitEdge) {
+	hoveredCircuitId = null;
+	hoveredJunctionEdgeId = null;
+	const lngLat: [number, number] = edge.pts?.[0]
+		? edge.pts[0]
+		: edge.bbox
+			? [(edge.bbox[0] + edge.bbox[2]) / 2, (edge.bbox[1] + edge.bbox[3]) / 2]
+			: (selectedFeatures[0]?.lngLat ?? [0, 0]);
+
+	if (selectedFeatures.length > 0) {
+		circuitReturnStack = [...circuitReturnStack, selectedFeatures];
+	}
+	const hydrated = findRenderedCircuitProps(edge.id);
+	const props = hydrated ?? enrichGridContext(edgeToCircuitProps(edge), edge.g);
+	selectedFeatures = [{ props, lngLat }];
+
+	const map = mainPane.map;
+	if (!map) return;
+
+	if (edge.bbox) {
+		handleZoomToBbox(edge.bbox);
+	} else if (edge.pts?.[0]) {
+		map.flyTo({ center: edge.pts[0], zoom: Math.max(map.getZoom(), 15), duration: 500 });
+	}
+
+	if (!hydrated) {
+		const targetId = edge.id;
+		map.once('idle', () => {
+			if (
+				selectedFeatures.length !== 1 ||
+				extractSolvedCircuitId(selectedFeatures[0].props) !== targetId
+			) {
+				return;
+			}
+			const loaded = findRenderedCircuitProps(targetId);
+			if (loaded) {
+				selectedFeatures = [{ props: loaded, lngLat: selectedFeatures[0].lngLat }];
+			}
+		});
+	}
+}
+
+function handleOpenQaWarning(
+	anom: CircuitAnomaly,
+	parentLabel?: string,
+	parentCircuitId?: number
+) {
+	hoveredCircuitId = null;
+	hoveredJunctionEdgeId = null;
+	if (selectedFeatures.length > 0) {
+		circuitReturnStack = [...circuitReturnStack, selectedFeatures];
+	}
+	const lngLat: [number, number] = anom.pt ?? selectedFeatures[0]?.lngLat ?? [0, 0];
+	selectedFeatures = [
+		{
+			props: anomalyToFeatureProps(anom, parentLabel, parentCircuitId),
+			lngLat
+		}
+	];
+	const map = mainPane.map;
+	if (map && anom.pt) {
+		map.flyTo({ center: anom.pt, zoom: Math.max(map.getZoom(), 16.5), duration: 500 });
+	}
+}
+
+function handleJumpToSeam(seam: GridSeamSummary) {
+	hoveredCircuitId = null;
+	hoveredJunctionEdgeId = null;
+	if (
+		selectedFeatures.length > 0 &&
+		!selectedFeatures.every((f) => f.props.kind === 'grid_seam')
+	) {
+		circuitReturnStack = [...circuitReturnStack, selectedFeatures];
+	}
+	selectedFeatures = [{ props: seamToFeatureProps(seam), lngLat: [seam.lon, seam.lat] }];
+	const map = mainPane.map;
+	if (!map) return;
+	const [w, s, e, n] = seam.bbox;
+	if (Math.abs(e - w) < 1e-4 && Math.abs(n - s) < 1e-4) {
+		map.flyTo({ center: [seam.lon, seam.lat], zoom: Math.max(map.getZoom(), 15), duration: 600 });
+	} else {
+		map.fitBounds(
+			[
+				[w, s],
+				[e, n]
+			],
+			{ padding: 90, maxZoom: 16, duration: 600 }
+		);
+	}
 }
 
 function handleBackFromCircuit() {
-	const prev = circuitReturnFeatures;
-	circuitReturnFeatures = null;
-	selectedFeatures = prev ?? [];
+	hoveredCircuitId = null;
+	hoveredJunctionEdgeId = null;
+	if (circuitReturnStack.length === 0) {
+		selectedFeatures = [];
+		return;
+	}
+	const prev = circuitReturnStack[circuitReturnStack.length - 1];
+	circuitReturnStack = circuitReturnStack.slice(0, -1);
+	selectedFeatures = prev;
 }
 
 function handleClosePopup() {
-	circuitReturnFeatures = null;
+	hoveredCircuitId = null;
+	hoveredJunctionEdgeId = null;
+	circuitReturnStack = [];
 	selectedFeatures = [];
 }
 
 function handleZoomToBbox(bbox: CircuitBbox | DatasetBbox) {
 	const map = mainPane.map;
 	if (!map) return;
+	const span = Math.max(Math.abs(bbox[2] - bbox[0]), Math.abs(bbox[3] - bbox[1]));
 	map.fitBounds(
 		[
 			[bbox[0], bbox[1]],
 			[bbox[2], bbox[3]]
 		],
-		{ padding: 80, maxZoom: 15, duration: 500 }
+		{ padding: 80, maxZoom: span < 0.01 ? 16.5 : 15, duration: 500 }
 	);
 }
 
@@ -645,7 +980,12 @@ onMount(() => {
 	});
 
 	const onMoveEnd = () => scheduleViewportGridRefresh();
-	const onZoom = () => syncMainParallax();
+	const onZoom = () => {
+		syncMainParallax();
+		if (mainHasCoincidentJunctions && mainIsLive && focusedGraphOverlayState.active) {
+			syncGraphOverlay(map, mainPane.styleLoaded, focusedGraphOverlayState);
+		}
+	};
 	const onPitch = () => syncMainParallax();
 	const onSourceData = (e: maplibregl.MapSourceDataEvent) => {
 		if (e.sourceId === 'power' && e.isSourceLoaded) {
@@ -664,12 +1004,32 @@ onMount(() => {
 		() => (splitView ? 'right' : 'left')
 	);
 
+	const detachGraphOverlay = attachGraphOverlayInteractions(map, {
+		onSelectEdge: (edgeId) => {
+			const edge = focusedGraphOverlayState.edges.find((e) => e.id === edgeId);
+			if (edge) handleFocusConnection(edge);
+		},
+		onSelectAnomaly: (nodeId) => {
+			const anom = focusedGraphOverlayState.anomalies.find((a) => a.nid === nodeId);
+			if (!anom) return;
+			const cur = selectedFeatures[0]?.props;
+			const parentLabel =
+				typeof cur?.name === 'string' && cur.name.trim() ? cur.name.trim() : undefined;
+			const parentCid = cur ? (extractSolvedCircuitId(cur) ?? undefined) : undefined;
+			handleOpenQaWarning(anom, parentLabel, parentCid);
+		},
+		onHoverCircuitId: (cid) => {
+			hoveredCircuitId = cid;
+		}
+	});
+
 	return () => {
 		clearReloadFresh();
 		if (viewportRefreshTimer !== undefined) {
 			clearTimeout(viewportRefreshTimer);
 			viewportRefreshTimer = undefined;
 		}
+		detachGraphOverlay();
 		map.off('moveend', onMoveEnd);
 		map.off('zoom', onZoom);
 		map.off('pitch', onPitch);
@@ -806,15 +1166,110 @@ $effect(() => {
 	}
 });
 
-// Sync grid & circuit highlight paint in-place across lines, substations, plants, and equipment
+// Sync computed seam layer visibility across both panes
 $effect(() => {
-	const cids = mainIsLive ? activeCircuitIds : [];
-	mainPane.syncGridHighlight(mainGridFilter, isDarkBg, cids);
+	mainPane.syncSeamVisibility(mainIsLive && visibility.lines && showComputed);
+	comparePane.syncSeamVisibility(compareIsLive && visibility.lines && showComputed);
+});
+
+// Close Grid Filter tool and connectivity-only popups if Grid connectivity is turned off
+$effect(() => {
+	if (!showComputed) {
+		if (activeTool === 'grid') {
+			activeTool = 'none';
+			splitView = false;
+		}
+		const isComputedOnlyFeature = (f: InspectedFeature) =>
+			f.props.is_synthetic === true ||
+			f.props.kind === 'substation_bus' ||
+			f.props.kind === 'qa_warning' ||
+			f.props.kind === 'grid_seam';
+		if (selectedFeatures.some(isComputedOnlyFeature)) {
+			const safeReturn = circuitReturnStack.find((stackEntry) =>
+				stackEntry.every((f) => !isComputedOnlyFeature(f))
+			);
+			if (safeReturn) {
+				circuitReturnStack = [];
+				hoveredCircuitId = null;
+				hoveredJunctionEdgeId = null;
+				selectedFeatures = safeReturn;
+			} else {
+				handleClosePopup();
+			}
+		}
+	}
+});
+
+// Sync grid, circuit, and QA incident way highlight paint across lines, substations, plants, and equipment
+$effect(() => {
+	const cids = mainIsLive ? highlightedCircuitIds : [];
+	const wids = mainIsLive ? highlightedWayIds : [];
+	mainPane.syncGridHighlight(mainGridFilter, isDarkBg, cids, wids);
 });
 
 $effect(() => {
-	const cids = compareIsLive ? activeCircuitIds : [];
-	comparePane.syncGridHighlight(compareGridFilter, isDarkBg, cids);
+	const cids = compareIsLive ? highlightedCircuitIds : [];
+	const wids = compareIsLive ? highlightedWayIds : [];
+	comparePane.syncGridHighlight(compareGridFilter, isDarkBg, cids, wids);
+});
+
+// Steady crisp hover highlight on the hovered section or circuit/link
+$effect(() => {
+	const cid = hoveredCircuitId;
+	const dark = isDarkBg;
+	mainPane.setCircuitHoverHighlight(mainIsLive ? cid : null, dark);
+	comparePane.setCircuitHoverHighlight(compareIsLive ? cid : null, dark);
+});
+
+let mainHasCoincidentJunctions = false;
+
+// Sync spatial graph overlay markers (clustered junctions, barriers, issues)
+$effect(() => {
+	void mainPane.styleVersion;
+	const state = focusedGraphOverlayState;
+	mainHasCoincidentJunctions = syncGraphOverlay(
+		mainPane.map ?? null,
+		mainPane.styleLoaded,
+		mainIsLive ? state : { ...state, active: false }
+	);
+});
+
+$effect(() => {
+	void comparePane.styleVersion;
+	const state = focusedGraphOverlayState;
+	syncGraphOverlay(
+		comparePane.map ?? null,
+		comparePane.styleLoaded,
+		compareIsLive ? state : { ...state, active: false }
+	);
+});
+
+// Gently pulse the junction ring on the map while hovering a connection's junction button
+$effect(() => {
+	const edgeId = hoveredJunctionEdgeId;
+	const active = focusedGraphOverlayState.active;
+	const liveMain = mainIsLive;
+	const liveCompare = compareIsLive;
+	void mainPane.styleVersion;
+	void comparePane.styleVersion;
+
+	if (edgeId === null || !active) return;
+
+	let rafId = 0;
+	const start = performance.now();
+	const tick = (now: number) => {
+		const phase = ((now - start) % 1200) / 1200;
+		if (liveMain) setGraphJunctionPulsePhase(mainPane.map ?? null, mainPane.styleLoaded, phase);
+		if (liveCompare) {
+			setGraphJunctionPulsePhase(comparePane.map ?? null, comparePane.styleLoaded, phase);
+		}
+		rafId = requestAnimationFrame(tick);
+	};
+	rafId = requestAnimationFrame(tick);
+
+	return () => {
+		cancelAnimationFrame(rafId);
+	};
 });
 
 // Refresh viewport grids immediately when opening Grid Filter, changing style, or toggling layers
@@ -964,8 +1419,13 @@ function toggleLayer(key: keyof LayerVisibility) {
 			{imagery}
 			{isDarkBg}
 			{visibility}
+			{showComputed}
 			onImageryChange={handleImageryChange}
 			onVisibilityChange={toggleLayer}
+			onShowComputedChange={(next) => {
+				showComputed = next;
+				savePersistedShowComputed(next);
+			}}
 		/>
 		<div bind:this={navControlContainer} class="pointer-events-auto self-start"></div>
 	</div>
@@ -980,11 +1440,20 @@ function toggleLayer(key: keyof LayerVisibility) {
 			<FeaturePopup
 				features={selectedFeatures}
 				onClose={handleClosePopup}
+				{showComputed}
 				activeGridIds={activePopupGridIds}
 				onIsolateGrid={inspectedPaneIsLive ? handleIsolateGrid : undefined}
 				onViewCircuits={inspectedPaneIsLive ? handleViewCircuits : undefined}
-				onBack={activeCircuitIds.length > 0 && circuitReturnFeatures ? handleBackFromCircuit : undefined}
-				onZoomToBbox={activeCircuitIds.length > 0 ? handleZoomToBbox : undefined}
+				onLocateConnection={inspectedPaneIsLive ? handleLocateEdge : undefined}
+				onFocusConnection={inspectedPaneIsLive ? handleFocusConnection : undefined}
+				onHoverJunctionEdgeId={inspectedPaneIsLive
+					? (eid) => (hoveredJunctionEdgeId = eid)
+					: undefined}
+				onOpenQaWarning={inspectedPaneIsLive ? handleOpenQaWarning : undefined}
+				onHoverCircuitId={inspectedPaneIsLive ? (cid) => (hoveredCircuitId = cid) : undefined}
+				onJumpToSeam={inspectedPaneIsLive ? handleJumpToSeam : undefined}
+				onBack={circuitReturnStack.length > 0 ? handleBackFromCircuit : undefined}
+				onZoomToBbox={canZoomSelectedBbox ? handleZoomToBbox : undefined}
 				onFocusFeature={(feature) => (selectedFeatures = [feature])}
 			/>
 		</div>
@@ -1023,6 +1492,7 @@ function toggleLayer(key: keyof LayerVisibility) {
 						grids={viewportGrids}
 						onLeftGridChange={(next) => (leftGrid = next)}
 						onRightGridChange={(next) => (rightGrid = next)}
+						onJumpToSeam={handleJumpToSeam}
 					/>
 				</div>
 			{:else if activeTool === 'data' && datasets.length > 0}

@@ -1,5 +1,6 @@
 <script module lang="ts">
 import type { Map as MapLibreMap, MapMouseEvent } from 'maplibre-gl';
+import { GRAPH_OVERLAY_INTERACTIVE_LAYERS } from '#lib/graph-overlay.js';
 
 export interface InspectedFeature {
 	props: Record<string, unknown>;
@@ -18,8 +19,16 @@ export function attachFeatureInspector(
 	onSelect: (features: InspectedFeature[]) => void
 ): void {
 	const activeLayers = () => getLayerIds().filter((id) => map.getLayer(id));
+	const hitsGraphOverlay = (point: MapMouseEvent['point']) => {
+		const overlayLayers = GRAPH_OVERLAY_INTERACTIVE_LAYERS.filter((id) => map.getLayer(id));
+		return overlayLayers.length > 0 && map.queryRenderedFeatures(point, { layers: overlayLayers }).length > 0;
+	};
 
 	map.on('mousemove', (e: MapMouseEvent) => {
+		if (hitsGraphOverlay(e.point)) {
+			map.getCanvas().style.cursor = 'pointer';
+			return;
+		}
 		const presentLayers = activeLayers();
 		if (presentLayers.length === 0) {
 			map.getCanvas().style.cursor = '';
@@ -34,6 +43,7 @@ export function attachFeatureInspector(
 	});
 
 	map.on('click', (e: MapMouseEvent) => {
+		if (hitsGraphOverlay(e.point)) return;
 		const presentLayers = activeLayers();
 		if (presentLayers.length === 0) return;
 
@@ -45,12 +55,16 @@ export function attachFeatureInspector(
 
 		const byKey = new Map<string, InspectedFeature>();
 		for (const f of features) {
-			const properties = (f.properties ?? {}) as Record<string, unknown>;
-			const key = properties._dv_dataset_id
-				? `dv:${properties._dv_dataset_id}:${properties._dv_group ?? properties._dv_name ?? f.layer.id}`
-				: properties.osm_id
-					? `${properties.osm_type ?? 'W'}:${properties.osm_id}`
-					: `${f.layer.id}:${properties.kind ?? ''}:${properties.name ?? ''}`;
+			const rawProperties = (f.properties ?? {}) as Record<string, unknown>;
+			const isSeamLayer = f.layer.id === 'grid_seam_point' || f.layer.id === 'grid_seam_line';
+			const properties = isSeamLayer ? { ...rawProperties, kind: 'grid_seam' } : rawProperties;
+			const key = isSeamLayer
+				? `seam:${properties.seed_a ?? ''}:${properties.seed_b ?? ''}:${properties.corridor_idx ?? 0}:${properties.hop_idx ?? 0}`
+				: properties._dv_dataset_id
+					? `dv:${properties._dv_dataset_id}:${properties._dv_group ?? properties._dv_name ?? f.layer.id}`
+					: properties.osm_id
+						? `${properties.osm_type ?? 'W'}:${properties.osm_id}`
+						: `${f.layer.id}:${properties.kind ?? ''}:${properties.name ?? ''}`;
 			const existing = byKey.get(key);
 			if (!existing || Object.keys(properties).length > Object.keys(existing.props).length) {
 				byKey.set(key, {
@@ -65,19 +79,55 @@ export function attachFeatureInspector(
 </script>
 
 <script lang="ts">
-import { ArrowLeft, ExternalLink, Filter, Maximize2, X } from '@lucide/svelte';
+import {
+	AlertTriangle,
+	ArrowLeft,
+	ArrowRight,
+	ChevronDown,
+	ChevronRight,
+	ExternalLink,
+	Filter,
+	GitCommitHorizontal,
+	Maximize2,
+	X
+} from '@lucide/svelte';
 import { mode } from 'mode-watcher';
 import type { Snippet } from 'svelte';
 import {
+	type AnomalyKind,
+	anomalyKindLabel,
+	type CircuitAnomaly,
 	type CircuitBbox,
+	type CircuitEdge,
 	type CircuitSummary,
 	circuitDescription,
 	circuitSubtext,
+	edgeDisplayLabel,
+	edgeLinkKindLabel,
+	extractSolvedCircuitId,
+	formatCircuitKm,
 	formatCircuitLengthFull,
 	formatCircuitSubstations,
+	groupCircuitsByBusSection,
+	isBoundaryEdge,
+	isQaWarningProps,
+	isSolvedCircuitProps,
+	isSubstationBus,
+	isSuspiciousEdge,
+	nonBridgingReasonLabel,
+	parseCircuitAnomalies,
 	parseCircuitBbox,
+	parseCircuitEdges,
 	parseCircuitSubstations,
 	parseCircuitSummaries,
+	parseQaWayIds,
+	parseSubstationSolver,
+	qaAnomalyInfo,
+	sortCircuitEdges,
+	sortLineCircuits,
+	substationNoBusReason,
+	substationStrategyInfo,
+	ungriddedReasonLabel,
 	unionCircuitBboxes
 } from '#lib/circuits.js';
 import {
@@ -85,16 +135,44 @@ import {
 	type ParsedDataViewerFeature,
 	parseDataViewerFeature
 } from '#lib/data-viewer.js';
-import { parseFeatureGridIds } from '#lib/grids.js';
+import {
+	type GridSeamSummary,
+	josmRemoteUrl,
+	otherCollidingSeeds,
+	parseCollidingSeeds,
+	parseFeatureGridIds,
+	parseGridSeams,
+	seamElementKindLabel,
+	seamReasonLabel
+} from '#lib/grids.js';
+import {
+	loadPersistedSubstationTab,
+	type SubstationTab, 
+	savePersistedSubstationTab
+} from '#lib/location.js';
 import { resolveRefUrl } from '#lib/ref-links.js';
 import { parseVoltageTextTokens, voltageTextColor } from '#lib/style/palette.js';
 
 interface Props {
 	features: InspectedFeature[];
 	onClose: () => void;
+	showComputed?: boolean;
 	activeGridIds?: readonly string[];
 	onIsolateGrid?: (gridId: string) => void;
-	onViewCircuits?: (circuits: readonly CircuitSummary[]) => void;
+	onViewCircuits?: (
+		circuits: readonly CircuitSummary[],
+		parentProps?: Record<string, unknown>
+	) => void;
+	onLocateConnection?: (edge: CircuitEdge) => void;
+	onFocusConnection?: (edge: CircuitEdge) => void;
+	onHoverJunctionEdgeId?: (edgeId: number | null) => void;
+	onOpenQaWarning?: (
+		anom: CircuitAnomaly,
+		parentLabel?: string,
+		parentCircuitId?: number
+	) => void;
+	onHoverCircuitId?: (circuitId: number | null) => void;
+	onJumpToSeam?: (seam: GridSeamSummary) => void;
 	onBack?: () => void;
 	onZoomToBbox?: (bbox: CircuitBbox) => void;
 	onFocusFeature?: (feature: InspectedFeature) => void;
@@ -103,9 +181,16 @@ interface Props {
 let {
 	features,
 	onClose,
+	showComputed = false,
 	activeGridIds = [],
 	onIsolateGrid,
 	onViewCircuits,
+	onLocateConnection,
+	onFocusConnection,
+	onHoverJunctionEdgeId,
+	onOpenQaWarning,
+	onHoverCircuitId,
+	onJumpToSeam,
 	onBack,
 	onZoomToBbox,
 	onFocusFeature
@@ -113,8 +198,21 @@ let {
 
 const isDarkUi = $derived(mode.current === 'dark');
 
+let barriersOpen = $state<Record<number, boolean>>({});
+let subTab = $state<SubstationTab>(loadPersistedSubstationTab());
+
+function selectSubTab(next: SubstationTab) {
+	subTab = next;
+	savePersistedSubstationTab(next);
+}
+
+$effect(() => {
+	features;
+	barriersOpen = {};
+});
+
 const allCircuits = $derived(
-	features.length > 0 && features.every((f) => f.props.kind === 'circuit')
+	features.length > 0 && features.every((f) => isSolvedCircuitProps(f.props))
 );
 const multiCircuitBbox = $derived(
 	allCircuits && features.length > 1
@@ -125,6 +223,10 @@ const multiCircuitBbox = $derived(
 			)
 		: null
 );
+
+function isSeamProps(p: Record<string, unknown>): boolean {
+	return p.kind === 'grid_seam';
+}
 
 function osmTypePath(osmType: unknown): string {
 	if (osmType === 'N') return 'node';
@@ -160,12 +262,30 @@ function prettyCompensator(raw: unknown): string {
 }
 
 function featureTitle(p: Record<string, unknown>): string {
+	if (isQaWarningProps(p)) {
+		const k = (typeof p.qa_kind === 'string' ? p.qa_kind : 'unmarked_crossing') as AnomalyKind;
+		return qaAnomalyInfo(k).title;
+	}
+	if (isSeamProps(p)) {
+		if (p.label) return String(p.label);
+		return 'Grid overlap seam';
+	}
+	if (p.kind === 'substation_bus') {
+		const subs = parseCircuitSubstations(p.substations);
+		if (subs.length > 0) return subs[0];
+		const bi = Number(p.bus_index);
+		const bc = Number(p.bus_count);
+		if (Number.isFinite(bc) && bc > 1 && Number.isFinite(bi) && bi > 0) {
+			return `Section ${bi} of ${bc}`;
+		}
+		return 'Inferred section';
+	}
 	if (p.name) return String(p.name);
 	if (p.kind === 'circuit') {
 		if (p.ref) return String(p.ref);
 		const subs = parseCircuitSubstations(p.substations);
 		if (subs.length > 0) return formatCircuitSubstations(subs);
-		return 'Power circuit';
+		return p.is_synthetic === true ? 'Inferred link' : 'Power circuit';
 	}
 	if (p.compensator) {
 		const comp = prettyCompensator(p.compensator);
@@ -202,6 +322,8 @@ interface FeatureRow {
 	label: string;
 	value: string;
 	links?: { label: string; href: string }[];
+	/** When true, renders `value` followed by `links` instead of replacing `value`. */
+	appendLinks?: boolean;
 }
 
 interface FeatureLink {
@@ -247,14 +369,50 @@ function parseRefs(raw: unknown): Record<string, string> {
 }
 
 function featureRows(p: Record<string, unknown>): FeatureRow[] {
+	if (isSeamProps(p)) {
+		const list: FeatureRow[] = [];
+		list.push({ label: 'Type', value: 'Grid overlap seam' });
+		if (p.seed_a && p.seed_b) {
+			list.push({ label: 'Colliding seeds', value: `${p.seed_a} ↔ ${p.seed_b}` });
+		}
+		if (p.element_kind) {
+			list.push({ label: 'Suspect', value: seamElementKindLabel(String(p.element_kind)) });
+		}
+		if (p.reason) {
+			list.push({ label: 'Reason', value: seamReasonLabel(String(p.reason)) });
+		}
+		const cid = Number(p.circuit_id);
+		if (Number.isFinite(cid) && cid !== 0) {
+			list.push({
+				label: 'Circuit',
+				value: cid > 0 ? `OSM relation #${cid}` : 'Inferred link'
+			});
+		}
+		return list;
+	}
+
+	if (isQaWarningProps(p)) {
+		return [];
+	}
+
 	const list: FeatureRow[] = [];
-	if (p.kind) {
-		list.push({
-			label: 'Type',
-			value: p.kind === 'circuit' ? 'Power circuit' : prettyKind(p.kind)
-		});
+	if (p.kind && p.kind !== 'substation_bus') {
+		const typeValue =
+			p.kind === 'circuit'
+				? p.is_synthetic === true
+					? 'Inferred link'
+					: 'Power circuit'
+				: prettyKind(p.kind);
+		list.push({ label: 'Type', value: typeValue });
 	}
 	if (p.line_subtype) list.push({ label: 'Line type', value: prettyKind(p.line_subtype) });
+	if (p.line_management) {
+		const lm = String(p.line_management).trim().toLowerCase();
+		list.push({
+			label: 'Line management',
+			value: lm === 'cross' ? 'Crossing (non-connecting)' : prettyKind(p.line_management)
+		});
+	}
 	if (p.substation) list.push({ label: 'Substation', value: prettyKind(p.substation) });
 	if (p.transformer && String(p.transformer).toLowerCase() !== 'yes') {
 		list.push({ label: 'Transformer', value: prettyKind(p.transformer) });
@@ -304,16 +462,63 @@ function featureRows(p: Record<string, unknown>): FeatureRow[] {
 		list.push({ label: 'Length', value: formatCircuitLengthFull(p.length_km) });
 	}
 	const substations = parseCircuitSubstations(p.substations);
-	if (substations.length > 0) {
+	if (substations.length > 0 && p.kind !== 'substation_bus') {
 		list.push({
 			label: substations.length === 1 ? 'Substation' : 'Substations',
 			value: formatCircuitSubstations(substations)
 		});
 	}
 	if (p.start_date) list.push({ label: 'Start date', value: String(p.start_date) });
-	if (p.normally_open === true) list.push({ label: 'Status', value: 'Normally open' });
+	if (typeof p.transmission_system === 'string' && p.transmission_system.trim()) {
+		list.push({ label: 'Transmission system', value: prettyKind(p.transmission_system) });
+	}
+	if (typeof p.jumper === 'string' && p.jumper.trim()) {
+		list.push({ label: 'Jumper', value: prettyKind(p.jumper) });
+	} else if (
+		p.normally_open === true &&
+		(p.kind === 'tower' ||
+			p.kind === 'pole' ||
+			p.kind === 'portal' ||
+			p.kind === 'insulator')
+	) {
+		list.push({ label: 'Jumper', value: 'No' });
+	} else if (p.non_bridging === true) {
+		const nbNodeId = Number(p.non_bridging_via_node_id);
+		if (showComputed && Number.isFinite(nbNodeId) && nbNodeId > 0) {
+			list.push({
+				label: 'Grid status',
+				value: nonBridgingReasonLabel(p.non_bridging_reason),
+				links: [
+					{
+						label: `node #${nbNodeId}`,
+						href: `https://www.openstreetmap.org/node/${nbNodeId}`
+					}
+				],
+				appendLinks: true
+			});
+		} else {
+			list.push({
+				label: 'Grid status',
+				value: nonBridgingReasonLabel(p.non_bridging_reason)
+			});
+		}
+	} else if (p.normally_open === true) {
+		list.push({ label: 'Status', value: 'Normally open' });
+	}
 	if (p.construction === true) list.push({ label: 'Status', value: 'Under construction' });
 	if (p.disused === true) list.push({ label: 'Status', value: 'Disused' });
+	const parsedAnoms = showComputed ? parseCircuitAnomalies(p.circuit_anomalies) : [];
+	if (
+		showComputed &&
+		parsedAnoms.length === 0 &&
+		typeof p.anomaly_count === 'number' &&
+		p.anomaly_count > 0
+	) {
+		list.push({
+			label: 'Anomalies',
+			value: `${p.anomaly_count} internal junction ${p.anomaly_count === 1 ? 'warning' : 'warnings'}`
+		});
+	}
 	return list;
 }
 
@@ -333,9 +538,55 @@ function dataViewerLinks(dv: ParsedDataViewerFeature): FeatureLink[] {
 	return links;
 }
 
-function featureLinks(p: Record<string, unknown>): FeatureLink[] {
+function featureLinks(p: Record<string, unknown>, lngLat: [number, number]): FeatureLink[] {
 	const links: FeatureLink[] = [];
-	if (p.osm_id) {
+	if (isQaWarningProps(p)) {
+		const nid = Number(p.qa_node_id);
+		if (Number.isFinite(nid) && nid > 0) {
+			links.push({
+				label: `OSM #${nid}`,
+				href: `https://www.openstreetmap.org/node/${nid}`,
+				primary: true
+			});
+			links.push({
+				label: 'Edit in iD',
+				href: `https://www.openstreetmap.org/edit?editor=id&node=${nid}`
+			});
+			const bbox = parseCircuitBbox(p.bbox) ?? [lngLat[0], lngLat[1], lngLat[0], lngLat[1]];
+			links.push({
+				label: 'Open in JOSM',
+				href: josmRemoteUrl(bbox, 'N', nid)
+			});
+		}
+		return links;
+	}
+	if (isSeamProps(p)) {
+		const osmId = Number(p.osm_id);
+		const cid = Number(p.circuit_id);
+		let targetType: string | undefined;
+		let targetId: number | undefined;
+		if (Number.isFinite(osmId) && osmId > 0) {
+			targetType = typeof p.osm_type === 'string' ? p.osm_type : 'W';
+			targetId = osmId;
+		} else if (Number.isFinite(cid) && cid > 0) {
+			targetType = 'R';
+			targetId = cid;
+		}
+		if (targetId && targetType) {
+			links.push({
+				label: `OSM #${targetId}`,
+				href: `https://www.openstreetmap.org/${osmTypePath(targetType)}/${targetId}`,
+				primary: true
+			});
+		}
+		const bbox = parseCircuitBbox(p.bbox) ?? [lngLat[0], lngLat[1], lngLat[0], lngLat[1]];
+		links.push({
+			label: 'Edit in JOSM',
+			href: josmRemoteUrl(bbox, targetType, targetId)
+		});
+		return links;
+	}
+	if (typeof p.osm_id === 'number' && p.osm_id > 0) {
 		links.push({
 			label: `OSM #${p.osm_id}`,
 			href: `https://www.openstreetmap.org/${osmTypePath(p.osm_type)}/${p.osm_id}`,
@@ -372,6 +623,200 @@ function featureLinks(p: Record<string, unknown>): FeatureLink[] {
 			{@render content()}
 		</dd>
 	</div>
+{/snippet}
+
+{#snippet graphRow(opts: {
+	label: string;
+	color?: string;
+	onOpen?: () => void;
+	onLocate?: () => void;
+	onLocateHoverStart?: () => void;
+	onLocateHoverEnd?: () => void;
+	onHoverStart?: () => void;
+	onHoverEnd?: () => void;
+	meta?: Snippet;
+})}
+	<li
+		class="flex items-center gap-0.5 py-0.5 first:pt-0 last:pb-0"
+		onmouseenter={(e) => {
+			if (opts.onHoverStart) {
+				e.stopPropagation();
+				opts.onHoverStart();
+			}
+		}}
+		onmouseleave={(e) => {
+			if (opts.onHoverEnd) {
+				e.stopPropagation();
+				opts.onHoverEnd();
+			}
+		}}
+	>
+		{#if opts.onOpen}
+			<button
+				type="button"
+				onclick={opts.onOpen}
+				class="group flex min-w-0 flex-1 items-center justify-between gap-2 rounded-md px-1.5 py-1 text-left transition-colors hover:bg-neutral-100 dark:hover:bg-neutral-800/70"
+			>
+				<div class="min-w-0">
+					<div
+						class="truncate font-medium text-neutral-900 dark:text-neutral-100"
+						style:color={opts.color}
+						title={opts.label}
+					>
+						{opts.label}
+					</div>
+					{#if opts.meta}
+						<div
+							class="flex flex-wrap items-center gap-x-1 text-[11px] text-neutral-500 dark:text-neutral-400"
+						>
+							{@render opts.meta()}
+						</div>
+					{/if}
+				</div>
+				<ArrowRight
+					class="h-3.5 w-3.5 shrink-0 text-neutral-400 transition-colors group-hover:text-amber-600 dark:text-neutral-500 dark:group-hover:text-amber-400"
+				/>
+			</button>
+		{:else}
+			<div class="min-w-0 flex-1 px-1.5 py-1">
+				<div
+					class="truncate font-medium text-neutral-900 dark:text-neutral-100"
+					style:color={opts.color}
+					title={opts.label}
+				>
+					{opts.label}
+				</div>
+				{#if opts.meta}
+					<div
+						class="flex flex-wrap items-center gap-x-1 text-[11px] text-neutral-500 dark:text-neutral-400"
+					>
+						{@render opts.meta()}
+					</div>
+				{/if}
+			</div>
+		{/if}
+		{#if opts.onLocate}
+			<button
+				type="button"
+				onclick={opts.onLocate}
+				onmouseenter={opts.onLocateHoverStart}
+				onmouseleave={opts.onLocateHoverEnd}
+				title="Zoom to junction"
+				aria-label={`Zoom to junction with ${opts.label}`}
+				class="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-neutral-400 transition-colors hover:bg-neutral-100 hover:text-amber-600 dark:text-neutral-500 dark:hover:bg-neutral-800 dark:hover:text-amber-400"
+			>
+				<GitCommitHorizontal class="h-3.5 w-3.5" />
+			</button>
+		{/if}
+	</li>
+{/snippet}
+
+{#snippet circuitSummaryItem(
+	circuit: CircuitSummary,
+	parentProps: Record<string, unknown>,
+	excludeSubstation?: string,
+	parentGridId?: string | null,
+	hoverLeaveId: number | null = null
+)}
+	{const desc = $derived(circuitDescription(circuit, excludeSubstation))}
+	{const subtext = $derived(circuitSubtext(circuit, showComputed, parentGridId))}
+	{const nameColor = $derived(voltageTextColor(circuit.mv, circuit.dc, isDarkUi))}
+	{#snippet meta()}
+		{#if subtext}
+			<span>{subtext}</span>
+		{/if}
+	{/snippet}
+	{@render graphRow({
+		label: desc,
+		color: nameColor,
+		onOpen: onViewCircuits ? () => onViewCircuits([circuit], parentProps) : undefined,
+		onHoverStart: () => onHoverCircuitId?.(circuit.id),
+		onHoverEnd: () => onHoverCircuitId?.(hoverLeaveId),
+		meta: subtext ? meta : undefined
+	})}
+{/snippet}
+
+{#snippet circuitEdgeItem(
+	edge: CircuitEdge,
+	currentGridId?: string | null,
+	excludeSubstation?: string
+)}
+	{const label = $derived(edgeDisplayLabel(edge, excludeSubstation))}
+	{const nameColor = $derived(voltageTextColor(edge.mv, false, isDarkUi))}
+	{const suspicious = $derived(isSuspiciousEdge(edge.lk))}
+	{const canLocate = $derived(
+		Boolean(onLocateConnection && ((edge.pts && edge.pts.length > 0) || edge.bbox))
+	)}
+	{const showGrid = $derived(Boolean(edge.g && edge.g !== currentGridId))}
+	{const notableKindText = $derived.by(() => {
+		if (edge.k === 'synthetic_bus_coarse' && !edge.it && edge.lk === 'substation_endpoint') {
+			return 'Bridged';
+		}
+		if (!edge.it && (edge.lk === 'shared_node' || edge.lk === 'substation_endpoint')) {
+			return null;
+		}
+		return edgeLinkKindLabel(edge.lk, edge.it === true);
+	})}
+	{const isInferred = $derived(edge.k === 'synthetic_circuit')}
+	{const hasMeta = $derived(
+		Boolean(
+			edge.v ||
+				edge.km !== undefined ||
+				showGrid ||
+				notableKindText ||
+				(edge.n && edge.n > 1) ||
+				isInferred
+		)
+	)}
+	{const parts = $derived(
+		[
+			edge.v ?? null,
+			edge.km !== undefined ? formatCircuitKm(edge.km) : null,
+			showGrid ? (edge.g ?? null) : null
+		].filter((x): x is string => x !== null)
+	)}
+	{#snippet meta()}
+		{#each parts as part, idx}
+			{#if idx > 0}<span aria-hidden="true">·</span>{/if}
+			<span class={showGrid && part === edge.g ? 'font-medium text-neutral-700 dark:text-neutral-300' : ''}>{part}</span>
+		{/each}
+		{#if notableKindText}
+			{#if parts.length > 0}<span aria-hidden="true">·</span>{/if}
+			<span
+				class={suspicious
+					? 'font-medium text-rose-600 dark:text-rose-400'
+					: edge.it
+						? 'font-medium text-indigo-600 dark:text-indigo-400'
+						: ''}
+			>
+				{notableKindText}
+			</span>
+		{/if}
+		{#if edge.n && edge.n > 1}
+			{#if parts.length > 0 || notableKindText}<span aria-hidden="true">·</span>{/if}
+			<span>{edge.n} junctions</span>
+		{/if}
+		{#if isInferred}
+			{#if parts.length > 0 || notableKindText || (edge.n && edge.n > 1)}<span aria-hidden="true">·</span>{/if}
+			<span>Inferred</span>
+		{/if}
+	{/snippet}
+	{@render graphRow({
+		label,
+		color: nameColor,
+		onOpen: onFocusConnection ? () => onFocusConnection(edge) : undefined,
+		onLocate: canLocate && onLocateConnection ? () => onLocateConnection(edge) : undefined,
+		onLocateHoverStart:
+			canLocate && onHoverJunctionEdgeId ? () => onHoverJunctionEdgeId(edge.id) : undefined,
+		onLocateHoverEnd:
+			canLocate && onHoverJunctionEdgeId ? () => onHoverJunctionEdgeId(null) : undefined,
+		onHoverStart: () => onHoverCircuitId?.(edge.id),
+		onHoverEnd: () => {
+			onHoverCircuitId?.(null);
+			onHoverJunctionEdgeId?.(null);
+		},
+		meta: hasMeta ? meta : undefined
+	})}
 {/snippet}
 
 <div
@@ -426,14 +871,69 @@ function featureLinks(p: Record<string, unknown>): FeatureLink[] {
 		{#each features as feature, i}
 			{const p = $derived(feature.props)}
 			{const dv = $derived(parseDataViewerFeature(p))}
+			{const seam = $derived(!dv && isSeamProps(p))}
+			{const qaWarning = $derived(!dv && isQaWarningProps(p))}
+			{const solvedCircuit = $derived(!dv && isSolvedCircuitProps(p))}
 			{const title = $derived(dv ? dv.title : featureTitle(p))}
 			{const rows = $derived<FeatureRow[]>(dv ? dv.rows : featureRows(p))}
-			{const links = $derived(dv ? dataViewerLinks(dv) : featureLinks(p))}
-			{const gridIds = $derived(dv ? [] : parseFeatureGridIds(p))}
-			{const circuitSummaries = $derived(dv ? [] : parseCircuitSummaries(p))}
-			{const circuitBbox = $derived(p.kind === 'circuit' ? parseCircuitBbox(p.bbox) : null)}
+			{const links = $derived(dv ? dataViewerLinks(dv) : featureLinks(p, feature.lngLat))}
+			{const gridIds = $derived(showComputed && solvedCircuit ? parseFeatureGridIds(p) : [])}
+			{const gridName = $derived(
+				typeof p.grid_name === 'string' && p.grid_name.trim() ? p.grid_name.trim() : null
+			)}
+			{const collidingSeeds = $derived(
+				showComputed && solvedCircuit ? parseCollidingSeeds(p.grid_colliding_seeds) : []
+			)}
+			{const gridSeams = $derived(
+				showComputed && solvedCircuit ? parseGridSeams(p.grid_seams) : []
+			)}
+			{const circuitEdges = $derived(
+				showComputed && solvedCircuit ? parseCircuitEdges(p.circuit_edges) : []
+			)}
+			{const conductingEdges = $derived(
+				sortCircuitEdges(circuitEdges.filter((e) => !isBoundaryEdge(e.lk)))
+			)}
+			{const barrierEdges = $derived(
+				sortCircuitEdges(circuitEdges.filter((e) => isBoundaryEdge(e.lk)))
+			)}
+			{const circuitAnomalies = $derived(
+				showComputed && solvedCircuit ? parseCircuitAnomalies(p.circuit_anomalies) : []
+			)}
+			{const totalEdgeCount = $derived(
+				typeof p.circuit_edge_count === 'number' && p.circuit_edge_count > circuitEdges.length
+					? p.circuit_edge_count
+					: circuitEdges.length
+			)}
+			{const isSubstationFeature = $derived(!dv && !seam && !qaWarning && p.kind === 'substation')}
+			{const allCircuitSummaries = $derived(dv || seam || qaWarning ? [] : parseCircuitSummaries(p))}
+			{const busSummaries = $derived(showComputed ? allCircuitSummaries.filter(isSubstationBus) : [])}
+			{const mappedLineCircuits = $derived(
+				sortLineCircuits(allCircuitSummaries.filter((c) => c.k === 'mapped_circuit'))
+			)}
+			{const allLineCircuits = $derived(
+				sortLineCircuits(
+					(showComputed
+						? allCircuitSummaries
+						: allCircuitSummaries.filter((c) => c.k === 'mapped_circuit')
+					).filter((c) => !isSubstationBus(c))
+				)
+			)}
+			{const subSolverInfo = $derived(parseSubstationSolver(p.sub_solver))}
+			{const subNoBusReason = $derived(
+				showComputed && isSubstationFeature && busSummaries.length === 0
+					? substationNoBusReason(p, allLineCircuits.length > 0)
+					: null
+			)}
+			{const subConnectivityGroups = $derived(
+				showComputed && isSubstationFeature && busSummaries.length > 0
+					? groupCircuitsByBusSection(busSummaries, allLineCircuits)
+					: null
+			)}
+			{const featureBbox = $derived(
+				solvedCircuit || seam || qaWarning ? parseCircuitBbox(p.bbox) : null
+			)}
 			{const circuitTitleColor = $derived(
-				p.kind === 'circuit'
+				solvedCircuit
 					? voltageTextColor(
 							typeof p.max_voltage === 'number' ? p.max_voltage : undefined,
 							p.is_dc === true,
@@ -441,6 +941,32 @@ function featureLinks(p: Record<string, unknown>): FeatureLink[] {
 						)
 					: undefined
 			)}
+			{const busStrategy = $derived(
+				p.kind === 'substation_bus'
+					? substationStrategyInfo(p.mode_reason, p.circuit_kind, subSolverInfo)
+					: null
+			)}
+			{const busSectionLabel = $derived.by(() => {
+				if (p.kind !== 'substation_bus') return null;
+				const bi = Number(p.bus_index);
+				const bc = Number(p.bus_count);
+				return Number.isFinite(bc) && bc > 1 && Number.isFinite(bi) && bi > 0
+					? `Section ${bi} of ${bc}`
+					: 'Inferred section';
+			})}
+			{const busExcludeSubstation = $derived(
+				p.kind === 'substation_bus' ? (parseCircuitSubstations(p.substations)[0] ?? undefined) : undefined
+			)}
+			{const currentGridId = $derived(gridIds[0] ?? null)}
+			{const qaInfo = $derived(
+				qaWarning
+					? qaAnomalyInfo(
+							(typeof p.qa_kind === 'string' ? p.qa_kind : 'unmarked_crossing') as AnomalyKind
+						)
+					: null
+			)}
+			{const qaNodeId = $derived(qaWarning ? Number(p.qa_node_id) : 0)}
+			{const qaWayIds = $derived(qaWarning ? parseQaWayIds(p) : [])}
 
 			<section class="p-3.5">
 				<div class="mb-2 flex items-start justify-between gap-2">
@@ -461,6 +987,13 @@ function featureLinks(p: Record<string, unknown>): FeatureLink[] {
 							>
 								{dv.datasetName}
 							</span>
+						{:else if qaWarning}
+							<span
+								class="mb-1 inline-flex items-center gap-1 rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-medium text-amber-800 dark:bg-amber-400/15 dark:text-amber-300"
+							>
+								<AlertTriangle class="h-2.5 w-2.5 shrink-0" />
+								<span>Issue</span>
+							</span>
 						{/if}
 						<h3
 							class="text-sm font-semibold text-neutral-950 dark:text-white"
@@ -470,9 +1003,36 @@ function featureLinks(p: Record<string, unknown>): FeatureLink[] {
 						</h3>
 						{#if dv?.subtitle}
 							<p class="text-[11px] text-amber-600 dark:text-amber-400">{dv.subtitle}</p>
-						{:else if !dv && p.voltage_pretty}
+						{:else if qaWarning}
+							<p class="text-[11px] text-neutral-500 dark:text-neutral-400">
+								Node #{qaNodeId}{p.qa_parent_label ? ` · ${p.qa_parent_label}` : ''}
+							</p>
+						{:else if seam && p.seed_a && p.seed_b}
+							<p class="inline-flex items-center gap-1 text-[11px] font-medium text-rose-600 dark:text-rose-400">
+								<AlertTriangle class="h-3 w-3 shrink-0" />
+								<span>{p.seed_a} ↔ {p.seed_b}</span>
+							</p>
+						{:else if !dv && (p.voltage_pretty || p.circuit_kind === 'synthetic_circuit' || busSectionLabel)}
 							<p class="text-[11px] font-medium">
-								{@render voltageValues(String(p.voltage_pretty), p.is_dc === true)}
+								{#if p.voltage_pretty}
+									{@render voltageValues(String(p.voltage_pretty), p.is_dc === true)}
+								{/if}
+								{#if busSectionLabel}
+									<span class="font-normal text-neutral-500 dark:text-neutral-400">
+										{#if p.voltage_pretty} · {/if}<span
+											class="cursor-help underline decoration-dotted underline-offset-2"
+											title="Inferred electrically connected section inside this substation"
+											>{busSectionLabel}</span
+										>{#if busStrategy} · <span
+												class="cursor-help underline decoration-dotted underline-offset-2"
+												title={busStrategy.detail}>{busStrategy.label}</span
+											>{/if}
+									</span>
+								{:else if p.circuit_kind === 'synthetic_circuit'}
+									<span class="font-normal text-neutral-500 dark:text-neutral-400"
+										>{p.voltage_pretty ? ' · ' : ''}Inferred link</span
+									>
+								{/if}
 							</p>
 						{/if}
 					</div>
@@ -496,95 +1056,524 @@ function featureLinks(p: Record<string, unknown>): FeatureLink[] {
 					{/if}
 				</div>
 
-				{#if circuitBbox && onZoomToBbox}
+				{#if featureBbox && onZoomToBbox}
 					<div class="mb-2.5">
 						<button
 							type="button"
-							onclick={() => onZoomToBbox(circuitBbox)}
-							class="inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-amber-500/40 bg-amber-500/10 px-2.5 py-1.5 text-[11px] font-medium text-amber-800 transition-colors hover:bg-amber-500/20 dark:border-amber-400/35 dark:bg-amber-400/10 dark:text-amber-300 dark:hover:bg-amber-400/20"
+							onclick={() => onZoomToBbox(featureBbox)}
+							class={seam
+								? 'inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-rose-500/40 bg-rose-500/10 px-2.5 py-1.5 text-[11px] font-medium text-rose-700 transition-colors hover:bg-rose-500/20 dark:border-rose-400/35 dark:bg-rose-400/10 dark:text-rose-300 dark:hover:bg-rose-400/20'
+								: 'inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-amber-500/40 bg-amber-500/10 px-2.5 py-1.5 text-[11px] font-medium text-amber-800 transition-colors hover:bg-amber-500/20 dark:border-amber-400/35 dark:bg-amber-400/10 dark:text-amber-300 dark:hover:bg-amber-400/20'}
 						>
 							<Maximize2 class="h-3 w-3" />
-							<span>Zoom to fit</span>
+							<span>{seam ? 'Zoom to seam' : qaWarning ? 'Zoom to node' : 'Zoom to fit'}</span>
 						</button>
 					</div>
 				{/if}
 
-				<dl class="divide-y divide-neutral-200/80 dark:divide-neutral-800/70">
-					{#each rows as row}
-						{#snippet rowContent()}
-							{#if row.links}
-								<span class="inline-flex flex-wrap justify-end gap-1.5">
-									{#each row.links as link}
-										<a
-											href={link.href}
-											target="_blank"
-											rel="noopener noreferrer"
-											class="inline-flex items-center gap-0.5 text-amber-600 hover:underline dark:text-amber-400"
-										>
-											<span>{link.label}</span>
-											<ExternalLink class="h-2.5 w-2.5 shrink-0" />
-										</a>
+				{#if qaWarning && qaInfo}
+					<div class="space-y-2.5 text-[11px]">
+						<p class="leading-relaxed text-neutral-700 dark:text-neutral-300">
+							{qaInfo.summary}
+						</p>
+						<div
+							class="rounded-lg border border-amber-500/35 bg-amber-500/8 p-2 dark:border-amber-400/30 dark:bg-amber-400/10"
+						>
+							<div class="font-medium text-amber-800 dark:text-amber-300">How to fix in OSM</div>
+							<p class="mt-0.5 leading-snug text-neutral-700 dark:text-neutral-300">
+								{qaInfo.fixHint}
+							</p>
+						</div>
+						<div class="border-t border-neutral-200/80 pt-2 dark:border-neutral-800/80">
+							<div
+								class="mb-1.5 text-[10px] font-medium uppercase tracking-wider text-neutral-500 dark:text-neutral-400"
+							>
+								Involved OSM elements
+							</div>
+							<div class="flex flex-wrap gap-1.5">
+								{#if qaNodeId > 0}
+									<a
+										href={`https://www.openstreetmap.org/node/${qaNodeId}`}
+										target="_blank"
+										rel="noopener noreferrer"
+										class="inline-flex items-center gap-1 rounded-md border border-neutral-200 bg-neutral-50 px-1.5 py-0.5 text-[10px] font-medium text-neutral-800 hover:border-amber-500/50 hover:text-amber-700 dark:border-neutral-800 dark:bg-neutral-900 dark:text-neutral-200 dark:hover:text-amber-300"
+									>
+										<span>Node #{qaNodeId}</span>
+										<ExternalLink class="h-2.5 w-2.5 shrink-0" />
+									</a>
+								{/if}
+								{#each qaWayIds as wid (wid)}
+									<a
+										href={`https://www.openstreetmap.org/way/${wid}`}
+										target="_blank"
+										rel="noopener noreferrer"
+										class="inline-flex items-center gap-1 rounded-md border border-neutral-200 bg-neutral-50 px-1.5 py-0.5 text-[10px] font-medium text-neutral-800 hover:border-amber-500/50 hover:text-amber-700 dark:border-neutral-800 dark:bg-neutral-900 dark:text-neutral-200 dark:hover:text-amber-300"
+									>
+										<span>Way #{wid}</span>
+										<ExternalLink class="h-2.5 w-2.5 shrink-0" />
+									</a>
+								{/each}
+							</div>
+						</div>
+					</div>
+				{/if}
+
+				{#if rows.length > 0 || gridIds.length > 0 || (showComputed && solvedCircuit)}
+					<dl class="divide-y divide-neutral-200/80 dark:divide-neutral-800/70">
+						{#each rows as row}
+							{#snippet rowContent()}
+								{#if row.links}
+									<span class="inline-flex flex-wrap items-center justify-end gap-1.5">
+										{#if row.appendLinks}
+											<span>{row.value}</span>
+										{/if}
+										{#each row.links as link}
+											<a
+												href={link.href}
+												target="_blank"
+												rel="noopener noreferrer"
+												class="inline-flex items-center gap-0.5 text-amber-600 hover:underline dark:text-amber-400"
+											>
+												<span>{link.label}</span>
+												<ExternalLink class="h-2.5 w-2.5 shrink-0" />
+											</a>
+										{/each}
+									</span>
+								{:else}
+									{row.value}
+								{/if}
+							{/snippet}
+							{@render metadataRow(row.label, rowContent)}
+						{/each}
+
+						{#if gridIds.length > 0}
+							{#snippet gridContent()}
+								<span class="inline-flex flex-wrap items-center justify-end gap-x-2 gap-y-0.5">
+									{#each gridIds as gridId}
+										{const isIsolated = $derived(activeGridIds.includes(gridId))}
+										<span class="inline-flex items-center gap-1">
+											<span>{gridIds.length === 1 && gridName ? gridName : gridId}</span>
+											{#if onIsolateGrid}
+												<button
+													type="button"
+													onclick={() => onIsolateGrid(gridId)}
+													aria-label={isIsolated
+														? `Clear grid filter (${gridId})`
+														: `Isolate grid (${gridId})`}
+													aria-pressed={isIsolated}
+													title={isIsolated
+														? `Clear grid filter (${gridId})`
+														: `Isolate grid (${gridId})`}
+													class={isIsolated
+														? 'inline-flex items-center rounded bg-amber-500/20 p-0.5 text-amber-700 hover:bg-amber-500/30 dark:text-amber-300'
+														: 'inline-flex items-center rounded p-0.5 text-amber-600 hover:bg-amber-500/15 hover:text-amber-700 dark:text-amber-400 dark:hover:text-amber-300'}
+												>
+													<Filter class="h-3 w-3" />
+												</button>
+											{/if}
+										</span>
 									{/each}
 								</span>
-							{:else}
-								{row.value}
-							{/if}
-						{/snippet}
-						{@render metadataRow(row.label, rowContent)}
-					{/each}
+							{/snippet}
+							{@render metadataRow(gridIds.length > 1 ? 'Grids' : 'Grid', gridContent)}
+						{:else if showComputed && solvedCircuit}
+							{#snippet ungriddedContent()}
+								<span class="font-normal text-neutral-500 dark:text-neutral-400">
+									{ungriddedReasonLabel(p)}
+								</span>
+							{/snippet}
+							{@render metadataRow('Grid', ungriddedContent)}
+						{/if}
+					</dl>
+				{/if}
 
-					{#if gridIds.length > 0}
-						{#snippet gridContent()}
-							<span class="inline-flex flex-wrap items-center justify-end gap-x-2 gap-y-0.5">
-								{#each gridIds as gridId}
-									{const isIsolated = $derived(activeGridIds.includes(gridId))}
-									<span class="inline-flex items-center gap-1">
-										<span>{gridId}</span>
-										{#if onIsolateGrid}
+				{#if showComputed && solvedCircuit && circuitAnomalies.length > 0}
+					{const solvedCid = $derived(extractSolvedCircuitId(p) ?? undefined)}
+					<div
+						class="mt-2.5 rounded-lg border border-amber-500/35 bg-amber-500/8 p-2 text-[11px] dark:border-amber-400/30 dark:bg-amber-400/10"
+					>
+						<div class="flex items-center gap-1.5 font-medium text-amber-800 dark:text-amber-300">
+							<AlertTriangle class="h-3.5 w-3.5 shrink-0" />
+							<span>
+								{circuitAnomalies.length === 1
+									? '1 issue'
+									: `${circuitAnomalies.length} issues`}
+							</span>
+						</div>
+						<ul class="mt-1 space-y-0.5">
+							{#each circuitAnomalies as anom (`${anom.nid}:${anom.k}`)}
+								<li>
+									{#if onOpenQaWarning}
+										<button
+											type="button"
+											onclick={() => onOpenQaWarning(anom, title, solvedCid)}
+											class="flex w-full items-center justify-between gap-2 rounded px-1 py-0.5 text-left text-[11px] transition-colors hover:bg-amber-500/15"
+										>
+											<span class="min-w-0 truncate text-neutral-800 dark:text-neutral-200">
+												{anomalyKindLabel(anom.k)}
+											</span>
+											<span class="inline-flex shrink-0 items-center gap-0.5 text-[10px] font-medium text-amber-700 dark:text-amber-300">
+												<span>Inspect</span>
+												<ChevronRight class="h-2.5 w-2.5 shrink-0" />
+											</span>
+										</button>
+									{:else}
+										<div class="flex items-center justify-between gap-2 text-[11px]">
+											<span class="text-neutral-700 dark:text-neutral-300">
+												{anomalyKindLabel(anom.k)}
+											</span>
+											<a
+												href={`https://www.openstreetmap.org/node/${anom.nid}`}
+												target="_blank"
+												rel="noopener noreferrer"
+												class="inline-flex shrink-0 items-center gap-0.5 text-amber-700 hover:underline dark:text-amber-300"
+											>
+												<span>node #{anom.nid}</span>
+												<ExternalLink class="h-2.5 w-2.5 shrink-0" />
+											</a>
+										</div>
+									{/if}
+								</li>
+							{/each}
+						</ul>
+					</div>
+				{/if}
+
+				{#if solvedCircuit && collidingSeeds.length > 1 && gridIds.length > 0}
+					{const others = $derived(otherCollidingSeeds(gridIds[0], collidingSeeds))}
+					<div
+						class="mt-2.5 rounded-lg border border-rose-500/35 bg-rose-500/8 p-2 text-[11px] dark:border-rose-400/30 dark:bg-rose-500/10"
+					>
+						<div class="flex items-center gap-1.5 font-medium text-rose-700 dark:text-rose-300">
+							<AlertTriangle class="h-3.5 w-3.5 shrink-0" />
+							<span>Grid overlaps {others.join(', ')}</span>
+						</div>
+						{#if gridSeams.length > 0 && onJumpToSeam}
+							<ul class="mt-1.5 space-y-0.5">
+								{#each gridSeams.slice(0, 3) as s}
+									<li>
+										<button
+											type="button"
+											onclick={() => onJumpToSeam(s)}
+											class="group flex w-full items-center justify-between gap-2 rounded px-1 py-0.5 text-left transition-colors hover:bg-rose-500/15"
+										>
+											<span class="min-w-0 truncate text-neutral-700 dark:text-neutral-300">
+												{s.label ?? seamReasonLabel(s.reason)}
+											</span>
+											<ArrowRight
+												class="h-3 w-3 shrink-0 text-rose-500 transition-colors group-hover:text-rose-700 dark:text-rose-400 dark:group-hover:text-rose-200"
+											/>
+										</button>
+									</li>
+								{/each}
+							</ul>
+						{/if}
+					</div>
+				{/if}
+
+				{#if showComputed && solvedCircuit && conductingEdges.length > 0}
+					<div class="mt-2.5 border-t border-neutral-200/80 pt-2 dark:border-neutral-800/80">
+						<div class="mb-1.5 flex items-center justify-between gap-2">
+							<span
+								class="text-[10px] font-medium uppercase tracking-wider text-neutral-500 dark:text-neutral-400"
+							>
+								{#if totalEdgeCount > circuitEdges.length}
+									Connections ({conductingEdges.length}+)
+								{:else}
+									{conductingEdges.length === 1
+										? 'Connection'
+										: `Connections (${conductingEdges.length})`}
+								{/if}
+							</span>
+							{#if totalEdgeCount > circuitEdges.length}
+								<span class="text-[10px] text-neutral-400 dark:text-neutral-500">
+									Showing {circuitEdges.length} of {totalEdgeCount}
+								</span>
+							{/if}
+						</div>
+						<ul class="divide-y divide-neutral-200/70 dark:divide-neutral-800/70">
+							{#each conductingEdges as edge (`${edge.id}:${edge.lk}:${edge.vid ?? 0}`)}
+								{@render circuitEdgeItem(edge, currentGridId, busExcludeSubstation)}
+							{/each}
+						</ul>
+					</div>
+				{/if}
+
+				{#if showComputed && solvedCircuit && barrierEdges.length > 0}
+					{const isBarriersOpen = $derived(barriersOpen[i] === true)}
+					<div class="mt-2.5 border-t border-neutral-200/80 pt-2 dark:border-neutral-800/80">
+						<button
+							type="button"
+							onclick={() => {
+								barriersOpen[i] = !isBarriersOpen;
+							}}
+							aria-expanded={isBarriersOpen}
+							class="flex w-full items-center justify-between gap-2 text-left text-[10px] font-medium uppercase tracking-wider text-neutral-500 transition-colors hover:text-neutral-800 dark:text-neutral-400 dark:hover:text-neutral-200"
+						>
+							<span>
+								{barrierEdges.length === 1
+									? 'Barrier (1)'
+									: `Barriers (${barrierEdges.length})`}
+							</span>
+							{#if isBarriersOpen}
+								<ChevronDown class="h-3 w-3 shrink-0" />
+							{:else}
+								<ChevronRight class="h-3 w-3 shrink-0" />
+							{/if}
+						</button>
+						{#if isBarriersOpen}
+							<ul class="mt-1.5 divide-y divide-neutral-200/70 dark:divide-neutral-800/70">
+								{#each barrierEdges as edge (`${edge.id}:${edge.lk}:${edge.vid ?? 0}`)}
+									{@render circuitEdgeItem(edge, currentGridId, busExcludeSubstation)}
+								{/each}
+							</ul>
+						{/if}
+					</div>
+				{/if}
+
+				{#if isSubstationFeature && showComputed && (mappedLineCircuits.length > 0 || busSummaries.length > 0 || allLineCircuits.length > 0 || subNoBusReason)}
+					{const excludeSubstation = $derived(
+						typeof p.name === 'string' ? p.name.trim() || undefined : undefined
+					)}
+					<div class="mt-2.5 border-t border-neutral-200/80 pt-2 dark:border-neutral-800/80">
+						<div
+							role="tablist"
+							aria-label="Substation circuits and connectivity"
+							class="mb-2 grid grid-cols-2 gap-1 rounded-lg bg-neutral-100 p-0.5 dark:bg-neutral-900"
+						>
+							<button
+								type="button"
+								role="tab"
+								aria-selected={subTab === 'circuits'}
+								onclick={() => selectSubTab('circuits')}
+								class="rounded-md px-2 py-1 text-[11px] font-medium transition-colors {subTab ===
+								'circuits'
+									? 'bg-white text-neutral-950 shadow-xs dark:bg-neutral-800 dark:text-white'
+									: 'text-neutral-500 hover:text-neutral-800 dark:text-neutral-400 dark:hover:text-neutral-200'}"
+							>
+								Circuits
+							</button>
+							<button
+								type="button"
+								role="tab"
+								aria-selected={subTab === 'connectivity'}
+								onclick={() => selectSubTab('connectivity')}
+								class="rounded-md px-2 py-1 text-[11px] font-medium transition-colors {subTab ===
+								'connectivity'
+									? 'bg-white text-neutral-950 shadow-xs dark:bg-neutral-800 dark:text-white'
+									: 'text-neutral-500 hover:text-neutral-800 dark:text-neutral-400 dark:hover:text-neutral-200'}"
+							>
+								Connectivity
+							</button>
+						</div>
+
+						{#if subTab === 'circuits'}
+							{#if mappedLineCircuits.length > 0 && onViewCircuits}
+								{#if mappedLineCircuits.length > 1}
+									<div class="mb-1.5 flex items-center justify-end">
+										<button
+											type="button"
+											onclick={() => onViewCircuits(mappedLineCircuits, p)}
+											class="rounded-md border border-amber-500/40 bg-amber-500/10 px-2 py-0.5 text-[10px] font-medium text-amber-700 transition-colors hover:bg-amber-500/20 dark:border-amber-400/35 dark:text-amber-300 dark:hover:bg-amber-400/20"
+										>
+											View all
+										</button>
+									</div>
+								{/if}
+								<ul class="divide-y divide-neutral-200/70 dark:divide-neutral-800/70">
+									{#each mappedLineCircuits as circuit (circuit.id)}
+										{@render circuitSummaryItem(circuit, p, excludeSubstation)}
+									{/each}
+								</ul>
+							{:else}
+								<p class="py-1 text-[11px] text-neutral-500 dark:text-neutral-400">
+									No mapped OSM circuits
+								</p>
+							{/if}
+						{:else if subConnectivityGroups}
+							<ul class="space-y-2.5">
+								{#each subConnectivityGroups.sections as sec, idx (sec.bus.id)}
+									{const secGrid = $derived(sec.bus.g ?? null)}
+									{const strategy = $derived(
+										substationStrategyInfo(sec.bus.mr, sec.bus.k, subSolverInfo)
+									)}
+									{const secTitle = $derived(
+										busSummaries.length === 1
+											? 'Inferred section'
+											: `Section ${idx + 1} of ${busSummaries.length}`
+									)}
+									{const qaCount = $derived(sec.bus.anoms?.length ?? 0)}
+									<li
+										onmouseenter={() => onHoverCircuitId?.(sec.bus.id)}
+										onmouseleave={() => onHoverCircuitId?.(null)}
+										class="overflow-hidden rounded-lg border border-neutral-200 bg-white dark:border-neutral-800 dark:bg-neutral-950/60"
+									>
+										{#if onViewCircuits}
 											<button
 												type="button"
-												onclick={() => onIsolateGrid(gridId)}
-												aria-label={isIsolated
-													? `Clear grid filter (${gridId})`
-													: `Isolate grid (${gridId})`}
-												aria-pressed={isIsolated}
-												title={isIsolated
-													? `Clear grid filter (${gridId})`
-													: `Isolate grid (${gridId})`}
-												class={isIsolated
-													? 'inline-flex items-center rounded bg-amber-500/20 p-0.5 text-amber-700 hover:bg-amber-500/30 dark:text-amber-300'
-													: 'inline-flex items-center rounded p-0.5 text-amber-600 hover:bg-amber-500/15 hover:text-amber-700 dark:text-amber-400 dark:hover:text-amber-300'}
+												onclick={() => onViewCircuits([sec.bus], p)}
+												class="group flex w-full items-center justify-between gap-2 border-b border-neutral-200/90 bg-neutral-100/90 px-2.5 py-2 text-left transition-colors hover:bg-neutral-200/70 dark:border-neutral-800 dark:bg-neutral-900/90 dark:hover:bg-neutral-800/80"
 											>
-												<Filter class="h-3 w-3" />
+												<div class="min-w-0">
+													<div class="flex flex-wrap items-center gap-1.5">
+														<span
+															class="text-[10px] font-semibold uppercase tracking-wider text-neutral-700 dark:text-neutral-200"
+														>
+															{secTitle}
+														</span>
+														<span
+															class="cursor-help rounded bg-white/90 px-1.5 py-0.5 text-[10px] font-medium text-neutral-600 ring-1 ring-neutral-200/90 dark:bg-neutral-800 dark:text-neutral-300 dark:ring-neutral-700/80"
+															title={strategy.detail}
+														>
+															{strategy.label}
+														</span>
+														{#if qaCount > 0}
+															<span
+																class="inline-flex items-center gap-0.5 rounded bg-amber-500/15 px-1 py-0.5 text-[10px] font-medium text-amber-800 dark:bg-amber-400/15 dark:text-amber-300"
+																title={`${qaCount} ${qaCount === 1 ? 'issue' : 'issues'} — click section to inspect`}
+															>
+																<AlertTriangle class="h-2.5 w-2.5 shrink-0" />
+																<span>{qaCount}</span>
+															</span>
+														{/if}
+													</div>
+													<div class="mt-0.5 flex flex-wrap items-center gap-x-1.5 text-[11px]">
+														{#if sec.bus.v}
+															<span class="font-medium">
+																{@render voltageValues(sec.bus.v, sec.bus.dc === true)}
+															</span>
+															<span class="text-neutral-400 dark:text-neutral-500" aria-hidden="true">·</span>
+														{/if}
+														<span class="text-neutral-500 dark:text-neutral-400">
+															{secGrid ?? 'Isolated'}
+														</span>
+													</div>
+												</div>
+												<ArrowRight
+													class="h-3.5 w-3.5 shrink-0 text-neutral-400 transition-colors group-hover:text-amber-600 dark:text-neutral-500 dark:group-hover:text-amber-400"
+												/>
 											</button>
+										{:else}
+											<div
+												class="border-b border-neutral-200/90 bg-neutral-100/90 px-2.5 py-2 dark:border-neutral-800 dark:bg-neutral-900/90"
+											>
+												<div
+													class="text-[10px] font-semibold uppercase tracking-wider text-neutral-700 dark:text-neutral-200"
+												>
+													{secTitle}
+												</div>
+											</div>
 										{/if}
-									</span>
+										{#if sec.circuits.length > 0 && onViewCircuits}
+											<ul class="divide-y divide-neutral-200/60 p-1 dark:divide-neutral-800/60">
+												{#each sec.circuits as circuit (circuit.id)}
+													{@render circuitSummaryItem(
+														circuit,
+														p,
+														excludeSubstation,
+														secGrid,
+														sec.bus.id
+													)}
+												{/each}
+											</ul>
+										{:else}
+											<p class="px-2.5 py-2 text-[11px] text-neutral-400 dark:text-neutral-500">
+												No connected circuits
+											</p>
+										{/if}
+									</li>
 								{/each}
-							</span>
-						{/snippet}
-						{@render metadataRow(gridIds.length > 1 ? 'Grids' : 'Grid', gridContent)}
-					{/if}
-				</dl>
-
-				{#if onViewCircuits && circuitSummaries.length > 0}
+							</ul>
+							{#if subConnectivityGroups.excluded.length > 0 && onViewCircuits}
+								<div class="mt-2.5 border-t border-neutral-200/70 pt-2 dark:border-neutral-800/70">
+									<div class="mb-1 text-[10px] font-medium uppercase tracking-wider text-neutral-500 dark:text-neutral-400">
+										Not connected ({subConnectivityGroups.excluded.length})
+									</div>
+									<ul class="divide-y divide-neutral-200/70 dark:divide-neutral-800/70">
+										{#each subConnectivityGroups.excluded as item (item.circuit.id)}
+											{const desc = $derived(circuitDescription(item.circuit, excludeSubstation))}
+											{const nameColor = $derived(
+												voltageTextColor(item.circuit.mv, item.circuit.dc, isDarkUi)
+											)}
+											{#snippet excludedMeta()}
+												{#if item.circuit.v}
+													<span>{item.circuit.v}</span>
+													<span aria-hidden="true">·</span>
+												{/if}
+												{#if item.circuit.km !== undefined}
+													<span>{formatCircuitKm(item.circuit.km)}</span>
+													<span aria-hidden="true">·</span>
+												{/if}
+												{#if item.isIntertie}
+													<span class="font-medium text-indigo-600 dark:text-indigo-400">
+														Intertie
+													</span>
+													<span aria-hidden="true">·</span>
+												{/if}
+												<span>{item.reason}</span>
+											{/snippet}
+											{@render graphRow({
+												label: desc,
+												color: nameColor,
+												onOpen: () => onViewCircuits([item.circuit], p),
+												onHoverStart: () => onHoverCircuitId?.(item.circuit.id),
+												onHoverEnd: () => onHoverCircuitId?.(null),
+												meta: excludedMeta
+											})}
+										{/each}
+									</ul>
+								</div>
+							{/if}
+						{:else}
+							<div>
+								{#if subNoBusReason}
+									<p class="px-1 text-[11px] text-neutral-500 dark:text-neutral-400">
+										{subNoBusReason}
+									</p>
+								{/if}
+								{#if allLineCircuits.length > 0 && onViewCircuits}
+									<ul class="mt-2 divide-y divide-neutral-200/70 border-t border-neutral-200/80 pt-2 dark:divide-neutral-800/70 dark:border-neutral-800/80">
+										{#each allLineCircuits as circuit (circuit.id)}
+											{@render circuitSummaryItem(circuit, p, excludeSubstation)}
+										{/each}
+									</ul>
+								{/if}
+							</div>
+						{/if}
+					</div>
+				{:else if onViewCircuits && allLineCircuits.length > 0}
 					{const excludeSubstation = $derived(
-						p.kind === 'substation' && typeof p.name === 'string'
+						isSubstationFeature && typeof p.name === 'string'
 							? p.name.trim() || undefined
 							: undefined
+					)}
+					{const hasMappedLine = $derived(
+						allLineCircuits.some((c) => c.k === 'mapped_circuit')
+					)}
+					{const hasInferredLine = $derived(
+						allLineCircuits.some((c) => c.k !== 'mapped_circuit')
 					)}
 					<div class="mt-2.5 border-t border-neutral-200/80 pt-2 dark:border-neutral-800/80">
 						<div class="mb-1.5 flex items-center justify-between gap-2">
 							<span
 								class="text-[10px] font-medium uppercase tracking-wider text-neutral-500 dark:text-neutral-400"
 							>
-								{circuitSummaries.length === 1
-									? 'Circuit'
-									: `Circuits (${circuitSummaries.length})`}
+								{#if hasMappedLine && hasInferredLine}
+									Circuits & links ({allLineCircuits.length})
+								{:else if hasInferredLine}
+									{allLineCircuits.length === 1
+										? 'Inferred link'
+										: `Inferred links (${allLineCircuits.length})`}
+								{:else}
+									{allLineCircuits.length === 1
+										? 'Circuit'
+										: `Circuits (${allLineCircuits.length})`}
+								{/if}
 							</span>
-							{#if circuitSummaries.length > 1}
+							{#if allLineCircuits.length > 1}
 								<button
 									type="button"
-									onclick={() => onViewCircuits(circuitSummaries)}
+									onclick={() => onViewCircuits(allLineCircuits, p)}
 									class="rounded-md border border-amber-500/40 bg-amber-500/10 px-2 py-0.5 text-[10px] font-medium text-amber-700 transition-colors hover:bg-amber-500/20 dark:border-amber-400/35 dark:text-amber-300 dark:hover:bg-amber-400/20"
 								>
 									View all
@@ -592,33 +1581,8 @@ function featureLinks(p: Record<string, unknown>): FeatureLink[] {
 							{/if}
 						</div>
 						<ul class="divide-y divide-neutral-200/70 dark:divide-neutral-800/70">
-							{#each circuitSummaries as circuit (circuit.id)}
-								{const desc = $derived(circuitDescription(circuit, excludeSubstation))}
-								{const subtext = $derived(circuitSubtext(circuit))}
-								{const nameColor = $derived(voltageTextColor(circuit.mv, circuit.dc, isDarkUi))}
-								<li class="flex items-center justify-between gap-2 py-1.5 first:pt-0 last:pb-0">
-									<div class="min-w-0">
-										<div
-											class="truncate font-medium text-neutral-900 dark:text-neutral-100"
-											style:color={nameColor}
-											title={desc}
-										>
-											{desc}
-										</div>
-										{#if subtext}
-											<div class="text-[11px] text-neutral-500 dark:text-neutral-400">
-												{subtext}
-											</div>
-										{/if}
-									</div>
-									<button
-										type="button"
-										onclick={() => onViewCircuits([circuit])}
-										class="shrink-0 rounded-md border border-amber-500/40 bg-amber-500/10 px-2 py-0.5 text-[11px] font-medium text-amber-700 transition-colors hover:bg-amber-500/20 dark:border-amber-400/35 dark:text-amber-300 dark:hover:bg-amber-400/20"
-									>
-										View
-									</button>
-								</li>
+							{#each allLineCircuits as circuit (circuit.id)}
+								{@render circuitSummaryItem(circuit, p, excludeSubstation)}
 							{/each}
 						</ul>
 					</div>
