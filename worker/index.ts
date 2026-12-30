@@ -1,7 +1,7 @@
 // Cloudflare Worker with Static Assets edge router for powermap-web.
-// - /*                               -> Static SvelteKit SPA, sprites, power-overlay.json (handled before Worker via run_worker_first)
-// - /tiles/power/{z}/{x}/{y}         -> Tiered edge cache (SWR) -> Martin MVT tile backend via Cloudflare Tunnel
-// - /tiles/history/{z}/{x}/{y}       -> Tiered edge cache (long TTL) -> Martin historical MVT backend via Cloudflare Tunnel
+// - /*                                 -> Static SvelteKit SPA, sprites, power-overlay.json (handled before Worker via run_worker_first)
+// - /tiles/power/{z}/{x}/{y}[.pbf]     -> Tiered edge cache (SWR) -> Martin MVT tile backend via Cloudflare Workers VPC Service binding
+// - /tiles/history/{z}/{x}/{y}[.pbf]   -> Tiered edge cache (long TTL) -> Martin historical MVT backend via Cloudflare Workers VPC Service binding
 // - /tiles/raster/{z}/{x}/{y}[@2x].png -> Tiered edge cache (SWR) -> Martin server-side raster PNGs
 
 export interface Env {
@@ -12,6 +12,7 @@ export interface Env {
 
 const VECTOR_TILE_PATH_RE = /^\/tiles\/(power|history)\/(\d+)\/(\d+)\/(\d+)(?:\.pbf)?$/;
 const RASTER_TILE_PATH_RE = /^\/tiles\/raster\/(\d+)\/(\d+)\/(\d+)(@2x)?\.png$/;
+const STALE_CACHE_SECONDS = 604800; // Keep tiles in edge cache for 7d for SWR / stale-if-error
 
 function corsHeaders(extra: Record<string, string> = {}): Headers {
 	const headers = new Headers(extra);
@@ -20,26 +21,22 @@ function corsHeaders(extra: Record<string, string> = {}): Headers {
 	return headers;
 }
 
-const STALE_CACHE_SECONDS = 604800; // Keep tiles in edge cache for 7d to serve stale-while-revalidate / stale-if-error
-
 function isRefreshRequested(request: Request, url: URL): boolean {
 	if (url.searchParams.has('fresh')) return true;
 	const cc = request.headers.get('Cache-Control')?.toLowerCase() ?? '';
 	if (cc.includes('no-cache')) return true;
-	const pragma = request.headers.get('Pragma')?.toLowerCase() ?? '';
-	return pragma.includes('no-cache');
+	return (request.headers.get('Pragma')?.toLowerCase() ?? '').includes('no-cache');
 }
 
 async function fetchOriginTile(
 	env: Env,
 	upstreamPath: string,
-	method: string,
-	acceptEncoding: string
+	method: string
 ): Promise<Response | null> {
 	try {
 		return await env.TILE_ORIGIN.fetch(`http://ohmsm-martin${upstreamPath}`, {
 			method,
-			headers: { 'Accept-Encoding': acceptEncoding }
+			headers: { 'Accept-Encoding': 'gzip' }
 		});
 	} catch {
 		return null;
@@ -60,13 +57,21 @@ function buildClientHeaders(
 	return headers;
 }
 
+function responseBody(res: Response, head: boolean): ReadableStream | null {
+	if (head || res.status === 204) {
+		void res.body?.cancel();
+		return null;
+	}
+	return res.body;
+}
+
 function buildCacheableResponse(upstreamRes: Response, cachedAtMs: number): Response {
 	const headers = new Headers(upstreamRes.headers);
 	headers.set('Cache-Control', `public, s-maxage=${STALE_CACHE_SECONDS}`);
 	headers.set('Access-Control-Allow-Origin', '*');
 	headers.set('Vary', 'Accept-Encoding');
 	headers.set('X-Cached-At', String(cachedAtMs));
-	return new Response(upstreamRes.body, {
+	return new Response(responseBody(upstreamRes, false), {
 		status: upstreamRes.status,
 		headers
 	});
@@ -85,7 +90,7 @@ async function handleTileRequest(
 		return new Response('Method Not Allowed', { status: 405 });
 	}
 
-	let upstreamPath = url.pathname.replace(/^\/tiles/, '');
+	let upstreamPath: string;
 	let clientCacheControl =
 		'public, max-age=1800, s-maxage=21600, stale-while-revalidate=86400, stale-if-error=604800';
 	let freshTtlSeconds = 21600;
@@ -125,13 +130,13 @@ async function handleTileRequest(
 			freshTtlSeconds = 3600;
 			allowRefresh = true;
 		}
-	} else if (url.pathname.startsWith('/tiles/raster/')) {
+	} else {
 		return new Response('Not Found', { status: 404, headers: corsHeaders() });
 	}
 
+	const isHead = request.method === 'HEAD';
 	const cache = caches.default;
-	const cacheKey = new Request(`${url.origin}${url.pathname}`, { method: 'GET' });
-	const acceptEncoding = request.headers.get('Accept-Encoding') || 'gzip';
+	const cacheKey = new Request(`${url.origin}/tiles${upstreamPath}`, { method: 'GET' });
 	const refresh = allowRefresh && isRefreshRequested(request, url);
 
 	if (!refresh) {
@@ -146,7 +151,7 @@ async function handleTileRequest(
 				// refresh in the background; failed/5xx origin responses leave the stale entry intact.
 				ctx.waitUntil(
 					(async () => {
-						const bgRes = await fetchOriginTile(env, upstreamPath, 'GET', 'gzip');
+						const bgRes = await fetchOriginTile(env, upstreamPath, 'GET');
 						if (bgRes?.ok) {
 							await cache.put(cacheKey, buildCacheableResponse(bgRes, Date.now()));
 						}
@@ -154,14 +159,14 @@ async function handleTileRequest(
 				);
 			}
 
-			return new Response(request.method === 'HEAD' ? null : cached.body, {
+			return new Response(responseBody(cached, isHead), {
 				status: cached.status,
 				headers: buildClientHeaders(cached.headers, clientCacheControl, isFresh ? 'HIT' : 'STALE')
 			});
 		}
 	}
 
-	const upstreamRes = await fetchOriginTile(env, upstreamPath, request.method, acceptEncoding);
+	const upstreamRes = await fetchOriginTile(env, upstreamPath, request.method);
 	if (!upstreamRes) {
 		return new Response('Tile origin unavailable', {
 			status: 503,
@@ -170,7 +175,7 @@ async function handleTileRequest(
 	}
 
 	if (!upstreamRes.ok) {
-		return new Response(upstreamRes.body, {
+		return new Response(responseBody(upstreamRes, isHead), {
 			status: upstreamRes.status,
 			headers: buildClientHeaders(
 				upstreamRes.headers,
@@ -180,13 +185,11 @@ async function handleTileRequest(
 		});
 	}
 
-	const now = Date.now();
-	if (request.method === 'GET') {
-		const cacheable = buildCacheableResponse(upstreamRes.clone(), now);
-		ctx.waitUntil(cache.put(cacheKey, cacheable));
+	if (!isHead) {
+		ctx.waitUntil(cache.put(cacheKey, buildCacheableResponse(upstreamRes.clone(), Date.now())));
 	}
 
-	return new Response(upstreamRes.body, {
+	return new Response(responseBody(upstreamRes, isHead), {
 		status: upstreamRes.status,
 		headers: buildClientHeaders(
 			upstreamRes.headers,
@@ -197,16 +200,22 @@ async function handleTileRequest(
 }
 
 function handleGeoRequest(request: Request): Response {
+	if (request.method === 'OPTIONS') {
+		return new Response(null, { status: 204, headers: corsHeaders() });
+	}
 	if (request.method !== 'GET' && request.method !== 'HEAD') {
 		return new Response('Method Not Allowed', { status: 405 });
 	}
 	const cf = (request as Request & { cf?: IncomingRequestCfProperties }).cf;
-	const payload = {
-		country: typeof cf?.country === 'string' ? cf.country : null,
-		latitude: cf?.latitude ?? null,
-		longitude: cf?.longitude ?? null
-	};
-	return new Response(JSON.stringify(payload), {
+	const body =
+		request.method === 'HEAD'
+			? null
+			: JSON.stringify({
+					country: typeof cf?.country === 'string' ? cf.country : null,
+					latitude: cf?.latitude ?? null,
+					longitude: cf?.longitude ?? null
+				});
+	return new Response(body, {
 		status: 200,
 		headers: corsHeaders({
 			'Content-Type': 'application/json; charset=utf-8',
@@ -222,11 +231,7 @@ export default {
 		if (url.pathname === '/api/geo') {
 			return handleGeoRequest(request);
 		}
-		if (
-			url.pathname.startsWith('/tiles/power') ||
-			url.pathname.startsWith('/tiles/history') ||
-			url.pathname.startsWith('/tiles/raster/')
-		) {
+		if (url.pathname === '/tiles' || url.pathname.startsWith('/tiles/')) {
 			return handleTileRequest(request, env, url, ctx);
 		}
 

@@ -1,30 +1,16 @@
 #!/usr/bin/env node
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { registerHooks } from 'node:module';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-
-registerHooks({
-	resolve(specifier, context, nextResolve) {
-		if (specifier.endsWith('.js') && specifier.startsWith('.')) {
-			try {
-				return nextResolve(specifier, context);
-			} catch {
-				return nextResolve(specifier.replace(/\.js$/, '.ts'), context);
-			}
-		}
-		return nextResolve(specifier, context);
-	}
-});
-
-const {
+import {
 	GENERATOR_POLYGON_COLORS,
 	HVDC_COLORS,
 	HVDC_MIN_VOLTS,
+	MAP_THEME_COLORS,
 	MISSING_VOLTAGE_COLOR,
 	VOLTAGE_TIERS
-} = await import('../src/lib/style/palette.ts');
+} from '../src/lib/style/palette.ts';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const templatePath = resolve(__dirname, '../src/lib/style/ohmsm.mapcss');
@@ -68,9 +54,10 @@ function buildVoltageColorRules(opts: {
 	return lines.join('\n');
 }
 
+const dark = MAP_THEME_COLORS.dark;
 const lineColorProps = (color: string, isHvdc: boolean) =>
 	isHvdc
-		? [`color: ${color};`, 'casing-color: #09090b;', 'casing-width: 1;']
+		? [`color: ${color};`, `casing-color: ${dark.halo};`, 'casing-width: 1;']
 		: [`color: ${color};`];
 
 const replacements: Record<string, string> = {
@@ -108,7 +95,12 @@ const replacements: Record<string, string> = {
 		props: (color) => [`color: ${color};`, `fill-color: ${color};`]
 	}),
 	GENERATOR_OUTLINE_COLOR: GENERATOR_POLYGON_COLORS.outline,
-	GENERATOR_FILL_COLOR: GENERATOR_POLYGON_COLORS.fill
+	GENERATOR_FILL_COLOR: GENERATOR_POLYGON_COLORS.fill,
+	LABEL_COLOR: dark.label,
+	HALO_COLOR: dark.halo,
+	CONSTRUCTION_COLOR: dark.construction,
+	DISUSED_COLOR: dark.disused,
+	PLANT_OUTLINE_COLOR: dark.plantOutline
 };
 
 const template = readFileSync(templatePath, 'utf8');

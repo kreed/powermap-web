@@ -13,18 +13,18 @@ import {
 	updatePowerTimeFilter
 } from '#lib/style/power-layers.js';
 
-export const HISTORY_CLICKABLE_LAYER_IDS = clickableLayerIds(HISTORY_LAYER_PREFIX);
+export const HISTORY_CLICKABLE_LAYER_IDS = clickableLayerIds(HISTORY_LAYER_PREFIX, false);
 
 const MODE_HANDOFF_TIMEOUT_MS = 2_000;
 const MIN_FILTER_INTERVAL_MS = 33;
 const FILTER_BACKPRESSURE_TIMEOUT_MS = 1_000;
 
-export interface OverlayConfig {
+interface OverlayConfig {
 	visibility: LayerVisibility;
 	isDarkBg: boolean;
 }
 
-export function ensureLiveOverlay(
+function ensureLiveOverlay(
 	map: maplibregl.Map,
 	cfg: OverlayConfig,
 	showLive: boolean,
@@ -51,7 +51,7 @@ export function ensureLiveOverlay(
 	updatePowerParallax(map);
 }
 
-export function attachHistoryOverlay(
+function attachHistoryOverlay(
 	map: maplibregl.Map,
 	cfg: OverlayConfig,
 	ts: number,
@@ -97,7 +97,7 @@ export function attachMapOverlays(
 	}
 }
 
-export interface ModeHandoff {
+interface ModeHandoff {
 	sync(
 		map: maplibregl.Map | undefined,
 		styleLoaded: boolean,
@@ -202,7 +202,7 @@ export function createModeHandoff(): ModeHandoff {
 	return { sync, reset, cancel };
 }
 
-export interface FilterScheduler {
+interface FilterScheduler {
 	schedule(ts: number): void;
 	cancel(): void;
 }
