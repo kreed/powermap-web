@@ -32,7 +32,6 @@ export type NonBridgingReason =
 export type CircuitLinkKind =
 	| 'shared_node'
 	| 'substation_endpoint'
-	| 'unmarked_crossing'
 	| 'voltage_mismatch'
 	| 'dc_converter'
 	| 'async_tie'
@@ -40,8 +39,7 @@ export type CircuitLinkKind =
 	| 'frequency_barrier'
 	| 'tie';
 
-export type AnomalyKind =
-	'unmarked_crossing' | 'voltage_mismatch' | 'operator_mismatch' | 'unsplit_substation_line';
+export type AnomalyKind = 'voltage_mismatch' | 'operator_mismatch' | 'unsplit_substation_line';
 
 export interface CircuitAnomaly {
 	nid: number;
@@ -143,7 +141,6 @@ const NON_BRIDGING_REASONS = new Set<string>([
 const CIRCUIT_LINK_KINDS = new Set<string>([
 	'shared_node',
 	'substation_endpoint',
-	'unmarked_crossing',
 	'voltage_mismatch',
 	'dc_converter',
 	'async_tie',
@@ -183,7 +180,6 @@ export function parseSubstationSolver(raw: unknown): SubstationSolverInfo | null
 }
 
 const ANOMALY_KINDS = new Set<string>([
-	'unmarked_crossing',
 	'voltage_mismatch',
 	'operator_mismatch',
 	'unsplit_substation_line'
@@ -226,10 +222,8 @@ export function parseCircuitAnomalies(raw: unknown): CircuitAnomaly[] {
 		const rec = item as Record<string, unknown>;
 		const nid = Number(rec.nid);
 		if (!Number.isFinite(nid) || nid <= 0) continue;
-		const k: AnomalyKind =
-			typeof rec.k === 'string' && ANOMALY_KINDS.has(rec.k)
-				? (rec.k as AnomalyKind)
-				: 'unmarked_crossing';
+		if (typeof rec.k !== 'string' || !ANOMALY_KINDS.has(rec.k)) continue;
+		const k = rec.k as AnomalyKind;
 		const anom: CircuitAnomaly = { nid, k };
 		if (isCoordPair(rec.pt)) anom.pt = [rec.pt[0], rec.pt[1]];
 		if (Array.isArray(rec.w)) {
@@ -253,17 +247,9 @@ export function qaAnomalyInfo(k: AnomalyKind): QaAnomalyInfo {
 			return {
 				title: 'Unsplit substation line',
 				summary:
-					'An external line enters this substation and continues across internal switches or branches without being split at the substation boundary. The solver split it here so internal wiring stays separate from outgoing links.',
+					'An external line enters this substation and continues across internal switches or branches without being split at the substation boundary. The solver split it here so internal wiring stays separate from outgoing paths.',
 				fixHint:
 					'Split the way at this node in OSM and tag the internal segment line=busbar or line=bay.'
-			};
-		case 'unmarked_crossing':
-			return {
-				title: 'Unmarked 4-way crossing',
-				summary:
-					'Two lines share this interior node without line_management=cross, causing the solver to merge them as electrically connected.',
-				fixHint:
-					'If the lines cross without connecting, disconnect the node or tag line_management=cross. If they connect, map the substation or tap.'
 			};
 		case 'voltage_mismatch':
 			return {
@@ -346,8 +332,6 @@ export function parseQaPoint(p: Record<string, unknown>): [number, number] | nul
 
 export function anomalyKindLabel(k: AnomalyKind): string {
 	switch (k) {
-		case 'unmarked_crossing':
-			return 'Unmarked crossing';
 		case 'voltage_mismatch':
 			return 'Voltage mismatch';
 		case 'operator_mismatch':
@@ -417,8 +401,6 @@ export function edgeLinkKindLabel(lk: CircuitLinkKind, isIntertie = false): stri
 	switch (lk) {
 		case 'substation_endpoint':
 			return 'Substation';
-		case 'unmarked_crossing':
-			return 'Unmarked crossing';
 		case 'voltage_mismatch':
 			return 'Voltage mismatch';
 		case 'dc_converter':
@@ -447,17 +429,17 @@ export function isBoundaryEdge(lk: CircuitLinkKind): boolean {
 }
 
 export function isSuspiciousEdge(lk: CircuitLinkKind): boolean {
-	return lk === 'unmarked_crossing' || lk === 'voltage_mismatch';
+	return lk === 'voltage_mismatch';
 }
 
 export function edgeDisplayLabel(edge: CircuitEdge, excludeSubstation?: string): string {
 	if (edge.k === 'synthetic_bus_fine') {
-		const splitSuffix =
-			edge.bc && edge.bc > 1 && edge.bi ? ` (Section ${edge.bi} of ${edge.bc})` : '';
-		return edge.l ? `${edge.l}${splitSuffix}` : `Inferred section${splitSuffix}`;
+		const splitIdx = edge.bc && edge.bc > 1 && edge.bi ? `${edge.bi}/${edge.bc}` : null;
+		if (edge.l) return splitIdx ? `${edge.l} (${splitIdx})` : edge.l;
+		return splitIdx ? `Internal path ${edge.bi} of ${edge.bc}` : 'Internal path';
 	}
 	if (edge.k === 'synthetic_bus_coarse') {
-		return edge.l ?? 'Inferred section (bridged)';
+		return edge.l ?? 'Internal path';
 	}
 	if (edge.l) {
 		if (excludeSubstation) {
@@ -476,7 +458,7 @@ export function edgeDisplayLabel(edge: CircuitEdge, excludeSubstation?: string):
 		}
 		return edge.l;
 	}
-	if (edge.k === 'synthetic_circuit') return 'Inferred link';
+	if (edge.k === 'synthetic_circuit') return 'Path';
 	return `Circuit #${edge.id}`;
 }
 
@@ -527,26 +509,64 @@ export function substationNoBusReason(
 	return null;
 }
 
+export interface BusConnectedCircuit {
+	circuit: CircuitSummary;
+	/** Edge linking the enclosing internal path to this circuit/path (carries junction `pts`). */
+	edge?: CircuitEdge;
+}
+
 export interface ExcludedSubstationCircuit {
 	circuit: CircuitSummary;
 	reason: string;
 	isIntertie: boolean;
+	edge?: CircuitEdge;
 }
 
 function circuitExclusionReason(c: CircuitSummary, buses: readonly CircuitSummary[]): string {
 	if (c.nb) return nonBridgingReasonLabel(c.nbr);
-	if (c.dc) return c.g ? `DC link (${c.g})` : 'DC link';
+	if (c.dc) return c.g ? `DC path (${c.g})` : 'DC path';
 	if (buses.some((b) => b.k === 'synthetic_bus_fine')) {
 		return 'No shared node with internal wiring';
 	}
-	return 'Not connected to inferred section';
+	return 'Not connected to internal path';
+}
+
+function findConnectingEdge(
+	bus: CircuitSummary,
+	circuit: CircuitSummary,
+	allowBoundary = false
+): CircuitEdge | undefined {
+	const busMatches = (bus.edges ?? []).filter(
+		(e) => e.id === circuit.id && (allowBoundary || !isBoundaryEdge(e.lk))
+	);
+	const busWithPts = busMatches.find((e) => e.pts && e.pts.length > 0);
+	if (busWithPts) return busWithPts;
+
+	const circMatches = (circuit.edges ?? []).filter(
+		(e) => e.id === bus.id && (allowBoundary || !isBoundaryEdge(e.lk))
+	);
+	const circWithPts = circMatches.find((e) => e.pts && e.pts.length > 0);
+	if (circWithPts) {
+		return {
+			...circWithPts,
+			id: circuit.id,
+			k: circuit.k,
+			l: circuit.name ?? circuit.ref ?? circWithPts.l,
+			v: circuit.v ?? circWithPts.v,
+			mv: circuit.mv ?? circWithPts.mv,
+			km: circuit.km ?? circWithPts.km,
+			g: circuit.g ?? circWithPts.g,
+			bbox: circuit.bbox ?? circWithPts.bbox
+		};
+	}
+	return busMatches[0];
 }
 
 export function groupCircuitsByBusSection(
 	buses: readonly CircuitSummary[],
 	circuits: readonly CircuitSummary[]
 ): {
-	sections: Array<{ bus: CircuitSummary; circuits: CircuitSummary[] }>;
+	sections: Array<{ bus: CircuitSummary; circuits: BusConnectedCircuit[] }>;
 	excluded: ExcludedSubstationCircuit[];
 } {
 	const hasAnyEdges =
@@ -584,7 +604,15 @@ export function groupCircuitsByBusSection(
 				});
 			}
 		}
-		return { sections: [{ bus: buses[0], circuits: sortLineCircuits(connected) }], excluded };
+		return {
+			sections: [
+				{
+					bus: buses[0],
+					circuits: sortLineCircuits(connected).map((circuit) => ({ circuit }))
+				}
+			],
+			excluded
+		};
 	}
 
 	const sections = buses.map((bus) => {
@@ -606,16 +634,34 @@ export function groupCircuitsByBusSection(
 				assignedIds.add(c.id);
 			}
 		}
-		return { bus, circuits: sortLineCircuits(matched) };
+		return {
+			bus,
+			circuits: sortLineCircuits(matched).map((circuit) => ({
+				circuit,
+				edge: findConnectingEdge(bus, circuit, false)
+			}))
+		};
 	});
 
 	const excluded: ExcludedSubstationCircuit[] = sortLineCircuits(
 		circuits.filter((c) => !assignedIds.has(c.id))
-	).map((c) => ({
-		circuit: c,
-		reason: circuitExclusionReason(c, buses),
-		isIntertie: intertieCircuitIds.has(c.id)
-	}));
+	).map((c) => {
+		let edge: CircuitEdge | undefined;
+		for (const bus of buses) {
+			const hit = findConnectingEdge(bus, c, true);
+			if (hit?.pts && hit.pts.length > 0) {
+				edge = hit;
+				break;
+			}
+			if (!edge && hit) edge = hit;
+		}
+		return {
+			circuit: c,
+			reason: circuitExclusionReason(c, buses),
+			isIntertie: intertieCircuitIds.has(c.id),
+			edge
+		};
+	});
 	return { sections, excluded };
 }
 
@@ -700,6 +746,10 @@ export function edgeToCircuitProps(edge: CircuitEdge): Record<string, unknown> {
 	if (edge.g) props.grid_id = edge.g;
 	if (edge.bi !== undefined) props.bus_index = edge.bi;
 	if (edge.bc !== undefined) props.bus_count = edge.bc;
+	if (bus && edge.st && edge.sid !== undefined) {
+		props.substation_osm_type = edge.st;
+		props.substation_osm_id = edge.sid;
+	}
 	if (edge.bbox) props.bbox = JSON.stringify(edge.bbox);
 	return props;
 }
@@ -950,17 +1000,18 @@ export function sortCircuitEdges(edges: readonly CircuitEdge[]): CircuitEdge[] {
 
 export function circuitDescription(c: CircuitSummary, excludeSubstation?: string): string {
 	if (c.k === 'synthetic_bus_fine') {
-		const secLabel = c.bc && c.bc > 1 && c.bi ? `Section ${c.bi} of ${c.bc}` : 'Inferred section';
+		const pathLabel =
+			c.bc && c.bc > 1 && c.bi ? `Internal path ${c.bi} of ${c.bc}` : 'Internal path';
 		if (!excludeSubstation && c.subs?.[0]) {
-			return `${c.subs[0]} — ${secLabel}`;
+			return `${c.subs[0]} — ${pathLabel}`;
 		}
-		return secLabel;
+		return pathLabel;
 	}
 	if (c.k === 'synthetic_bus_coarse') {
 		if (!excludeSubstation && c.subs?.[0]) {
-			return `${c.subs[0]} — Inferred section (coarse)`;
+			return `${c.subs[0]} — Internal path (bridged)`;
 		}
-		return 'Inferred section (coarse)';
+		return 'Internal path (bridged)';
 	}
 	if (c.name && c.ref) {
 		return c.name.includes(c.ref) ? c.name : `${c.name} (${c.ref})`;
@@ -978,13 +1029,13 @@ export function circuitDescription(c: CircuitSummary, excludeSubstation?: string
 			return formatCircuitSubstations(c.subs);
 		}
 	}
-	if (c.k === 'synthetic_circuit') return 'Inferred link';
+	if (c.k === 'synthetic_circuit') return 'Path';
 	return `Circuit #${c.id}`;
 }
 
 /**
  * Compact subtext combining voltage, length, and optional grid ID & provenance.
- * Pass `parentGridId` to omit redundant grid IDs when they match the enclosing section.
+ * Pass `parentGridId` to omit redundant grid IDs when they match the enclosing internal path.
  */
 export function circuitSubtext(
 	c: CircuitSummary,
@@ -996,7 +1047,7 @@ export function circuitSubtext(
 	if (c.km !== undefined) parts.push(formatCircuitKm(c.km));
 	if (showComputed && c.g && c.g !== parentGridId) parts.push(c.g);
 	if (c.nb) parts.push(c.nbr === 'tagged_open' ? 'Normally open' : 'Non-bridging');
-	if (showComputed && c.k === 'synthetic_circuit') parts.push('Inferred');
+	if (showComputed && c.k === 'synthetic_circuit') parts.push('Path');
 	return parts.length > 0 ? parts.join(' · ') : undefined;
 }
 
@@ -1095,6 +1146,17 @@ export function summaryToCircuitProps(
 	}
 	if (bus && parentProps?.sub_solver) {
 		props.sub_solver = parentProps.sub_solver;
+	}
+	if (
+		bus &&
+		parentProps &&
+		parentProps.kind === 'substation' &&
+		typeof parentProps.osm_type === 'string' &&
+		typeof parentProps.osm_id === 'number' &&
+		parentProps.osm_id > 0
+	) {
+		props.substation_osm_type = parentProps.osm_type;
+		props.substation_osm_id = parentProps.osm_id;
 	}
 	if (c.wd) props.wikidata = c.wd;
 	if (c.wp) props.wikipedia = c.wp;

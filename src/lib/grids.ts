@@ -176,18 +176,16 @@ export function seamReasonLabel(reason: string): string {
 	switch (reason) {
 		case 'coarse_substation_bridge':
 			return 'Coarse substation bridge (no internal wiring)';
-		case 'unmarked_crossing':
-			return 'Unmarked 4-way crossing (shared node)';
 		case 'voltage_mismatch':
 			return 'Voltage mismatch at shared node';
 		case 'unsplit_substation_line':
 			return 'Unsplit line entering substation';
 		case 'synthetic_circuit':
-			return 'Inferred link';
+			return 'Path';
 		case 'mapped_circuit':
 			return 'Mapped circuit';
 		case 'fine_substation_bus':
-			return 'Inferred section link';
+			return 'Internal path';
 		case 'substation_endpoint':
 			return 'Substation endpoint bridge';
 		case 'shared_node':
@@ -200,9 +198,9 @@ export function seamReasonLabel(reason: string): string {
 export function seamElementKindLabel(kind: string): string {
 	switch (kind) {
 		case 'bus_coarse':
-			return 'Inferred section (coarse)';
+			return 'Internal path (coarse)';
 		case 'bus_fine':
-			return 'Inferred section (detailed)';
+			return 'Internal path (detailed)';
 		case 'circuit':
 			return 'Circuit';
 		case 'node':
