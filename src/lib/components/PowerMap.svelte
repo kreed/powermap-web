@@ -180,7 +180,7 @@ let selectedFeatures = $state<InspectedFeature[]>([]);
 let selectedPane = $state<'left' | 'right'>('left');
 let circuitReturnStack = $state<InspectedFeature[][]>([]);
 let hoveredCircuitId = $state<number | null>(null);
-let hoveredJunctionEdgeId = $state<number | null>(null);
+let hoveredJunctionEdge = $state<CircuitEdge | null>(null);
 
 const activeCircuitIds = $derived.by(() => {
 	const ids: number[] = [];
@@ -238,7 +238,18 @@ const focusedGraphOverlayState = $derived.by<GraphOverlayState>(() => {
 			anomalies: parseCircuitAnomalies(p.circuit_anomalies),
 			activeQaNodeId: null,
 			hoveredCircuitId,
-			hoveredJunctionEdgeId,
+			hoveredJunctionEdgeId: hoveredJunctionEdge?.id ?? null,
+			isDarkBg
+		};
+	}
+	if (p.kind === 'substation' && hoveredJunctionEdge) {
+		return {
+			active: true,
+			edges: [hoveredJunctionEdge],
+			anomalies: [],
+			activeQaNodeId: null,
+			hoveredCircuitId,
+			hoveredJunctionEdgeId: hoveredJunctionEdge.id,
 			isDarkBg
 		};
 	}
@@ -246,7 +257,7 @@ const focusedGraphOverlayState = $derived.by<GraphOverlayState>(() => {
 		const nid = Number(p.qa_node_id);
 		const pt = parseQaPoint(p);
 		const ways = parseQaWayIds(p);
-		const k = (typeof p.qa_kind === 'string' ? p.qa_kind : 'unmarked_crossing') as AnomalyKind;
+		const k = (typeof p.qa_kind === 'string' ? p.qa_kind : 'voltage_mismatch') as AnomalyKind;
 		const anomalies: CircuitAnomaly[] =
 			Number.isFinite(nid) && nid > 0 && pt
 				? [{ nid, k, pt, ...(ways.length > 0 ? { w: ways } : {}) }]
@@ -417,7 +428,7 @@ function wirePaneInspector(
 		(features) => {
 			circuitReturnStack = [];
 			hoveredCircuitId = null;
-			hoveredJunctionEdgeId = null;
+			hoveredJunctionEdge = null;
 			selectedPane = resolvePane();
 			selectedFeatures = features;
 		}
@@ -461,7 +472,7 @@ function handleViewCircuits(
 ) {
 	if (circuits.length === 0) return;
 	hoveredCircuitId = null;
-	hoveredJunctionEdgeId = null;
+	hoveredJunctionEdge = null;
 	if (selectedFeatures.length > 0) {
 		circuitReturnStack = [...circuitReturnStack, selectedFeatures];
 	}
@@ -478,7 +489,10 @@ function handleViewCircuits(
 	}
 }
 
-function findRenderedCircuitProps(circuitId: number): Record<string, unknown> | null {
+function findRenderedCircuitProps(
+	circuitId: number,
+	preferSubstation = false
+): Record<string, unknown> | null {
 	const map = mainPane.map;
 	if (!map || !mainPane.styleLoaded || !map.getSource('power')) return null;
 	const needle = `;${circuitId};`;
@@ -498,20 +512,94 @@ function findRenderedCircuitProps(circuitId: number): Record<string, unknown> | 
 		return null;
 	};
 
-	const layers = [
-		...POWER_LINE_LAYERS.map((l) => l.id),
-		'substation_point',
-		'substation_fill'
-	].filter((id) => map.getLayer(id));
-	if (layers.length > 0) {
-		const hit = scan(map.queryRenderedFeatures({ layers }));
+	const subLayers = ['substation_point', 'substation_fill'];
+	const lineLayers = POWER_LINE_LAYERS.map((l) => l.id);
+	const orderedLayers = (
+		preferSubstation ? [...subLayers, ...lineLayers] : [...lineLayers, ...subLayers]
+	).filter((id) => map.getLayer(id));
+	if (orderedLayers.length > 0) {
+		const hit = scan(map.queryRenderedFeatures({ layers: orderedLayers }));
 		if (hit) return hit;
 	}
-	for (const sourceLayer of ['power-line', 'power-polygon', 'power-point']) {
+	const orderedSources = preferSubstation
+		? (['power-point', 'power-polygon', 'power-line'] as const)
+		: (['power-line', 'power-polygon', 'power-point'] as const);
+	for (const sourceLayer of orderedSources) {
 		const hit = scan(map.querySourceFeatures('power', { sourceLayer }));
 		if (hit) return hit;
 	}
 	return null;
+}
+
+function findRenderedSubstationProps(
+	osmType: string,
+	osmId: number
+): Record<string, unknown> | null {
+	const map = mainPane.map;
+	if (!map || !mainPane.styleLoaded || !map.getSource('power')) return null;
+	let best: Record<string, unknown> | null = null;
+	const scan = (features: Array<{ properties?: Record<string, unknown> | null }>) => {
+		for (const feat of features) {
+			const p = feat.properties as Record<string, unknown> | null | undefined;
+			if (
+				p?.kind !== 'substation' ||
+				p.osm_type !== osmType ||
+				Number(p.osm_id) !== osmId
+			) {
+				continue;
+			}
+			if (!best || Object.keys(p).length > Object.keys(best).length) {
+				best = { ...p };
+			}
+		}
+	};
+
+	const layers = ['substation_point', 'substation_fill', 'substation_outline'].filter((id) =>
+		map.getLayer(id)
+	);
+	if (layers.length > 0) {
+		scan(map.queryRenderedFeatures({ layers }));
+		if (best) return best;
+	}
+	for (const sourceLayer of ['power-point', 'power-polygon']) {
+		scan(map.querySourceFeatures('power', { sourceLayer }));
+	}
+	return best;
+}
+
+function handleOpenSubstation(
+	osmType: string,
+	osmId: number,
+	bbox?: CircuitBbox | null
+) {
+	hoveredCircuitId = null;
+	hoveredJunctionEdge = null;
+	const lngLat: [number, number] = bbox
+		? [(bbox[0] + bbox[2]) / 2, (bbox[1] + bbox[3]) / 2]
+		: (selectedFeatures[0]?.lngLat ?? [0, 0]);
+	const found = findRenderedSubstationProps(osmType, osmId);
+	if (found) {
+		if (selectedFeatures.length > 0) {
+			circuitReturnStack = [...circuitReturnStack, selectedFeatures];
+		}
+		selectedFeatures = [{ props: found, lngLat }];
+		const map = mainPane.map;
+		if (map && bbox && !map.getBounds().contains(lngLat)) {
+			handleZoomToBbox(bbox);
+		}
+		return;
+	}
+	const map = mainPane.map;
+	if (!map || !bbox) return;
+	handleZoomToBbox(bbox);
+	map.once('idle', () => {
+		const loaded = findRenderedSubstationProps(osmType, osmId);
+		if (!loaded) return;
+		if (selectedFeatures.length > 0) {
+			circuitReturnStack = [...circuitReturnStack, selectedFeatures];
+		}
+		selectedFeatures = [{ props: loaded, lngLat }];
+	});
 }
 
 function handleLocateEdge(edge: CircuitEdge) {
@@ -549,7 +637,7 @@ function handleLocateEdge(edge: CircuitEdge) {
 
 function handleFocusConnection(edge: CircuitEdge) {
 	hoveredCircuitId = null;
-	hoveredJunctionEdgeId = null;
+	hoveredJunctionEdge = null;
 	const lngLat: [number, number] = edge.pts?.[0]
 		? edge.pts[0]
 		: edge.bbox
@@ -559,8 +647,15 @@ function handleFocusConnection(edge: CircuitEdge) {
 	if (selectedFeatures.length > 0) {
 		circuitReturnStack = [...circuitReturnStack, selectedFeatures];
 	}
-	const hydrated = findRenderedCircuitProps(edge.id);
-	const props = hydrated ?? enrichGridContext(edgeToCircuitProps(edge), edge.g);
+	const isBus = edge.k === 'synthetic_bus_fine' || edge.k === 'synthetic_bus_coarse';
+	const mergeBusSubRef = (p: Record<string, unknown>): Record<string, unknown> => {
+		if (isBus && edge.st && edge.sid !== undefined && !p.substation_osm_id) {
+			return { ...p, substation_osm_type: edge.st, substation_osm_id: edge.sid };
+		}
+		return p;
+	};
+	const hydrated = findRenderedCircuitProps(edge.id, isBus);
+	const props = mergeBusSubRef(hydrated ?? enrichGridContext(edgeToCircuitProps(edge), edge.g));
 	selectedFeatures = [{ props, lngLat }];
 
 	const map = mainPane.map;
@@ -581,9 +676,11 @@ function handleFocusConnection(edge: CircuitEdge) {
 			) {
 				return;
 			}
-			const loaded = findRenderedCircuitProps(targetId);
+			const loaded = findRenderedCircuitProps(targetId, isBus);
 			if (loaded) {
-				selectedFeatures = [{ props: loaded, lngLat: selectedFeatures[0].lngLat }];
+				selectedFeatures = [
+					{ props: mergeBusSubRef(loaded), lngLat: selectedFeatures[0].lngLat }
+				];
 			}
 		});
 	}
@@ -595,7 +692,7 @@ function handleOpenQaWarning(
 	parentCircuitId?: number
 ) {
 	hoveredCircuitId = null;
-	hoveredJunctionEdgeId = null;
+	hoveredJunctionEdge = null;
 	if (selectedFeatures.length > 0) {
 		circuitReturnStack = [...circuitReturnStack, selectedFeatures];
 	}
@@ -614,7 +711,7 @@ function handleOpenQaWarning(
 
 function handleJumpToSeam(seam: GridSeamSummary) {
 	hoveredCircuitId = null;
-	hoveredJunctionEdgeId = null;
+	hoveredJunctionEdge = null;
 	if (
 		selectedFeatures.length > 0 &&
 		!selectedFeatures.every((f) => f.props.kind === 'grid_seam')
@@ -640,7 +737,7 @@ function handleJumpToSeam(seam: GridSeamSummary) {
 
 function handleBackFromCircuit() {
 	hoveredCircuitId = null;
-	hoveredJunctionEdgeId = null;
+	hoveredJunctionEdge = null;
 	if (circuitReturnStack.length === 0) {
 		selectedFeatures = [];
 		return;
@@ -652,7 +749,7 @@ function handleBackFromCircuit() {
 
 function handleClosePopup() {
 	hoveredCircuitId = null;
-	hoveredJunctionEdgeId = null;
+	hoveredJunctionEdge = null;
 	circuitReturnStack = [];
 	selectedFeatures = [];
 }
@@ -1191,7 +1288,7 @@ $effect(() => {
 			if (safeReturn) {
 				circuitReturnStack = [];
 				hoveredCircuitId = null;
-				hoveredJunctionEdgeId = null;
+				hoveredJunctionEdge = null;
 				selectedFeatures = safeReturn;
 			} else {
 				handleClosePopup();
@@ -1244,16 +1341,16 @@ $effect(() => {
 	);
 });
 
-// Gently pulse the junction ring on the map while hovering a connection's junction button
+// Gently pulse the junction ring on the map while hovering a junction button
 $effect(() => {
-	const edgeId = hoveredJunctionEdgeId;
+	const edge = hoveredJunctionEdge;
 	const active = focusedGraphOverlayState.active;
 	const liveMain = mainIsLive;
 	const liveCompare = compareIsLive;
 	void mainPane.styleVersion;
 	void comparePane.styleVersion;
 
-	if (edgeId === null || !active) return;
+	if (edge === null || !active) return;
 
 	let rafId = 0;
 	const start = performance.now();
@@ -1444,10 +1541,11 @@ function toggleLayer(key: keyof LayerVisibility) {
 				activeGridIds={activePopupGridIds}
 				onIsolateGrid={inspectedPaneIsLive ? handleIsolateGrid : undefined}
 				onViewCircuits={inspectedPaneIsLive ? handleViewCircuits : undefined}
+				onOpenSubstation={inspectedPaneIsLive ? handleOpenSubstation : undefined}
 				onLocateConnection={inspectedPaneIsLive ? handleLocateEdge : undefined}
 				onFocusConnection={inspectedPaneIsLive ? handleFocusConnection : undefined}
-				onHoverJunctionEdgeId={inspectedPaneIsLive
-					? (eid) => (hoveredJunctionEdgeId = eid)
+				onHoverJunctionEdge={inspectedPaneIsLive
+					? (edge) => (hoveredJunctionEdge = edge)
 					: undefined}
 				onOpenQaWarning={inspectedPaneIsLive ? handleOpenQaWarning : undefined}
 				onHoverCircuitId={inspectedPaneIsLive ? (cid) => (hoveredCircuitId = cid) : undefined}

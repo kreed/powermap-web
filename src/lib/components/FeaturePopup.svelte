@@ -163,9 +163,10 @@ interface Props {
 		circuits: readonly CircuitSummary[],
 		parentProps?: Record<string, unknown>
 	) => void;
+	onOpenSubstation?: (osmType: string, osmId: number, bbox?: CircuitBbox | null) => void;
 	onLocateConnection?: (edge: CircuitEdge) => void;
 	onFocusConnection?: (edge: CircuitEdge) => void;
-	onHoverJunctionEdgeId?: (edgeId: number | null) => void;
+	onHoverJunctionEdge?: (edge: CircuitEdge | null) => void;
 	onOpenQaWarning?: (
 		anom: CircuitAnomaly,
 		parentLabel?: string,
@@ -185,9 +186,10 @@ let {
 	activeGridIds = [],
 	onIsolateGrid,
 	onViewCircuits,
+	onOpenSubstation,
 	onLocateConnection,
 	onFocusConnection,
-	onHoverJunctionEdgeId,
+	onHoverJunctionEdge,
 	onOpenQaWarning,
 	onHoverCircuitId,
 	onJumpToSeam,
@@ -214,6 +216,13 @@ $effect(() => {
 const allCircuits = $derived(
 	features.length > 0 && features.every((f) => isSolvedCircuitProps(f.props))
 );
+const multiCircuitHeader = $derived.by(() => {
+	if (!allCircuits) return `${features.length} features`;
+	const hasMapped = features.some((f) => f.props.is_synthetic !== true);
+	const hasPath = features.some((f) => f.props.is_synthetic === true);
+	if (hasMapped && hasPath) return `${features.length} circuits & paths`;
+	return hasPath ? `${features.length} paths` : `${features.length} circuits`;
+});
 const multiCircuitBbox = $derived(
 	allCircuits && features.length > 1
 		? unionCircuitBboxes(
@@ -263,7 +272,7 @@ function prettyCompensator(raw: unknown): string {
 
 function featureTitle(p: Record<string, unknown>): string {
 	if (isQaWarningProps(p)) {
-		const k = (typeof p.qa_kind === 'string' ? p.qa_kind : 'unmarked_crossing') as AnomalyKind;
+		const k = (typeof p.qa_kind === 'string' ? p.qa_kind : 'voltage_mismatch') as AnomalyKind;
 		return qaAnomalyInfo(k).title;
 	}
 	if (isSeamProps(p)) {
@@ -271,21 +280,19 @@ function featureTitle(p: Record<string, unknown>): string {
 		return 'Grid overlap seam';
 	}
 	if (p.kind === 'substation_bus') {
-		const subs = parseCircuitSubstations(p.substations);
-		if (subs.length > 0) return subs[0];
 		const bi = Number(p.bus_index);
 		const bc = Number(p.bus_count);
 		if (Number.isFinite(bc) && bc > 1 && Number.isFinite(bi) && bi > 0) {
-			return `Section ${bi} of ${bc}`;
+			return `Internal path ${bi} of ${bc}`;
 		}
-		return 'Inferred section';
+		return 'Internal path';
 	}
 	if (p.name) return String(p.name);
 	if (p.kind === 'circuit') {
 		if (p.ref) return String(p.ref);
 		const subs = parseCircuitSubstations(p.substations);
 		if (subs.length > 0) return formatCircuitSubstations(subs);
-		return p.is_synthetic === true ? 'Inferred link' : 'Power circuit';
+		return p.is_synthetic === true ? 'Path' : 'Power circuit';
 	}
 	if (p.compensator) {
 		const comp = prettyCompensator(p.compensator);
@@ -384,8 +391,8 @@ function featureRows(p: Record<string, unknown>): FeatureRow[] {
 		const cid = Number(p.circuit_id);
 		if (Number.isFinite(cid) && cid !== 0) {
 			list.push({
-				label: 'Circuit',
-				value: cid > 0 ? `OSM relation #${cid}` : 'Inferred link'
+				label: cid > 0 ? 'Circuit' : 'Path',
+				value: cid > 0 ? `OSM relation #${cid}` : 'Inferred path'
 			});
 		}
 		return list;
@@ -400,7 +407,7 @@ function featureRows(p: Record<string, unknown>): FeatureRow[] {
 		const typeValue =
 			p.kind === 'circuit'
 				? p.is_synthetic === true
-					? 'Inferred link'
+					? 'Path'
 					: 'Power circuit'
 				: prettyKind(p.kind);
 		list.push({ label: 'Type', value: typeValue });
@@ -716,11 +723,19 @@ function featureLinks(p: Record<string, unknown>, lngLat: [number, number]): Fea
 	parentProps: Record<string, unknown>,
 	excludeSubstation?: string,
 	parentGridId?: string | null,
-	hoverLeaveId: number | null = null
+	hoverLeaveId: number | null = null,
+	junctionEdge?: CircuitEdge
 )}
 	{const desc = $derived(circuitDescription(circuit, excludeSubstation))}
 	{const subtext = $derived(circuitSubtext(circuit, showComputed, parentGridId))}
 	{const nameColor = $derived(voltageTextColor(circuit.mv, circuit.dc, isDarkUi))}
+	{const canLocate = $derived(
+		Boolean(
+			junctionEdge &&
+				onLocateConnection &&
+				((junctionEdge.pts && junctionEdge.pts.length > 0) || junctionEdge.bbox)
+		)
+	)}
 	{#snippet meta()}
 		{#if subtext}
 			<span>{subtext}</span>
@@ -730,8 +745,21 @@ function featureLinks(p: Record<string, unknown>, lngLat: [number, number]): Fea
 		label: desc,
 		color: nameColor,
 		onOpen: onViewCircuits ? () => onViewCircuits([circuit], parentProps) : undefined,
+		onLocate:
+			canLocate && junctionEdge && onLocateConnection
+				? () => onLocateConnection(junctionEdge)
+				: undefined,
+		onLocateHoverStart:
+			canLocate && junctionEdge && onHoverJunctionEdge
+				? () => onHoverJunctionEdge(junctionEdge)
+				: undefined,
+		onLocateHoverEnd:
+			canLocate && onHoverJunctionEdge ? () => onHoverJunctionEdge(null) : undefined,
 		onHoverStart: () => onHoverCircuitId?.(circuit.id),
-		onHoverEnd: () => onHoverCircuitId?.(hoverLeaveId),
+		onHoverEnd: () => {
+			onHoverCircuitId?.(hoverLeaveId);
+			onHoverJunctionEdge?.(null);
+		},
 		meta: subtext ? meta : undefined
 	})}
 {/snippet}
@@ -757,7 +785,11 @@ function featureLinks(p: Record<string, unknown>, lngLat: [number, number]): Fea
 		}
 		return edgeLinkKindLabel(edge.lk, edge.it === true);
 	})}
-	{const isInferred = $derived(edge.k === 'synthetic_circuit')}
+	{const pathKindTag = $derived.by(() => {
+		if (isSubstationBus(edge)) return 'Internal path';
+		if (edge.k === 'synthetic_circuit' && label !== 'Path') return 'Path';
+		return null;
+	})}
 	{const hasMeta = $derived(
 		Boolean(
 			edge.v ||
@@ -765,7 +797,7 @@ function featureLinks(p: Record<string, unknown>, lngLat: [number, number]): Fea
 				showGrid ||
 				notableKindText ||
 				(edge.n && edge.n > 1) ||
-				isInferred
+				pathKindTag
 		)
 	)}
 	{const parts = $derived(
@@ -796,9 +828,9 @@ function featureLinks(p: Record<string, unknown>, lngLat: [number, number]): Fea
 			{#if parts.length > 0 || notableKindText}<span aria-hidden="true">·</span>{/if}
 			<span>{edge.n} junctions</span>
 		{/if}
-		{#if isInferred}
+		{#if pathKindTag}
 			{#if parts.length > 0 || notableKindText || (edge.n && edge.n > 1)}<span aria-hidden="true">·</span>{/if}
-			<span>Inferred</span>
+			<span>{pathKindTag}</span>
 		{/if}
 	{/snippet}
 	{@render graphRow({
@@ -807,13 +839,13 @@ function featureLinks(p: Record<string, unknown>, lngLat: [number, number]): Fea
 		onOpen: onFocusConnection ? () => onFocusConnection(edge) : undefined,
 		onLocate: canLocate && onLocateConnection ? () => onLocateConnection(edge) : undefined,
 		onLocateHoverStart:
-			canLocate && onHoverJunctionEdgeId ? () => onHoverJunctionEdgeId(edge.id) : undefined,
+			canLocate && onHoverJunctionEdge ? () => onHoverJunctionEdge(edge) : undefined,
 		onLocateHoverEnd:
-			canLocate && onHoverJunctionEdgeId ? () => onHoverJunctionEdgeId(null) : undefined,
+			canLocate && onHoverJunctionEdge ? () => onHoverJunctionEdge(null) : undefined,
 		onHoverStart: () => onHoverCircuitId?.(edge.id),
 		onHoverEnd: () => {
 			onHoverCircuitId?.(null);
-			onHoverJunctionEdgeId?.(null);
+			onHoverJunctionEdge?.(null);
 		},
 		meta: hasMeta ? meta : undefined
 	})}
@@ -842,7 +874,7 @@ function featureLinks(p: Record<string, unknown>, lngLat: [number, number]): Fea
 					<span
 						class="text-[11px] font-medium uppercase tracking-wider text-neutral-500 dark:text-neutral-400"
 					>
-						{allCircuits ? `${features.length} circuits` : `${features.length} features`}
+						{multiCircuitHeader}
 					</span>
 				</div>
 				<button
@@ -946,22 +978,30 @@ function featureLinks(p: Record<string, unknown>, lngLat: [number, number]): Fea
 					? substationStrategyInfo(p.mode_reason, p.circuit_kind, subSolverInfo)
 					: null
 			)}
-			{const busSectionLabel = $derived.by(() => {
-				if (p.kind !== 'substation_bus') return null;
-				const bi = Number(p.bus_index);
-				const bc = Number(p.bus_count);
-				return Number.isFinite(bc) && bc > 1 && Number.isFinite(bi) && bi > 0
-					? `Section ${bi} of ${bc}`
-					: 'Inferred section';
-			})}
-			{const busExcludeSubstation = $derived(
-				p.kind === 'substation_bus' ? (parseCircuitSubstations(p.substations)[0] ?? undefined) : undefined
+			{const busParentSubName = $derived(
+				p.kind === 'substation_bus' ? (parseCircuitSubstations(p.substations)[0] ?? null) : null
 			)}
+			{const busParentSubType = $derived(
+				p.kind === 'substation_bus' &&
+					typeof p.substation_osm_type === 'string' &&
+					p.substation_osm_type.trim()
+					? p.substation_osm_type.trim()
+					: null
+			)}
+			{const busParentSubId = $derived(
+				p.kind === 'substation_bus' &&
+					typeof p.substation_osm_id === 'number' &&
+					Number.isFinite(p.substation_osm_id) &&
+					p.substation_osm_id > 0
+					? p.substation_osm_id
+					: null
+			)}
+			{const busExcludeSubstation = $derived(busParentSubName ?? undefined)}
 			{const currentGridId = $derived(gridIds[0] ?? null)}
 			{const qaInfo = $derived(
 				qaWarning
 					? qaAnomalyInfo(
-							(typeof p.qa_kind === 'string' ? p.qa_kind : 'unmarked_crossing') as AnomalyKind
+							(typeof p.qa_kind === 'string' ? p.qa_kind : 'voltage_mismatch') as AnomalyKind
 						)
 					: null
 			)}
@@ -1012,26 +1052,25 @@ function featureLinks(p: Record<string, unknown>, lngLat: [number, number]): Fea
 								<AlertTriangle class="h-3 w-3 shrink-0" />
 								<span>{p.seed_a} ↔ {p.seed_b}</span>
 							</p>
-						{:else if !dv && (p.voltage_pretty || p.circuit_kind === 'synthetic_circuit' || busSectionLabel)}
+						{:else if !dv && (p.voltage_pretty || p.circuit_kind === 'synthetic_circuit' || busStrategy)}
 							<p class="text-[11px] font-medium">
 								{#if p.voltage_pretty}
 									{@render voltageValues(String(p.voltage_pretty), p.is_dc === true)}
 								{/if}
-								{#if busSectionLabel}
+								{#if busStrategy}
 									<span class="font-normal text-neutral-500 dark:text-neutral-400">
 										{#if p.voltage_pretty} · {/if}<span
 											class="cursor-help underline decoration-dotted underline-offset-2"
-											title="Inferred electrically connected section inside this substation"
-											>{busSectionLabel}</span
-										>{#if busStrategy} · <span
-												class="cursor-help underline decoration-dotted underline-offset-2"
-												title={busStrategy.detail}>{busStrategy.label}</span
-											>{/if}
+											title={busStrategy.detail}>{busStrategy.label}</span
+										>
 									</span>
 								{:else if p.circuit_kind === 'synthetic_circuit'}
-									<span class="font-normal text-neutral-500 dark:text-neutral-400"
-										>{p.voltage_pretty ? ' · ' : ''}Inferred link</span
-									>
+									<span class="font-normal text-neutral-500 dark:text-neutral-400">
+										{#if p.voltage_pretty} · {/if}<span
+											class="cursor-help underline decoration-dotted underline-offset-2"
+											title="Inferred transmission path from line connectivity">Path</span
+										>
+									</span>
 								{/if}
 							</p>
 						{/if}
@@ -1118,8 +1157,28 @@ function featureLinks(p: Record<string, unknown>, lngLat: [number, number]): Fea
 					</div>
 				{/if}
 
-				{#if rows.length > 0 || gridIds.length > 0 || (showComputed && solvedCircuit)}
+				{#if rows.length > 0 || gridIds.length > 0 || (showComputed && solvedCircuit) || (p.kind === 'substation_bus' && (busParentSubName || (busParentSubType && busParentSubId)))}
 					<dl class="divide-y divide-neutral-200/80 dark:divide-neutral-800/70">
+						{#if p.kind === 'substation_bus' && (busParentSubName || (busParentSubType && busParentSubId))}
+							{#snippet parentSubContent()}
+								{#if onOpenSubstation && busParentSubType && busParentSubId}
+									<button
+										type="button"
+										onclick={() => onOpenSubstation(busParentSubType, busParentSubId, featureBbox)}
+										class="group inline-flex max-w-full items-center gap-1 rounded px-1 -mr-1 py-0.5 text-right font-medium text-amber-700 transition-colors hover:bg-amber-500/10 hover:text-amber-800 dark:text-amber-400 dark:hover:bg-amber-400/15 dark:hover:text-amber-300"
+										title="Open substation popup"
+									>
+										<span class="truncate">{busParentSubName ?? `Substation #${busParentSubId}`}</span>
+										<ArrowRight
+											class="h-3 w-3 shrink-0 transition-transform group-hover:translate-x-0.5"
+										/>
+									</button>
+								{:else}
+									<span>{busParentSubName ?? `Substation #${busParentSubId}`}</span>
+								{/if}
+							{/snippet}
+							{@render metadataRow('Substation', parentSubContent)}
+						{/if}
 						{#each rows as row}
 							{#snippet rowContent()}
 								{#if row.links}
@@ -1278,11 +1337,11 @@ function featureLinks(p: Record<string, unknown>, lngLat: [number, number]): Fea
 								class="text-[10px] font-medium uppercase tracking-wider text-neutral-500 dark:text-neutral-400"
 							>
 								{#if totalEdgeCount > circuitEdges.length}
-									Connections ({conductingEdges.length}+)
+									Junctions ({conductingEdges.length}+)
 								{:else}
 									{conductingEdges.length === 1
-										? 'Connection'
-										: `Connections (${conductingEdges.length})`}
+										? 'Junction'
+										: `Junctions (${conductingEdges.length})`}
 								{/if}
 							</span>
 							{#if totalEdgeCount > circuitEdges.length}
@@ -1399,13 +1458,16 @@ function featureLinks(p: Record<string, unknown>, lngLat: [number, number]): Fea
 									)}
 									{const secTitle = $derived(
 										busSummaries.length === 1
-											? 'Inferred section'
-											: `Section ${idx + 1} of ${busSummaries.length}`
+											? 'Internal path'
+											: `Internal path ${idx + 1} of ${busSummaries.length}`
 									)}
 									{const qaCount = $derived(sec.bus.anoms?.length ?? 0)}
 									<li
 										onmouseenter={() => onHoverCircuitId?.(sec.bus.id)}
-										onmouseleave={() => onHoverCircuitId?.(null)}
+										onmouseleave={() => {
+											onHoverCircuitId?.(null);
+											onHoverJunctionEdge?.(null);
+										}}
 										class="overflow-hidden rounded-lg border border-neutral-200 bg-white dark:border-neutral-800 dark:bg-neutral-950/60"
 									>
 										{#if onViewCircuits}
@@ -1430,7 +1492,7 @@ function featureLinks(p: Record<string, unknown>, lngLat: [number, number]): Fea
 														{#if qaCount > 0}
 															<span
 																class="inline-flex items-center gap-0.5 rounded bg-amber-500/15 px-1 py-0.5 text-[10px] font-medium text-amber-800 dark:bg-amber-400/15 dark:text-amber-300"
-																title={`${qaCount} ${qaCount === 1 ? 'issue' : 'issues'} — click section to inspect`}
+																title={`${qaCount} ${qaCount === 1 ? 'issue' : 'issues'} — click internal path to inspect`}
 															>
 																<AlertTriangle class="h-2.5 w-2.5 shrink-0" />
 																<span>{qaCount}</span>
@@ -1466,19 +1528,20 @@ function featureLinks(p: Record<string, unknown>, lngLat: [number, number]): Fea
 										{/if}
 										{#if sec.circuits.length > 0 && onViewCircuits}
 											<ul class="divide-y divide-neutral-200/60 p-1 dark:divide-neutral-800/60">
-												{#each sec.circuits as circuit (circuit.id)}
+												{#each sec.circuits as conn (conn.circuit.id)}
 													{@render circuitSummaryItem(
-														circuit,
+														conn.circuit,
 														p,
 														excludeSubstation,
 														secGrid,
-														sec.bus.id
+														sec.bus.id,
+														conn.edge
 													)}
 												{/each}
 											</ul>
 										{:else}
 											<p class="px-2.5 py-2 text-[11px] text-neutral-400 dark:text-neutral-500">
-												No connected circuits
+												No connected paths
 											</p>
 										{/if}
 									</li>
@@ -1494,6 +1557,13 @@ function featureLinks(p: Record<string, unknown>, lngLat: [number, number]): Fea
 											{const desc = $derived(circuitDescription(item.circuit, excludeSubstation))}
 											{const nameColor = $derived(
 												voltageTextColor(item.circuit.mv, item.circuit.dc, isDarkUi)
+											)}
+											{const locateEdge = $derived(
+												item.edge &&
+													onLocateConnection &&
+													((item.edge.pts && item.edge.pts.length > 0) || item.edge.bbox)
+													? item.edge
+													: null
 											)}
 											{#snippet excludedMeta()}
 												{#if item.circuit.v}
@@ -1516,8 +1586,23 @@ function featureLinks(p: Record<string, unknown>, lngLat: [number, number]): Fea
 												label: desc,
 												color: nameColor,
 												onOpen: () => onViewCircuits([item.circuit], p),
+												onLocate:
+													locateEdge && onLocateConnection
+														? () => onLocateConnection(locateEdge)
+														: undefined,
+												onLocateHoverStart:
+													locateEdge && onHoverJunctionEdge
+														? () => onHoverJunctionEdge(locateEdge)
+														: undefined,
+												onLocateHoverEnd:
+													locateEdge && onHoverJunctionEdge
+														? () => onHoverJunctionEdge(null)
+														: undefined,
 												onHoverStart: () => onHoverCircuitId?.(item.circuit.id),
-												onHoverEnd: () => onHoverCircuitId?.(null),
+												onHoverEnd: () => {
+													onHoverCircuitId?.(null);
+													onHoverJunctionEdge?.(null);
+												},
 												meta: excludedMeta
 											})}
 										{/each}
@@ -1559,11 +1644,11 @@ function featureLinks(p: Record<string, unknown>, lngLat: [number, number]): Fea
 								class="text-[10px] font-medium uppercase tracking-wider text-neutral-500 dark:text-neutral-400"
 							>
 								{#if hasMappedLine && hasInferredLine}
-									Circuits & links ({allLineCircuits.length})
+									Circuits & paths ({allLineCircuits.length})
 								{:else if hasInferredLine}
 									{allLineCircuits.length === 1
-										? 'Inferred link'
-										: `Inferred links (${allLineCircuits.length})`}
+										? 'Path'
+										: `Paths (${allLineCircuits.length})`}
 								{:else}
 									{allLineCircuits.length === 1
 										? 'Circuit'

@@ -531,7 +531,7 @@ export function attachGraphOverlayInteractions(
 			hoveredOverlayCircuitId = edgeId;
 			callbacks.onHoverCircuitId(edgeId);
 		}
-		const label = typeof props.label === 'string' ? props.label : 'Connection';
+		const label = typeof props.label === 'string' ? props.label : 'Path';
 		const voltage = typeof props.voltage === 'string' && props.voltage ? ` · ${props.voltage}` : '';
 		const prefix =
 			top.layer.id === 'graph_barrier_point' ? `${props.kindLabel ?? 'Barrier'}: ` : '→ ';
