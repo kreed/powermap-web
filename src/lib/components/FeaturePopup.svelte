@@ -138,7 +138,7 @@ const multiCircuitBbox = $derived(
 			{const isInternal = $derived(circuit ? isInternalPath(circuit) : false)}
 			{const strategy = $derived(
 				circuit && isInternal && feature.kind === 'circuit'
-					? substationStrategyInfo(circuit.mr, circuit.k, feature.subSolver)
+					? substationStrategyInfo(circuit.k, feature.subSolver)
 					: null
 			)}
 			{const parentSubName = $derived(

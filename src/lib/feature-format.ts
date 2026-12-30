@@ -195,8 +195,9 @@ export function featureRows(feature: InspectedFeature, showConnectivity: boolean
 			list.push({ label: 'Length', value: formatCircuitLengthFull(c.km) });
 		}
 		if (c.subs && c.subs.length > 0 && !isInternalPath(c)) {
+			const single = c.subs.length === 1 && !/^\d+ (?:unnamed )?substations$/i.test(c.subs[0]);
 			list.push({
-				label: c.subs.length === 1 ? 'Substation' : 'Substations',
+				label: single ? 'Substation' : 'Substations',
 				value: formatCircuitSubstations(c.subs)
 			});
 		}

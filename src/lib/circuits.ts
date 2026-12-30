@@ -9,14 +9,6 @@ const SOLVED_CIRCUIT_KINDS = new Set([
 ] as const);
 export type SolvedCircuitKind = typeof SOLVED_CIRCUIT_KINDS extends Set<infer T> ? T : never;
 
-const SUBSTATION_MODE_REASONS = new Set([
-	'internal_wiring',
-	'barriers_present',
-	'internal_wiring_with_barriers',
-	'no_internal_wiring'
-] as const);
-export type SubstationModeReason = typeof SUBSTATION_MODE_REASONS extends Set<infer T> ? T : never;
-
 const SUBSTATION_SOLVER_ROLES = new Set(['standard', 'converter', 'transition'] as const);
 export type SubstationSolverRole = typeof SUBSTATION_SOLVER_ROLES extends Set<infer T> ? T : never;
 
@@ -60,7 +52,11 @@ const CIRCUIT_LINK_KINDS = new Set([
 ] as const);
 export type CircuitLinkKind = typeof CIRCUIT_LINK_KINDS extends Set<infer T> ? T : never;
 
-export interface CircuitBoundarySplit {
+const CIRCUIT_NOTE_KINDS = new Set(['boundary_split'] as const);
+export type CircuitNoteKind = typeof CIRCUIT_NOTE_KINDS extends Set<infer T> ? T : never;
+
+export interface CircuitNote {
+	k: CircuitNoteKind;
 	nid: number;
 	pt?: [number, number];
 	w?: number[];
@@ -91,13 +87,12 @@ export interface CircuitSummary {
 	k: SolvedCircuitKind;
 	syn?: boolean;
 	g?: string;
-	mr?: SubstationModeReason;
 	bi?: number;
 	bc?: number;
 	nb?: boolean;
 	nbr?: NonBridgingReason;
 	nbnid?: number;
-	splits?: CircuitBoundarySplit[];
+	notes?: CircuitNote[];
 	ec?: number;
 	edges?: CircuitEdge[];
 	name?: string;
@@ -179,27 +174,26 @@ export function parseSubstationSolver(raw: unknown): SubstationSolverInfo | null
 	return n ? { r, d, n } : { r, d };
 }
 
-/**
- * Parse substation-boundary way-split provenance records (`k === 'unsplit_substation_line'`)
- * from the tile `anoms` JSON payload.
- */
-export function parseCircuitBoundarySplits(raw: unknown): CircuitBoundarySplit[] {
+/** Parse solver provenance notes from `notes` (or legacy `anoms`). */
+export function parseCircuitNotes(raw: unknown): CircuitNote[] {
 	const parsed = parseJson(raw);
 	if (!Array.isArray(parsed)) return [];
-	const out: CircuitBoundarySplit[] = [];
+	const out: CircuitNote[] = [];
 	for (const item of parsed) {
 		if (!item || typeof item !== 'object') continue;
 		const rec = item as Record<string, unknown>;
 		const nid = Number(rec.nid);
 		if (!Number.isFinite(nid) || nid <= 0) continue;
-		if (rec.k !== undefined && rec.k !== 'unsplit_substation_line') continue;
-		const split: CircuitBoundarySplit = { nid };
-		if (isCoordPair(rec.pt)) split.pt = [rec.pt[0], rec.pt[1]];
-		if (Array.isArray(rec.w)) {
-			const ways = rec.w.map(Number).filter((n) => Number.isFinite(n) && n > 0);
-			if (ways.length > 0) split.w = ways;
-		}
-		out.push(split);
+		const rawKind = rec.k === 'unsplit_substation_line' ? 'boundary_split' : rec.k;
+		const k = pickEnum(rawKind, CIRCUIT_NOTE_KINDS);
+		if (!k) continue;
+		const note: CircuitNote = { k, nid };
+		if (isCoordPair(rec.pt)) note.pt = [rec.pt[0], rec.pt[1]];
+		const ways = (Array.isArray(rec.w) ? rec.w : typeof rec.w === 'number' ? [rec.w] : [])
+			.map(Number)
+			.filter((n) => Number.isFinite(n) && n > 0);
+		if (ways.length > 0) note.w = ways;
+		out.push(note);
 	}
 	return out;
 }
@@ -264,7 +258,7 @@ export function parseCircuitSummariesRaw(raw: unknown): CircuitSummary[] {
 		const k =
 			pickEnum(rec.k, SOLVED_CIRCUIT_KINDS) ??
 			(rec.syn === true || id < 0 ? 'synthetic_circuit' : 'mapped_circuit');
-		const splits = parseCircuitBoundarySplits(rec.anoms);
+		const notes = parseCircuitNotes(rec.notes ?? rec.anoms);
 		const edges = parseCircuitEdges(rec.edges);
 		const subs = parseCircuitSubstations(rec.subs);
 		out.push({
@@ -272,13 +266,12 @@ export function parseCircuitSummariesRaw(raw: unknown): CircuitSummary[] {
 			k,
 			syn: rec.syn === true || k !== 'mapped_circuit' ? true : undefined,
 			g: trimStr(rec.g),
-			mr: pickEnum(rec.mr, SUBSTATION_MODE_REASONS),
 			bi: posNum(rec.bi),
 			bc: posNum(rec.bc),
 			nb: rec.nb === true ? true : undefined,
 			nbr: pickEnum(rec.nbr, NON_BRIDGING_REASONS),
 			nbnid: posNum(rec.nbnid),
-			splits: splits.length > 0 ? splits : undefined,
+			notes: notes.length > 0 ? notes : undefined,
 			ec: posNum(rec.ec),
 			edges: edges.length > 0 ? edges : undefined,
 			name: trimStr(rec.name),
@@ -357,17 +350,39 @@ export function edgeLinkKindLabel(lk: CircuitLinkKind, isIntertie = false): stri
 
 export type SubstationExclude = string | readonly string[];
 
+const UNNAMED_SUB_COUNT_RE = /^(\d+) (unnamed )?substations$/i;
+
+function collapseUnnamedSubstations(subs: readonly string[]): string[] {
+	if (subs.length < 3) return [...subs];
+	const named = subs.filter((s) => s.trim().toLowerCase() !== 'substation');
+	const unnamed = subs.length - named.length;
+	return unnamed < 2
+		? [...subs]
+		: [...named, `${unnamed} ${named.length > 0 ? 'unnamed ' : ''}substations`];
+}
+
 /** Remove at most ONE occurrence of the enclosing substation from endpoint labels. */
 function excludeOneSubstation(
-	parts: readonly string[],
+	rawParts: readonly string[],
 	exclude: SubstationExclude
 ): string[] | null {
-	const candidates = typeof exclude === 'string' ? [exclude] : exclude;
-	for (const candidate of candidates) {
-		const needle = candidate.trim().toLowerCase();
-		if (!needle) continue;
+	const parts = collapseUnnamedSubstations(rawParts);
+	const needles = (typeof exclude === 'string' ? [exclude] : exclude)
+		.map((c) => c.trim().toLowerCase())
+		.filter(Boolean);
+	for (const needle of needles) {
 		const idx = parts.findIndex((s) => s.trim().toLowerCase() === needle);
 		if (idx !== -1) return [...parts.slice(0, idx), ...parts.slice(idx + 1)];
+	}
+	if (needles.includes('substation')) {
+		for (let i = 0; i < parts.length; i++) {
+			const m = UNNAMED_SUB_COUNT_RE.exec(parts[i].trim());
+			if (!m) continue;
+			const rem = Number(m[1]) - 1;
+			const repl =
+				rem <= 0 ? [] : [rem === 1 ? 'Substation' : `${rem} ${m[2] ? 'unnamed ' : ''}substations`];
+			return [...parts.slice(0, i), ...repl, ...parts.slice(i + 1)];
+		}
 	}
 	return null;
 }
@@ -384,16 +399,17 @@ export function formatInternalPathLabel(
 }
 
 export function formatCircuitSubstations(subs: readonly string[]): string {
-	return subs.length === 2 ? subs.join(' ↔ ') : subs.join(', ');
+	return subs.length === 2 && !subs.some((s) => UNNAMED_SUB_COUNT_RE.test(s))
+		? subs.join(' ↔ ')
+		: collapseUnnamedSubstations(subs).join(', ');
 }
 
 export function edgeDisplayLabel(edge: CircuitEdge, excludeSubstation?: SubstationExclude): string {
 	if (isInternalPath(edge)) return formatInternalPathLabel(edge.l, edge.k, edge.bi, edge.bc);
 	if (edge.l) {
-		if (excludeSubstation && (edge.l.includes(' ↔ ') || edge.l.includes(', '))) {
-			const sep = edge.l.includes(' ↔ ') ? ' ↔ ' : ', ';
+		if (excludeSubstation) {
 			const parts = edge.l
-				.split(sep)
+				.split(edge.l.includes(' ↔ ') ? ' ↔ ' : ', ')
 				.map((s) => s.trim())
 				.filter(Boolean);
 			const others = excludeOneSubstation(parts, excludeSubstation);
@@ -423,12 +439,9 @@ export function circuitDescription(
 	const named = formatNameWithRef(c.name, c.ref);
 	if (named) return named;
 	if (c.subs && c.subs.length > 0) {
-		if (excludeSubstation) {
-			const others = excludeOneSubstation(c.subs, excludeSubstation);
-			if (others && others.length > 0) return `→ ${others.join(', ')}`;
-		} else {
-			return formatCircuitSubstations(c.subs);
-		}
+		if (!excludeSubstation) return formatCircuitSubstations(c.subs);
+		const others = excludeOneSubstation(c.subs, excludeSubstation);
+		if (others && others.length > 0) return `→ ${others.join(', ')}`;
 	}
 	return c.k === 'synthetic_circuit' ? 'Path' : `Circuit #${c.id}`;
 }
@@ -509,23 +522,17 @@ export function substationNoPathReason(
 }
 
 export function substationStrategyInfo(
-	reason: unknown,
 	kind?: unknown,
 	solver?: SubstationSolverInfo | null
 ): { label: string; detail: string } {
 	const rolePrefix = solver?.r === 'converter' ? 'Converter · ' : '';
-	if (
-		solver?.d === 'coarse' ||
-		reason === 'no_internal_wiring' ||
-		kind === 'synthetic_bus_coarse'
-	) {
+	if (solver?.d === 'coarse' || kind === 'synthetic_bus_coarse') {
 		return { label: `${rolePrefix}Coarse`, detail: 'Bridged — no internal wiring mapped' };
 	}
-	const note = solver?.n ?? reason;
 	const detail =
-		note === 'internal_wiring_with_barriers'
+		solver?.n === 'internal_wiring_with_barriers'
 			? 'Solved from mapped internal wiring & barriers'
-			: note === 'barriers_present'
+			: solver?.n === 'barriers_present'
 				? 'Solved from mapped switches & barriers'
 				: 'Solved from mapped internal wiring';
 	return { label: `${rolePrefix}Detailed`, detail };
