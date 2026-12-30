@@ -21,6 +21,7 @@ import {
 	summaryToCircuitProps,
 	unionCircuitBboxes
 } from '#lib/circuits.js';
+import { config } from '#lib/config.js';
 import {
 	collectGlobalColorModes,
 	collectGlobalFilters,
@@ -60,7 +61,8 @@ import {
 	currentMapView,
 	ensureMapLibreWorker,
 	isDarkBasemap,
-	resolveBasemap
+	resolveBasemap,
+	toAbsoluteUrl
 } from '#lib/map.js';
 import {
 	attachMapOverlays,
@@ -68,6 +70,13 @@ import {
 	createModeHandoff,
 	HISTORY_CLICKABLE_LAYER_IDS
 } from '#lib/map-overlays.js';
+import {
+	findLoadedCircuitMetadata,
+	hydrateCircuitSummaryFromTile,
+	hydrateFeatureFromTile,
+	mergeHydratedProps,
+	needsCircuitHydration
+} from '#lib/mvt-hydrate.js';
 import { type BasemapId, getBasemapStyle, type ImageryMode } from '#lib/style/basemaps.js';
 import {
 	type DataViewerHighlightItem,
@@ -171,6 +180,8 @@ const visibility = $state<LayerVisibility>({
 });
 let selectedFeatures = $state<InspectedFeature[]>([]);
 let selectedPane = $state<'left' | 'right'>('left');
+let hydratingCircuits = $state(false);
+let hydrateAbortController: AbortController | null = null;
 let circuitReturnStack = $state<InspectedFeature[][]>([]);
 let hoveredCircuitId = $state<number | null>(null);
 let hoveredJunctionEdge = $state<CircuitEdge | null>(null);
@@ -369,6 +380,84 @@ const inspectedPaneIsLive = $derived(
 	splitView && selectedPane === 'left' ? compareIsLive : mainIsLive
 );
 
+function cancelCircuitHydration() {
+	if (hydrateAbortController) {
+		hydrateAbortController.abort();
+		hydrateAbortController = null;
+	}
+	hydratingCircuits = false;
+}
+
+function hydrateSelectedFeatures(
+	map: maplibregl.Map | undefined,
+	features: InspectedFeature[],
+	isLive: boolean
+): InspectedFeature[] {
+	cancelCircuitHydration();
+	if (!isLive || features.length === 0) return features;
+
+	// Step 1: synchronous in-memory lookup from loaded power-point / power-line source tiles
+	// (resolves deduplicated power-polygon clicks at z13+ in <1 ms with zero network latency).
+	const synced = features.map((f) => {
+		if (!needsCircuitHydration(f.props)) return f;
+		const loaded = findLoadedCircuitMetadata(map, f.props);
+		return loaded ? { ...f, props: mergeHydratedProps(f.props, loaded) } : f;
+	});
+
+	// Step 2: async z13 tile fetch for low-zoom clicks or off-screen polygon polylabels.
+	const pendingIndices: number[] = [];
+	for (let i = 0; i < synced.length; i++) {
+		if (needsCircuitHydration(synced[i].props)) {
+			pendingIndices.push(i);
+		}
+	}
+	if (pendingIndices.length === 0) return synced;
+
+	const controller = new AbortController();
+	hydrateAbortController = controller;
+	hydratingCircuits = true;
+	const tilesUrl = toAbsoluteUrl(config.tilesUrl);
+
+	void Promise.all(
+		pendingIndices.map(async (idx) => {
+			const feat = synced[idx];
+			const hydrated = await hydrateFeatureFromTile(
+				feat.props,
+				feat.anchorLngLat ?? feat.lngLat,
+				tilesUrl,
+				controller.signal
+			);
+			return { idx, hydrated };
+		})
+	)
+		.then((results) => {
+			if (controller.signal.aborted || hydrateAbortController !== controller) return;
+			hydrateAbortController = null;
+			hydratingCircuits = false;
+			let changed = false;
+			const next = [...selectedFeatures];
+			for (const { idx, hydrated } of results) {
+				if (!hydrated || idx >= next.length) continue;
+				const merged = mergeHydratedProps(next[idx].props, hydrated);
+				if (merged !== next[idx].props) {
+					next[idx] = { ...next[idx], props: merged };
+					changed = true;
+				}
+			}
+			if (changed) {
+				selectedFeatures = next;
+			}
+		})
+		.catch(() => {
+			if (hydrateAbortController === controller) {
+				hydrateAbortController = null;
+				hydratingCircuits = false;
+			}
+		});
+
+	return synced;
+}
+
 function wirePaneInspector(
 	map: maplibregl.Map,
 	isLivePane: () => boolean,
@@ -389,7 +478,7 @@ function wirePaneInspector(
 			hoveredCircuitId = null;
 			hoveredJunctionEdge = null;
 			selectedPane = resolvePane();
-			selectedFeatures = features;
+			selectedFeatures = hydrateSelectedFeatures(map, features, isLivePane());
 		}
 	);
 }
@@ -541,7 +630,11 @@ function handleOpenSubstation(
 		if (selectedFeatures.length > 0) {
 			circuitReturnStack = [...circuitReturnStack, selectedFeatures];
 		}
-		selectedFeatures = [{ props: found, lngLat }];
+		selectedFeatures = hydrateSelectedFeatures(
+			mainPane.map,
+			[{ props: found, lngLat }],
+			mainIsLive
+		);
 		const map = mainPane.map;
 		if (map && bbox && !map.getBounds().contains(lngLat)) {
 			handleZoomToBbox(bbox);
@@ -557,7 +650,11 @@ function handleOpenSubstation(
 		if (selectedFeatures.length > 0) {
 			circuitReturnStack = [...circuitReturnStack, selectedFeatures];
 		}
-		selectedFeatures = [{ props: loaded, lngLat }];
+		selectedFeatures = hydrateSelectedFeatures(
+			mainPane.map,
+			[{ props: loaded, lngLat }],
+			mainIsLive
+		);
 	});
 }
 
@@ -628,6 +725,7 @@ function handleFocusConnection(edge: CircuitEdge) {
 
 	if (!hydrated) {
 		const targetId = edge.id;
+		const anchor = edge.pts?.[0] ?? lngLat;
 		map.once('idle', () => {
 			if (
 				selectedFeatures.length !== 1 ||
@@ -640,7 +738,32 @@ function handleFocusConnection(edge: CircuitEdge) {
 				selectedFeatures = [
 					{ props: mergeBusSubRef(loaded), lngLat: selectedFeatures[0].lngLat }
 				];
+				return;
 			}
+			// Long corridors fit below z13 where tiles omit circuit_rels; hydrate from z13 tile.
+			void hydrateCircuitSummaryFromTile(
+				targetId,
+				anchor,
+				toAbsoluteUrl(config.tilesUrl)
+			).then((hit) => {
+				if (
+					!hit ||
+					selectedFeatures.length !== 1 ||
+					extractSolvedCircuitId(selectedFeatures[0].props) !== targetId
+				) {
+					return;
+				}
+				const hydratedProps = enrichGridContext(
+					summaryToCircuitProps(
+						hit.summary,
+						hit.parentProps as unknown as Record<string, unknown>
+					),
+					hit.summary.g
+				);
+				selectedFeatures = [
+					{ props: mergeBusSubRef(hydratedProps), lngLat: selectedFeatures[0].lngLat }
+				];
+			});
 		});
 	}
 }
@@ -678,6 +801,7 @@ function handleJumpToSeam(seam: GridSeamSummary) {
 }
 
 function handleBackFromCircuit() {
+	cancelCircuitHydration();
 	hoveredCircuitId = null;
 	hoveredJunctionEdge = null;
 	if (circuitReturnStack.length === 0) {
@@ -690,6 +814,7 @@ function handleBackFromCircuit() {
 }
 
 function handleClosePopup() {
+	cancelCircuitHydration();
 	hoveredCircuitId = null;
 	hoveredJunctionEdge = null;
 	circuitReturnStack = [];
@@ -1055,6 +1180,7 @@ onMount(() => {
 	});
 
 	return () => {
+		cancelCircuitHydration();
 		clearReloadFresh();
 		if (viewportRefreshTimer !== undefined) {
 			clearTimeout(viewportRefreshTimer);
@@ -1469,6 +1595,7 @@ function toggleLayer(key: keyof LayerVisibility) {
 				features={selectedFeatures}
 				onClose={handleClosePopup}
 				{showComputed}
+				{hydratingCircuits}
 				activeGridIds={activePopupGridIds}
 				onIsolateGrid={inspectedPaneIsLive ? handleIsolateGrid : undefined}
 				onViewCircuits={inspectedPaneIsLive ? handleViewCircuits : undefined}

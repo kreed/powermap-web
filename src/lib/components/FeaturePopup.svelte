@@ -1,10 +1,12 @@
 <script module lang="ts">
 import type { Map as MapLibreMap, MapMouseEvent } from 'maplibre-gl';
 import { GRAPH_OVERLAY_INTERACTIVE_LAYERS } from '#lib/graph-overlay.js';
+import { extractFeatureAnchor, needsCircuitHydration } from '#lib/mvt-hydrate.js';
 
 export interface InspectedFeature {
 	props: Record<string, unknown>;
 	lngLat: [number, number];
+	anchorLngLat?: [number, number];
 }
 
 /**
@@ -156,10 +158,12 @@ export function attachFeatureInspector(
 						? `${properties.osm_type ?? 'W'}:${properties.osm_id}`
 						: `${f.layer.id}:${properties.kind ?? ''}:${properties.name ?? ''}`;
 			const existing = byKey.get(key);
+			const clickLngLat: [number, number] = [e.lngLat.lng, e.lngLat.lat];
 			if (!existing || Object.keys(properties).length > Object.keys(existing.props).length) {
 				byKey.set(key, {
 					props: properties,
-					lngLat: [e.lngLat.lng, e.lngLat.lat]
+					lngLat: clickLngLat,
+					anchorLngLat: extractFeatureAnchor(f.geometry, clickLngLat)
 				});
 			}
 		}
@@ -240,6 +244,7 @@ interface Props {
 	features: InspectedFeature[];
 	onClose: () => void;
 	showComputed?: boolean;
+	hydratingCircuits?: boolean;
 	activeGridIds?: readonly string[];
 	onIsolateGrid?: (gridId: string) => void;
 	onViewCircuits?: (
@@ -262,6 +267,7 @@ let {
 	features,
 	onClose,
 	showComputed = false,
+	hydratingCircuits = false,
 	activeGridIds = [],
 	onIsolateGrid,
 	onViewCircuits,
@@ -1362,7 +1368,13 @@ function featureLinks(p: Record<string, unknown>, lngLat: [number, number]): Fea
 					</div>
 				{/if}
 
-				{#if isSubstationFeature && showComputed && (mappedLineCircuits.length > 0 || busSummaries.length > 0 || allLineCircuits.length > 0 || subNoBusReason)}
+				{#if hydratingCircuits && needsCircuitHydration(p)}
+					<div
+						class="mt-2.5 border-t border-neutral-200/80 pt-2 text-[11px] text-neutral-500 animate-pulse dark:border-neutral-800/80 dark:text-neutral-400"
+					>
+						Loading circuits…
+					</div>
+				{:else if isSubstationFeature && showComputed && (mappedLineCircuits.length > 0 || busSummaries.length > 0 || allLineCircuits.length > 0 || subNoBusReason)}
 					{const excludeSubstation = $derived(
 						typeof p.name === 'string' ? p.name.trim() || undefined : undefined
 					)}
