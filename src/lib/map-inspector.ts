@@ -6,13 +6,11 @@ import {
 	parseDataViewerFeature
 } from '#lib/data-viewer.js';
 import { GRAPH_OVERLAY_INTERACTIVE_LAYERS } from '#lib/graph-overlay.js';
-import { type GridSeamSummary, parseSeamFromTileProps } from '#lib/grids.js';
 import { extractFeatureAnchor } from '#lib/mvt-hydrate.js';
 
 export interface GridContextMeta {
 	gridName?: string;
 	collidingSeeds?: string[];
-	seams?: GridSeamSummary[];
 }
 
 export interface SubstationRef {
@@ -35,11 +33,6 @@ export type InspectedFeature =
 			gridContext?: GridContextMeta;
 			substationRef?: SubstationRef;
 			subSolver?: SubstationSolverInfo | null;
-	  }
-	| {
-			kind: 'seam';
-			seam: GridSeamSummary;
-			lngLat: [number, number];
 	  }
 	| {
 			kind: 'data_viewer';
@@ -178,19 +171,11 @@ export function attachFeatureInspector(
 		for (const f of features) {
 			const raw = (f.properties ?? {}) as Record<string, unknown>;
 			const propCount = Object.keys(raw).length;
-			const isSeamLayer = f.layer.id === 'grid_seam_point' || f.layer.id === 'grid_seam_line';
 
 			let key: string;
 			let inspected: InspectedFeature | null = null;
 
-			if (isSeamLayer) {
-				key = `seam:${raw.seed_a ?? ''}:${raw.seed_b ?? ''}:${raw.corridor_idx ?? 0}:${raw.hop_idx ?? 0}`;
-				inspected = {
-					kind: 'seam',
-					seam: parseSeamFromTileProps(raw, clickLngLat),
-					lngLat: clickLngLat
-				};
-			} else if (isDataViewerFeature(raw)) {
+			if (isDataViewerFeature(raw)) {
 				const parsed = parseDataViewerFeature(raw);
 				if (!parsed) continue;
 				key = `dv:${parsed.datasetId}:${parsed.groupId || parsed.title || f.layer.id}`;

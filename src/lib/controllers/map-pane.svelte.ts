@@ -20,8 +20,7 @@ import {
 	type LayerVisibility,
 	setPowerCircuitHoverHighlight,
 	updatePowerGridHighlight,
-	updatePowerParallax,
-	updatePowerSeamVisibility
+	updatePowerParallax
 } from '#lib/style/power-layers.js';
 
 export interface MountPaneOptions {
@@ -151,12 +150,6 @@ export class MapPaneController {
 		const map = this.map;
 		if (!map || !this.styleLoaded || !map.getSource('power')) return;
 		updatePowerGridHighlight(map, filter, dark, circuitIds);
-	}
-
-	syncSeamVisibility(visible: boolean): void {
-		const map = this.map;
-		if (!map || !this.styleLoaded || !map.getSource('power')) return;
-		updatePowerSeamVisibility(map, visible);
 	}
 
 	setCircuitHoverHighlight(circuitId: number | null, dark: boolean): void {

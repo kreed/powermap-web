@@ -469,12 +469,6 @@ $effect(() => {
 	}
 });
 
-// Sync seam layer visibility across both panes
-$effect(() => {
-	mainPane.syncSeamVisibility(mainIsLive && visibility.lines && showConnectivity);
-	comparePane.syncSeamVisibility(compareIsLive && visibility.lines && showConnectivity);
-});
-
 // Close Grid Filter tool and connectivity-only popups if Grid connectivity is turned off
 $effect(() => {
 	if (!showConnectivity) {
@@ -709,7 +703,6 @@ function toggleLayer(key: keyof LayerVisibility) {
 					grids={viewportGrids}
 					onLeftGridChange={(next) => (leftGrid = next)}
 					onRightGridChange={(next) => (rightGrid = next)}
-					onJumpToSeam={(seam, side) => inspector.jumpToSeam(seam, side)}
 				/>
 			</div>
 		{:else if activeTool === 'data' && dataViewer.datasets.length > 0}

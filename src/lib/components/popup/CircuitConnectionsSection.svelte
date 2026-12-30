@@ -1,7 +1,6 @@
 <script lang="ts">
 import {
 	AlertTriangle,
-	ArrowRight,
 	ChevronDown,
 	ChevronRight,
 	ExternalLink,
@@ -20,7 +19,7 @@ import {
 	sortCircuitEdges
 } from '#lib/circuits.js';
 import type { InspectorController } from '#lib/controllers/inspector.svelte.js';
-import { otherCollidingSeeds, seamReasonLabel } from '#lib/grids.js';
+import { otherCollidingSeeds } from '#lib/grids.js';
 import type { GridContextMeta } from '#lib/map-inspector.js';
 import { osmUrl } from '#lib/osm.js';
 import { voltageTextColor } from '#lib/style/palette.js';
@@ -191,26 +190,6 @@ const collidingOthers = $derived(
 			<AlertTriangle class="h-3.5 w-3.5 shrink-0" />
 			<span>Grid overlaps {collidingOthers.join(', ')}</span>
 		</div>
-		{#if gridContext?.seams && gridContext.seams.length > 0 && interactive}
-			<ul class="mt-1.5 space-y-0.5">
-				{#each gridContext.seams.slice(0, 3) as s}
-					<li>
-						<button
-							type="button"
-							onclick={() => inspector.jumpToSeam(s)}
-							class="group flex w-full items-center justify-between gap-2 rounded px-1 py-0.5 text-left transition-colors hover:bg-rose-500/15"
-						>
-							<span class="min-w-0 truncate text-neutral-700 dark:text-neutral-300">
-								{s.label ?? seamReasonLabel(s.reason)}
-							</span>
-							<ArrowRight
-								class="h-3 w-3 shrink-0 text-rose-500 transition-colors group-hover:text-rose-700 dark:text-rose-400 dark:group-hover:text-rose-200"
-							/>
-						</button>
-					</li>
-				{/each}
-			</ul>
-		{/if}
 	</div>
 {/if}
 

@@ -8,9 +8,8 @@ import {
 	parseRefsObj,
 	type SubstationExclude
 } from '#lib/circuits.js';
-import { type GridSeamSummary, seamElementKindLabel, seamReasonLabel } from '#lib/grids.js';
 import type { InspectedFeature, SubstationRef } from '#lib/map-inspector.js';
-import { formatNameWithRef, josmRemoteUrl, osmUrl, prettyTag } from '#lib/osm.js';
+import { formatNameWithRef, osmUrl, prettyTag } from '#lib/osm.js';
 import { resolveRefUrl } from '#lib/ref-links.js';
 
 export { formatNameWithRef };
@@ -158,7 +157,6 @@ export function circuitFeatureTitle(c: CircuitSummary, subRef?: SubstationRef): 
 
 export function featureTitle(feature: InspectedFeature): string {
 	if (feature.kind === 'data_viewer') return feature.data.title;
-	if (feature.kind === 'seam') return feature.seam.label || 'Grid overlap seam';
 	if (feature.kind === 'circuit')
 		return circuitFeatureTitle(feature.circuit, feature.substationRef);
 
@@ -177,22 +175,6 @@ export function featureTitle(feature: InspectedFeature): string {
 
 export function featureRows(feature: InspectedFeature, showConnectivity: boolean): FeatureRow[] {
 	if (feature.kind === 'data_viewer') return feature.data.rows;
-
-	if (feature.kind === 'seam') {
-		const s: GridSeamSummary = feature.seam;
-		const list: FeatureRow[] = [{ label: 'Type', value: 'Grid overlap seam' }];
-		if (s.seedA && s.seedB)
-			list.push({ label: 'Colliding seeds', value: `${s.seedA} ↔ ${s.seedB}` });
-		if (s.elementKind) list.push({ label: 'Suspect', value: seamElementKindLabel(s.elementKind) });
-		if (s.reason) list.push({ label: 'Reason', value: seamReasonLabel(s.reason) });
-		if (s.circuitId) {
-			list.push({
-				label: s.circuitId > 0 ? 'Circuit' : 'Path',
-				value: s.circuitId > 0 ? `OSM relation #${s.circuitId}` : 'Inferred path'
-			});
-		}
-		return list;
-	}
 
 	if (feature.kind === 'circuit') {
 		const c = feature.circuit;
@@ -322,17 +304,6 @@ export function featureLinks(feature: InspectedFeature): FeatureLink[] {
 			const href = websiteUrl(dv.url);
 			if (href) links.push({ label: 'Link', href });
 		}
-		return links;
-	}
-	if (feature.kind === 'seam') {
-		const s = feature.seam;
-		const targetId =
-			s.osmId && s.osmId > 0 ? s.osmId : s.circuitId && s.circuitId > 0 ? s.circuitId : undefined;
-		const targetType = s.osmId && s.osmId > 0 ? (s.osmType ?? 'W') : targetId ? 'R' : undefined;
-		if (targetId && targetType) {
-			links.push({ label: `OSM #${targetId}`, href: osmUrl(targetType, targetId), primary: true });
-		}
-		links.push({ label: 'Edit in JOSM', href: josmRemoteUrl(s.bbox, targetType, targetId) });
 		return links;
 	}
 	if (feature.kind === 'circuit') {

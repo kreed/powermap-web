@@ -1,6 +1,4 @@
 import type { Map as MapLibreMap } from 'maplibre-gl';
-import { type Bbox, isBbox, parseBbox } from '#lib/geo.js';
-import { prettyTag } from '#lib/osm.js';
 import {
 	EMPTY_GRID_FILTER,
 	type GridFilter,
@@ -67,27 +65,12 @@ export function gridFiltersEqual(a: GridFilter, b: GridFilter): boolean {
 	);
 }
 
-export interface GridSeamSummary {
-	seedA: string;
-	seedB: string;
-	elementKind: string;
-	reason: string;
-	lat: number;
-	lon: number;
-	bbox: Bbox;
-	circuitId?: number;
-	osmType?: string;
-	osmId?: number;
-	label?: string;
-}
-
 export interface ViewportGrid {
 	id: string;
 	name: string | null;
 	approxKm: number | null;
 	featureCount: number;
 	collidingSeeds: string[];
-	seams: GridSeamSummary[];
 }
 
 export function parseCollidingSeeds(raw: unknown): string[] {
@@ -103,118 +86,6 @@ export function parseCollidingSeeds(raw: unknown): string[] {
 			.map((s) => s.trim());
 	}
 	return [];
-}
-
-export function parseGridSeams(raw: unknown): GridSeamSummary[] {
-	if (!raw) return [];
-	let parsed: unknown = raw;
-	if (typeof raw === 'string') {
-		try {
-			parsed = JSON.parse(raw);
-		} catch {
-			return [];
-		}
-	}
-	if (!Array.isArray(parsed)) return [];
-
-	const out: GridSeamSummary[] = [];
-	for (const item of parsed) {
-		if (!item || typeof item !== 'object') continue;
-		const rec = item as Record<string, unknown>;
-		const seedA = typeof rec.a === 'string' ? rec.a.trim() : '';
-		const seedB = typeof rec.b === 'string' ? rec.b.trim() : '';
-		const elementKind = typeof rec.k === 'string' ? rec.k.trim() : '';
-		const reason = typeof rec.r === 'string' ? rec.r.trim() : '';
-		const lat = typeof rec.lat === 'number' ? rec.lat : Number.NaN;
-		const lon = typeof rec.lon === 'number' ? rec.lon : Number.NaN;
-		if (
-			!seedA ||
-			!seedB ||
-			!elementKind ||
-			!reason ||
-			!Number.isFinite(lat) ||
-			!Number.isFinite(lon)
-		) {
-			continue;
-		}
-		const bbox: Bbox = isBbox(rec.bbox) ? rec.bbox : [lon, lat, lon, lat];
-		const seam: GridSeamSummary = { seedA, seedB, elementKind, reason, lat, lon, bbox };
-		if (typeof rec.cid === 'number' && Number.isFinite(rec.cid) && rec.cid !== 0) {
-			seam.circuitId = rec.cid;
-		}
-		if (typeof rec.ot === 'string' && rec.ot.trim()) seam.osmType = rec.ot.trim();
-		if (typeof rec.oid === 'number' && Number.isFinite(rec.oid) && rec.oid > 0) {
-			seam.osmId = rec.oid;
-		}
-		if (typeof rec.l === 'string' && rec.l.trim()) seam.label = rec.l.trim();
-		out.push(seam);
-	}
-	return out;
-}
-
-export function parseSeamFromTileProps(
-	p: Record<string, unknown>,
-	lngLat: [number, number]
-): GridSeamSummary {
-	const bbox: Bbox = parseBbox(p.bbox) ?? [lngLat[0], lngLat[1], lngLat[0], lngLat[1]];
-	const seam: GridSeamSummary = {
-		seedA: typeof p.seed_a === 'string' ? p.seed_a.trim() : '',
-		seedB: typeof p.seed_b === 'string' ? p.seed_b.trim() : '',
-		elementKind: typeof p.element_kind === 'string' ? p.element_kind.trim() : '',
-		reason: typeof p.reason === 'string' ? p.reason.trim() : '',
-		lon: lngLat[0],
-		lat: lngLat[1],
-		bbox
-	};
-	const cid = Number(p.circuit_id);
-	if (Number.isFinite(cid) && cid !== 0) seam.circuitId = cid;
-	if (typeof p.osm_type === 'string' && p.osm_type.trim()) seam.osmType = p.osm_type.trim();
-	const oid = Number(p.osm_id);
-	if (Number.isFinite(oid) && oid > 0) seam.osmId = oid;
-	if (typeof p.label === 'string' && p.label.trim()) seam.label = p.label.trim();
-	return seam;
-}
-
-export function seamKey(s: GridSeamSummary): string {
-	return `${s.seedA}|${s.seedB}|${s.elementKind}|${s.reason}|${s.circuitId ?? ''}|${s.osmType ?? ''}|${s.osmId ?? ''}|${s.lat.toFixed(4)},${s.lon.toFixed(4)}`;
-}
-
-export function seamReasonLabel(reason: string): string {
-	switch (reason) {
-		case 'coarse_substation_bridge':
-			return 'Coarse substation bridge (no internal wiring)';
-		case 'unsplit_substation_line':
-			return 'Unsplit line entering substation';
-		case 'synthetic_circuit':
-			return 'Path';
-		case 'mapped_circuit':
-			return 'Mapped circuit';
-		case 'fine_substation_bus':
-			return 'Internal path';
-		case 'substation_endpoint':
-			return 'Substation endpoint bridge';
-		case 'shared_node':
-			return 'Shared line node';
-		default:
-			return prettyTag(reason);
-	}
-}
-
-export function seamElementKindLabel(kind: string): string {
-	switch (kind) {
-		case 'bus_coarse':
-			return 'Internal path (coarse)';
-		case 'bus_fine':
-			return 'Internal path (detailed)';
-		case 'circuit':
-			return 'Circuit';
-		case 'node':
-			return 'Junction node';
-		case 'way':
-			return 'Power line way';
-		default:
-			return prettyTag(kind);
-	}
 }
 
 export function otherCollidingSeeds(gridId: string, collidingSeeds: readonly string[]): string[] {
@@ -245,7 +116,6 @@ export interface GridFeatureLike {
  */
 export function extractViewportGrids(features: Iterable<GridFeatureLike>): ViewportGrid[] {
 	const byId = new Map<string, ViewportGrid>();
-	const seamKeysByGrid = new Map<string, Set<string>>();
 
 	for (const feature of features) {
 		const props = feature.properties;
@@ -263,7 +133,6 @@ export function extractViewportGrids(features: Iterable<GridFeatureLike>): Viewp
 		const primaryName =
 			typeof rawName === 'string' && rawName.trim().length > 0 ? rawName.trim() : null;
 		const primaryColliding = parseCollidingSeeds(props.grid_colliding_seeds);
-		const primarySeams = parseGridSeams(props.grid_seams);
 
 		const seenInFeature = new Set<string>();
 		for (const id of ids) {
@@ -277,8 +146,7 @@ export function extractViewportGrids(features: Iterable<GridFeatureLike>): Viewp
 					name: null,
 					approxKm: null,
 					featureCount: 0,
-					collidingSeeds: [],
-					seams: []
+					collidingSeeds: []
 				};
 				byId.set(id, entry);
 			}
@@ -293,20 +161,6 @@ export function extractViewportGrids(features: Iterable<GridFeatureLike>): Viewp
 				}
 				if (primaryColliding.length > entry.collidingSeeds.length) {
 					entry.collidingSeeds = primaryColliding;
-				}
-				if (primarySeams.length > 0) {
-					let seenKeys = seamKeysByGrid.get(id);
-					if (!seenKeys) {
-						seenKeys = new Set();
-						seamKeysByGrid.set(id, seenKeys);
-					}
-					for (const seam of primarySeams) {
-						const k = seamKey(seam);
-						if (!seenKeys.has(k)) {
-							seenKeys.add(k);
-							entry.seams.push(seam);
-						}
-					}
 				}
 			}
 		}

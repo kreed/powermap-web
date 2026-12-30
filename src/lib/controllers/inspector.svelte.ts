@@ -10,12 +10,7 @@ import {
 import { config } from '#lib/config.js';
 import { type Bbox, bboxCenter, bboxFromPoints, fitMapToBbox, unionBboxes } from '#lib/geo.js';
 import type { GraphOverlayState } from '#lib/graph-overlay.js';
-import {
-	type GridSeamSummary,
-	parseCollidingSeeds,
-	parseGridSeams,
-	type ViewportGrid
-} from '#lib/grids.js';
+import { parseCollidingSeeds, type ViewportGrid } from '#lib/grids.js';
 import { toAbsoluteUrl } from '#lib/map.js';
 import type { GridContextMeta, InspectedFeature, SubstationRef } from '#lib/map-inspector.js';
 import {
@@ -42,10 +37,7 @@ export interface InspectorDeps {
 type CircuitInspected = Extract<InspectedFeature, { kind: 'circuit' }>;
 
 function isConnectivityOnly(f: InspectedFeature): boolean {
-	return (
-		f.kind === 'seam' ||
-		(f.kind === 'circuit' && (f.circuit.k !== 'mapped_circuit' || isInternalPath(f.circuit)))
-	);
+	return f.kind === 'circuit' && (f.circuit.k !== 'mapped_circuit' || isInternalPath(f.circuit));
 }
 
 function extractSubstationRef(p?: Record<string, unknown>): SubstationRef | undefined {
@@ -104,7 +96,6 @@ export class InspectorController {
 		const ids: number[] = [];
 		for (const f of this.selected) {
 			if (f.kind === 'circuit') ids.push(f.circuit.id);
-			else if (f.kind === 'seam' && f.seam.circuitId) ids.push(f.seam.circuitId);
 		}
 		return Array.from(new Set(ids));
 	});
@@ -115,9 +106,7 @@ export class InspectorController {
 			: this.activeCircuitIds
 	);
 
-	readonly canZoomSelectedBbox = $derived(
-		this.selected.some((f) => f.kind === 'circuit' || f.kind === 'seam')
-	);
+	readonly canZoomSelectedBbox = $derived(this.selected.some((f) => f.kind === 'circuit'));
 
 	readonly hasBack = $derived(this.returnStack.length > 0);
 
@@ -185,7 +174,6 @@ export class InspectorController {
 		if (!gridId) return undefined;
 		let gridName: string | undefined;
 		let collidingSeeds: string[] | undefined;
-		let seams: GridSeamSummary[] | undefined;
 
 		if (parentProps?.grid_id === gridId) {
 			if (typeof parentProps.grid_name === 'string' && parentProps.grid_name.trim()) {
@@ -193,18 +181,15 @@ export class InspectorController {
 			}
 			const c = parseCollidingSeeds(parentProps.grid_colliding_seeds);
 			if (c.length > 1) collidingSeeds = c;
-			const s = parseGridSeams(parentProps.grid_seams);
-			if (s.length > 0) seams = s;
 		}
 		if (!collidingSeeds) {
 			const info = this.deps.getViewportGrids().find((g) => g.id === gridId);
 			if (info) {
 				if (!gridName && info.name) gridName = info.name;
 				if (info.collidingSeeds.length > 1) collidingSeeds = info.collidingSeeds;
-				if (!seams && info.seams.length > 0) seams = info.seams;
 			}
 		}
-		return gridName || collidingSeeds || seams ? { gridName, collidingSeeds, seams } : undefined;
+		return gridName || collidingSeeds ? { gridName, collidingSeeds } : undefined;
 	}
 
 	private hydrateOsmSelection(
@@ -483,15 +468,6 @@ export class InspectorController {
 					if (this.hydrateAbort === controller) this.hydrateAbort = null;
 				});
 		});
-	}
-
-	jumpToSeam(seam: GridSeamSummary, paneSide?: 'left' | 'right'): void {
-		if (paneSide) this.selectedPane = paneSide;
-		const pushHistory = this.selected.length > 0 && !this.selected.every((f) => f.kind === 'seam');
-		this.setSelection([{ kind: 'seam', seam, lngLat: [seam.lon, seam.lat] }], { pushHistory });
-		const map = this.activePane().map;
-		if (map)
-			fitMapToBbox(map, seam.bbox, { padding: 90, maxZoom: 16, pointZoom: 15, duration: 600 });
 	}
 
 	zoomToBbox(bbox: Bbox): void {
