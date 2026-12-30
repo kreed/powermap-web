@@ -46,9 +46,13 @@ const totalEdgeCount = $derived(
 	circuit.ec && circuit.ec > edges.length ? circuit.ec : edges.length
 );
 
+const boundarySplits = $derived(
+	(circuit.notes ?? []).filter((n) => n.k === 'boundary_split')
+);
+
 const splitWayEntries = $derived.by(() => {
 	const byWay = new Map<number, [number, number] | undefined>();
-	for (const s of circuit.splits ?? []) {
+	for (const s of boundarySplits) {
 		for (const wid of s.w ?? []) {
 			if (!byWay.has(wid) || (!byWay.get(wid) && s.pt)) {
 				byWay.set(wid, s.pt);
@@ -132,7 +136,7 @@ const collidingOthers = $derived(
 	/>
 {/snippet}
 
-{#if (circuit.splits?.length ?? 0) > 0}
+{#if boundarySplits.length > 0}
 	<div
 		class="mt-2.5 rounded-lg border border-neutral-200/90 bg-neutral-50/90 p-2 text-[11px] dark:border-neutral-800 dark:bg-neutral-900/70"
 	>

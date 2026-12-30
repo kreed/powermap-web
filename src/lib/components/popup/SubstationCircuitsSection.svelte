@@ -155,9 +155,7 @@ const hasInferredLine = $derived(allLineCircuits.some((c) => c.k !== 'mapped_cir
 			<ul class="space-y-2.5">
 				{#each connectivityGroups.groups as grp, idx (grp.internalPath.id)}
 					{const grpGrid = $derived(grp.internalPath.g ?? null)}
-					{const strategy = $derived(
-						substationStrategyInfo(grp.internalPath.mr, grp.internalPath.k, subSolverInfo)
-					)}
+					{const strategy = $derived(substationStrategyInfo(grp.internalPath.k, subSolverInfo))}
 					{const grpTitle = $derived(
 						internalPaths.length === 1
 							? 'Internal path'
