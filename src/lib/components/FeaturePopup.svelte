@@ -13,33 +13,123 @@ export interface InspectedFeature {
  * (e.g. parallel line tracks or substation point + polygon) by keeping the
  * representation with richer properties.
  */
+const HOVER_QUERY_MIN_INTERVAL_MS = 32;
+
 export function attachFeatureInspector(
 	map: MapLibreMap,
 	getLayerIds: () => readonly string[],
 	onSelect: (features: InspectedFeature[]) => void
 ): void {
-	const activeLayers = () => getLayerIds().filter((id) => map.getLayer(id));
-	const hitsGraphOverlay = (point: MapMouseEvent['point']) => {
-		const overlayLayers = GRAPH_OVERLAY_INTERACTIVE_LAYERS.filter((id) => map.getLayer(id));
-		return overlayLayers.length > 0 && map.queryRenderedFeatures(point, { layers: overlayLayers }).length > 0;
+	let cachedInputIds: readonly string[] | null = null;
+	let cachedPresentLayers: string[] = [];
+	let cachedOverlayLayers: string[] | null = null;
+	let styleDirty = true;
+
+	const invalidateLayerCache = () => {
+		styleDirty = true;
+		cachedOverlayLayers = null;
+	};
+	map.on('styledata', invalidateLayerCache);
+
+	const activeLayers = (): string[] => {
+		const ids = getLayerIds();
+		if (!styleDirty && ids === cachedInputIds) {
+			return cachedPresentLayers;
+		}
+		cachedInputIds = ids;
+		cachedPresentLayers = ids.filter((id) => map.getLayer(id));
+		styleDirty = false;
+		return cachedPresentLayers;
 	};
 
-	map.on('mousemove', (e: MapMouseEvent) => {
-		if (hitsGraphOverlay(e.point)) {
-			map.getCanvas().style.cursor = 'pointer';
+	const hitsGraphOverlay = (point: MapMouseEvent['point']): boolean => {
+		if (cachedOverlayLayers === null) {
+			cachedOverlayLayers = GRAPH_OVERLAY_INTERACTIVE_LAYERS.filter((id) => map.getLayer(id));
+		}
+		return (
+			cachedOverlayLayers.length > 0 &&
+			map.queryRenderedFeatures(point, { layers: cachedOverlayLayers }).length > 0
+		);
+	};
+
+	let lastCursor = '';
+	const setCursor = (next: string) => {
+		if (next === lastCursor) return;
+		lastCursor = next;
+		map.getCanvas().style.cursor = next;
+	};
+
+	let pendingPoint: MapMouseEvent['point'] | null = null;
+	let hoverTimer: ReturnType<typeof setTimeout> | undefined;
+	let hoverRafId: number | undefined;
+	let lastHoverQueryMs = 0;
+
+	const cancelPendingHover = () => {
+		pendingPoint = null;
+		if (hoverTimer !== undefined) {
+			clearTimeout(hoverTimer);
+			hoverTimer = undefined;
+		}
+		if (hoverRafId !== undefined) {
+			cancelAnimationFrame(hoverRafId);
+			hoverRafId = undefined;
+		}
+	};
+
+	const runHoverCheck = () => {
+		hoverRafId = undefined;
+		const pt = pendingPoint;
+		pendingPoint = null;
+		if (!pt || map.isMoving()) return;
+		lastHoverQueryMs = performance.now();
+
+		if (hitsGraphOverlay(pt)) {
+			setCursor('pointer');
 			return;
 		}
 		const presentLayers = activeLayers();
 		if (presentLayers.length === 0) {
-			map.getCanvas().style.cursor = '';
+			setCursor('');
 			return;
 		}
-		const features = map.queryRenderedFeatures(e.point, { layers: presentLayers });
-		map.getCanvas().style.cursor = features.length ? 'pointer' : '';
+		const features = map.queryRenderedFeatures(pt, { layers: presentLayers });
+		setCursor(features.length ? 'pointer' : '');
+	};
+
+	const scheduleHoverCheck = () => {
+		if (hoverRafId !== undefined || hoverTimer !== undefined) return;
+		const waitMs = HOVER_QUERY_MIN_INTERVAL_MS - (performance.now() - lastHoverQueryMs);
+		if (waitMs > 0) {
+			hoverTimer = setTimeout(() => {
+				hoverTimer = undefined;
+				if (pendingPoint !== null) {
+					hoverRafId = requestAnimationFrame(runHoverCheck);
+				}
+			}, waitMs);
+		} else {
+			hoverRafId = requestAnimationFrame(runHoverCheck);
+		}
+	};
+
+	map.on('mousemove', (e: MapMouseEvent) => {
+		if (map.isMoving()) return;
+		pendingPoint = e.point;
+		scheduleHoverCheck();
+	});
+
+	map.on('movestart', () => {
+		cancelPendingHover();
+		setCursor('');
 	});
 
 	map.on('mouseout', () => {
-		map.getCanvas().style.cursor = '';
+		cancelPendingHover();
+		setCursor('');
+	});
+
+	map.on('remove', () => {
+		cancelPendingHover();
+		map.off('styledata', invalidateLayerCache);
 	});
 
 	map.on('click', (e: MapMouseEvent) => {

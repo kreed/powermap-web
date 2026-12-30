@@ -2390,12 +2390,28 @@ export function updatePowerTimeFilter(
 const OVERHEAD_PARALLAX_HEIGHT_M = 8;
 const PARALLAX_LEG_BASE_PX = 36;
 
+interface ParallaxAppliedState {
+	sentinel: unknown;
+	groundTranslateY: number;
+	shadowOpacity: number;
+	spanOpacity: number;
+	legSize: number;
+}
+
+const parallaxStateByMap = new WeakMap<MapLibreMap, Map<string, ParallaxAppliedState>>();
+
 /**
  * Applies pitch-driven 3D elevation parallax to overhead power lines, portal crossbars, and
  * tower/pole heads — while stretching vertical portal legs and tower/pole masts from their
- * ground footings up to the lifted overhead plane. At pitch = 0 this is an exact no-op.
+ * ground footings up to the lifted overhead plane. At pitch = 0 (or zoom <= 14.5) this is
+ * an exact no-op once the neutral state is active, avoiding redundant style/layout mutations
+ * on every zoom animation frame.
  */
 export function updatePowerParallax(map: MapLibreMap, idPrefix = ''): void {
+	// Skip entirely when this overlay prefix is not attached to the current style.
+	const sentinel = map.getLayer(`${idPrefix}line_overhead_shadow`);
+	if (!sentinel) return;
+
 	const pitchDeg = map.getPitch();
 	const zoom = map.getZoom();
 	const zoomFactor = Math.max(0, Math.min(1, (zoom - 14.5) / 1.5));
@@ -2410,69 +2426,135 @@ export function updatePowerParallax(map: MapLibreMap, idPrefix = ''): void {
 		const metersPerPx = (156543.03392 * Math.max(0.1, Math.cos(latRad))) / 2 ** zoom;
 		const rawLift = (OVERHEAD_PARALLAX_HEIGHT_M / metersPerPx) * Math.tan(pitchRad) * zoomFactor;
 		// Cap lift within MapLibre's vector tile buffer so lines never clip across tile seams.
-		groundTranslateY = -Math.min(36, rawLift);
-		shadowOpacity = Math.min(0.28, (pitchDeg / 35) * 0.28) * zoomFactor;
-		spanOpacity = Math.min(1, Math.max(0, (pitchDeg - 2) / 12)) * zoomFactor;
+		groundTranslateY = -Math.round(Math.min(36, rawLift) * 4) / 4;
+		shadowOpacity = Math.round(Math.min(0.28, (pitchDeg / 35) * 0.28) * zoomFactor * 200) / 200;
+		spanOpacity =
+			Math.round(Math.min(1, Math.max(0, (pitchDeg - 2) / 12)) * zoomFactor * 200) / 200;
 	}
 
 	const liftPx = Math.abs(groundTranslateY);
-	const translate: [number, number] = [0, groundTranslateY];
-	for (const baseId of PARALLAX_LINE_LAYER_IDS) {
-		const layerId = `${idPrefix}${baseId}`;
-		if (map.getLayer(layerId)) {
-			map.setPaintProperty(layerId, 'line-translate', translate);
+	const legSize = liftPx > 0.5 ? Math.round((liftPx / PARALLAX_LEG_BASE_PX) * 50) / 50 : 0.01;
+
+	let byPrefix = parallaxStateByMap.get(map);
+	if (!byPrefix) {
+		byPrefix = new Map();
+		parallaxStateByMap.set(map, byPrefix);
+	}
+	const prev = byPrefix.get(idPrefix);
+	// All parallax layers initialize to the neutral (pitch = 0) defaults in buildPowerLayers().
+	if (
+		prev &&
+		prev.sentinel === sentinel &&
+		prev.groundTranslateY === groundTranslateY &&
+		prev.shadowOpacity === shadowOpacity &&
+		prev.spanOpacity === spanOpacity &&
+		prev.legSize === legSize
+	) {
+		return;
+	}
+	if (
+		(!prev || prev.sentinel !== sentinel) &&
+		groundTranslateY === 0 &&
+		shadowOpacity === 0 &&
+		spanOpacity === 0 &&
+		legSize === 0.01
+	) {
+		byPrefix.set(idPrefix, {
+			sentinel,
+			groundTranslateY,
+			shadowOpacity,
+			spanOpacity,
+			legSize
+		});
+		return;
+	}
+
+	const prevValid = prev && prev.sentinel === sentinel ? prev : null;
+	const translateChanged = !prevValid || prevValid.groundTranslateY !== groundTranslateY;
+	const spanChanged = !prevValid || prevValid.spanOpacity !== spanOpacity;
+	const legSizeChanged = !prevValid || prevValid.legSize !== legSize;
+	const shadowChanged = !prevValid || prevValid.shadowOpacity !== shadowOpacity;
+
+	byPrefix.set(idPrefix, {
+		sentinel,
+		groundTranslateY,
+		shadowOpacity,
+		spanOpacity,
+		legSize
+	});
+
+	if (translateChanged) {
+		const translate: [number, number] = [0, groundTranslateY];
+		for (const baseId of PARALLAX_LINE_LAYER_IDS) {
+			const layerId = `${idPrefix}${baseId}`;
+			if (map.getLayer(layerId)) {
+				map.setPaintProperty(layerId, 'line-translate', translate);
+			}
+		}
+
+		const labelId = `${idPrefix}line_label`;
+		if (map.getLayer(labelId)) {
+			map.setPaintProperty(labelId, 'text-translate', translate);
+		}
+
+		for (const baseId of ['support_symbols', 'equipment_symbols_overhead'] as const) {
+			const layerId = `${idPrefix}${baseId}`;
+			if (map.getLayer(layerId)) {
+				map.setPaintProperty(layerId, 'icon-translate', translate);
+			}
+		}
+
+		const overheadJunctionId = `${idPrefix}line_junction_overhead`;
+		if (map.getLayer(overheadJunctionId)) {
+			map.setPaintProperty(overheadJunctionId, 'circle-translate', translate);
+		}
+
+		const portalTopId = `${idPrefix}portal_post_top`;
+		if (map.getLayer(portalTopId)) {
+			map.setPaintProperty(portalTopId, 'circle-translate', translate);
 		}
 	}
 
-	const labelId = `${idPrefix}line_label`;
-	if (map.getLayer(labelId)) {
-		map.setPaintProperty(labelId, 'text-translate', translate);
-	}
-
-	for (const baseId of ['support_symbols', 'equipment_symbols_overhead'] as const) {
-		const layerId = `${idPrefix}${baseId}`;
-		if (map.getLayer(layerId)) {
-			map.setPaintProperty(layerId, 'icon-translate', translate);
+	if (spanChanged) {
+		const portalTopId = `${idPrefix}portal_post_top`;
+		if (map.getLayer(portalTopId)) {
+			map.setPaintProperty(portalTopId, 'circle-opacity', spanOpacity);
+			map.setPaintProperty(portalTopId, 'circle-stroke-opacity', spanOpacity);
 		}
-	}
 
-	const overheadJunctionId = `${idPrefix}line_junction_overhead`;
-	if (map.getLayer(overheadJunctionId)) {
-		map.setPaintProperty(overheadJunctionId, 'circle-translate', translate);
-	}
-
-	const portalTopId = `${idPrefix}portal_post_top`;
-	if (map.getLayer(portalTopId)) {
-		map.setPaintProperty(portalTopId, 'circle-translate', translate);
-		map.setPaintProperty(portalTopId, 'circle-opacity', spanOpacity);
-		map.setPaintProperty(portalTopId, 'circle-stroke-opacity', spanOpacity);
-	}
-
-	const supportBaseId = `${idPrefix}support_base`;
-	if (map.getLayer(supportBaseId)) {
-		map.setPaintProperty(supportBaseId, 'circle-opacity', spanOpacity * 0.85);
-		map.setPaintProperty(supportBaseId, 'circle-stroke-opacity', spanOpacity * 0.85);
+		const supportBaseId = `${idPrefix}support_base`;
+		if (map.getLayer(supportBaseId)) {
+			map.setPaintProperty(supportBaseId, 'circle-opacity', spanOpacity * 0.85);
+			map.setPaintProperty(supportBaseId, 'circle-stroke-opacity', spanOpacity * 0.85);
+		}
 	}
 
 	// Vertical legs/masts/drop-leads span from ground (0) to lifted overhead plane (-liftPx).
-	const legSize = liftPx > 0.5 ? liftPx / PARALLAX_LEG_BASE_PX : 0.01;
-	for (const baseId of [
-		'portal_post_leg',
-		'support_mast',
-		'equipment_dropper',
-		'line_junction_riser'
-	] as const) {
-		const layerId = `${idPrefix}${baseId}`;
-		if (map.getLayer(layerId)) {
-			map.setLayoutProperty(layerId, 'icon-size', legSize);
-			map.setPaintProperty(layerId, 'icon-opacity', spanOpacity);
+	if (legSizeChanged || spanChanged) {
+		for (const baseId of [
+			'portal_post_leg',
+			'support_mast',
+			'equipment_dropper',
+			'line_junction_riser'
+		] as const) {
+			const layerId = `${idPrefix}${baseId}`;
+			if (map.getLayer(layerId)) {
+				if (legSizeChanged) {
+					map.setLayoutProperty(layerId, 'icon-size', legSize);
+				}
+				if (spanChanged) {
+					map.setPaintProperty(layerId, 'icon-opacity', spanOpacity);
+				}
+			}
 		}
 	}
 
-	for (const baseId of ['line_overhead_shadow', 'line_portal_shadow'] as const) {
-		const layerId = `${idPrefix}${baseId}`;
-		if (map.getLayer(layerId)) {
-			map.setPaintProperty(layerId, 'line-opacity', shadowOpacity);
+	if (shadowChanged) {
+		for (const baseId of ['line_overhead_shadow', 'line_portal_shadow'] as const) {
+			const layerId = `${idPrefix}${baseId}`;
+			if (map.getLayer(layerId)) {
+				map.setPaintProperty(layerId, 'line-opacity', shadowOpacity);
+			}
 		}
 	}
 }

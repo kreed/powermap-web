@@ -1022,6 +1022,7 @@ onMount(() => {
 		pitch: initial.view.pitch ?? 0,
 		maxPitch: 65,
 		zoomLevelsToOverscale: 22,
+		maxTileCacheZoomLevels: 10,
 		hash: false,
 		attributionControl: false,
 		transformRequest: (url, resourceType) => {
