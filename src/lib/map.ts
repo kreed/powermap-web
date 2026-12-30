@@ -132,6 +132,32 @@ function registerParallaxSprites(map: maplibregl.Map): void {
 			});
 		}
 	}
+
+	if (!map.hasImage('power:parallax_portal_base')) {
+		// Ground-level end-post footings matching the two circles at (4, 6) and (16, 6) of the
+		// 20x12 `power:portal` icon (no crossbar), so node portals sit on two grounded posts in 3D.
+		const w = 40;
+		const h = 24;
+		const canvas = document.createElement('canvas');
+		canvas.width = w;
+		canvas.height = h;
+		const ctx = canvas.getContext('2d');
+		if (ctx) {
+			for (const cx of [8, 32]) {
+				ctx.beginPath();
+				ctx.arc(cx, 12, 6.4, 0, Math.PI * 2);
+				ctx.fillStyle = 'rgba(244, 244, 245, 0.85)';
+				ctx.fill();
+				ctx.beginPath();
+				ctx.arc(cx, 12, 4.4, 0, Math.PI * 2);
+				ctx.fillStyle = '#3f3f46';
+				ctx.fill();
+			}
+			map.addImage('power:parallax_portal_base', ctx.getImageData(0, 0, w, h), {
+				pixelRatio: 2
+			});
+		}
+	}
 }
 
 export function registerPowerSprite(map: maplibregl.Map): void {

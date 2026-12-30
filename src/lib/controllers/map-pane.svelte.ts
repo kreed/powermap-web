@@ -92,6 +92,7 @@ export class MapPaneController {
 		map.on('style.load', onStyleLoad);
 		map.on('zoom', onZoom);
 		map.on('pitch', syncParallax);
+		map.on('rotate', syncParallax);
 
 		const detachInspector = attachFeatureInspector(
 			map,
@@ -109,6 +110,7 @@ export class MapPaneController {
 			map.off('style.load', onStyleLoad);
 			map.off('zoom', onZoom);
 			map.off('pitch', syncParallax);
+			map.off('rotate', syncParallax);
 			this.handoff.cancel();
 			this.filterScheduler.cancel();
 			map.remove();

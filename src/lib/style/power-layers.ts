@@ -463,6 +463,17 @@ function lineColorPaint(
 	return match ? (['case', match, base, '#4b5563'] as ExpressionSpecification) : base;
 }
 
+function equipmentDropperColorPaint(
+	match: ExpressionSpecification | null,
+	isDarkBg: boolean
+): ExpressionSpecification {
+	const base = voltageColorExpression(['max_voltage', 'line_max_voltage'], isDarkBg, [
+		'is_dc',
+		'line_is_dc'
+	]) as ExpressionSpecification;
+	return match ? (['case', match, base, '#4b5563'] as ExpressionSpecification) : base;
+}
+
 function lineOpacityPaint(match: ExpressionSpecification | null): ExpressionSpecification | number {
 	return matchedOpacity(BASE_LINE_OPACITY, match, DIMMED_OPACITY);
 }
@@ -647,6 +658,18 @@ const SUPPORT_SYMBOLS_FILTER: FilterSpecification = [
 	['get', 'kind'],
 	['literal', ['tower', 'pole']]
 ];
+// Poles/towers tagged `has_riser = true` render a voltage-colored vertical jumper via
+// `line_junction_riser`, replacing their gray support mast and footing.
+const SUPPORT_MAST_FILTER: FilterSpecification = [
+	'all',
+	SUPPORT_SYMBOLS_FILTER as ExpressionSpecification,
+	['!=', ['get', 'has_riser'], true]
+];
+const PORTAL_NODE_OVERHEAD_FILTER: FilterSpecification = [
+	'all',
+	['==', ['get', 'kind'], 'portal'],
+	['>=', ['coalesce', ['get', 'max_tier'], 0], 1]
+];
 const EQUIPMENT_SYMBOLS_FILTER: ExpressionSpecification = [
 	'in',
 	['get', 'kind'],
@@ -671,16 +694,21 @@ const EQUIPMENT_TX_OVERHEAD_FILTER: FilterSpecification = [
 	['in', ['get', 'kind'], ['literal', ['transformer', 'compensator']]],
 	['>=', ['coalesce', ['get', 'max_tier'], 0], 1]
 ];
-const JUNCTION_GROUND_FILTER: FilterSpecification = ['<=', ['coalesce', ['get', 'min_tier'], 0], 0];
+const NOT_RISER_ONLY: ExpressionSpecification = ['!=', ['get', 'riser_only'], true];
+const JUNCTION_GROUND_FILTER: FilterSpecification = [
+	'all',
+	NOT_RISER_ONLY,
+	['<=', ['coalesce', ['get', 'min_tier'], 0], 0]
+];
 const JUNCTION_RISER_FILTER: FilterSpecification = [
 	'all',
 	['<=', ['coalesce', ['get', 'min_tier'], 0], 0],
 	['>=', ['coalesce', ['get', 'max_tier'], 0], 1]
 ];
 const JUNCTION_OVERHEAD_FILTER: FilterSpecification = [
-	'>=',
-	['coalesce', ['get', 'max_tier'], 0],
-	1
+	'all',
+	NOT_RISER_ONLY,
+	['>=', ['coalesce', ['get', 'max_tier'], 0], 1]
 ];
 const CONVERTER_SYMBOL_FILTER: FilterSpecification = ['==', ['get', 'kind'], 'converter'];
 const EQUIPMENT_ROTATE: ExpressionSpecification = [
@@ -729,9 +757,12 @@ const LAYER_META: ReadonlyArray<{
 	{ id: 'line_junction_overhead', category: 'lines', filter: JUNCTION_OVERHEAD_FILTER },
 	{ id: 'line_construction', category: 'lines', filter: LINE_CONSTRUCTION_FILTER },
 	{ id: 'line_portal_shadow', category: 'equipment', filter: LINE_PORTAL_FILTER },
+	{ id: 'portal_node_base', category: 'equipment', filter: PORTAL_NODE_OVERHEAD_FILTER },
 	{ id: 'portal_post_leg', category: 'equipment', filter: PORTAL_POST_FILTER },
-	{ id: 'support_base', category: 'equipment', filter: SUPPORT_SYMBOLS_FILTER },
-	{ id: 'support_mast', category: 'equipment', filter: SUPPORT_SYMBOLS_FILTER },
+	{ id: 'portal_node_leg_a', category: 'equipment', filter: PORTAL_NODE_OVERHEAD_FILTER },
+	{ id: 'portal_node_leg_b', category: 'equipment', filter: PORTAL_NODE_OVERHEAD_FILTER },
+	{ id: 'support_base', category: 'equipment', filter: SUPPORT_MAST_FILTER },
+	{ id: 'support_mast', category: 'equipment', filter: SUPPORT_MAST_FILTER },
 	{ id: 'equipment_dropper', category: 'equipment', filter: EQUIPMENT_TX_OVERHEAD_FILTER },
 	{ id: 'line_portal_casing', category: 'equipment', filter: LINE_PORTAL_FILTER },
 	{ id: 'line_portal', category: 'equipment', filter: LINE_PORTAL_FILTER },
@@ -877,7 +908,8 @@ export function buildPowerLayers({
 		baseFilter: FilterSpecification;
 		category: keyof LayerVisibility;
 		iconImage: string | ExpressionSpecification;
-		tinted?: boolean;
+		tintColor?: ExpressionSpecification | string;
+		iconOffset?: [number, number];
 	}): LayerSpecification => ({
 		id: id(opts.baseId),
 		type: 'symbol',
@@ -893,11 +925,12 @@ export function buildPowerLayers({
 			'icon-pitch-alignment': 'map',
 			'icon-allow-overlap': true,
 			'icon-ignore-placement': true,
-			'icon-size': 0.01
+			'icon-size': 0.01,
+			...(opts.iconOffset ? { 'icon-offset': opts.iconOffset } : {})
 		},
-		paint: opts.tinted
+		paint: opts.tintColor
 			? {
-					'icon-color': junctionColor,
+					'icon-color': opts.tintColor,
 					'icon-halo-color': theme.halo,
 					'icon-halo-width': 1.0,
 					'icon-opacity': 0
@@ -926,6 +959,7 @@ export function buildPowerLayers({
 		...(overhead ? circleTranslate : {})
 	});
 
+	const equipmentIconSize = zoomLinear(...EQUIPMENT_ICON_SIZE_STOPS.flat());
 	const equipmentBaseLayout = {
 		visibility: vis(visibility.equipment),
 		'symbol-sort-key': [
@@ -938,7 +972,7 @@ export function buildPowerLayers({
 			2
 		] as ExpressionSpecification,
 		'icon-image': EQUIPMENT_ICON_EXPR,
-		'icon-size': zoomLinear(13, 0.45, 15, 0.68, 17, 1.05, 19, 1.35),
+		'icon-size': equipmentIconSize,
 		'icon-rotation-alignment': 'map' as const,
 		'icon-rotate': EQUIPMENT_ROTATE,
 		'icon-allow-overlap': true,
@@ -1193,12 +1227,31 @@ export function buildPowerLayers({
 		...(enableParallax
 			? ([
 					{
+						id: id('portal_node_base'),
+						type: 'symbol',
+						source,
+						'source-layer': 'power-point',
+						minzoom: 14.5,
+						filter: filter(PORTAL_NODE_OVERHEAD_FILTER),
+						layout: {
+							visibility: vis(visibility.equipment),
+							'icon-image': 'power:parallax_portal_base',
+							'icon-size': equipmentIconSize,
+							'icon-rotation-alignment': 'map',
+							'icon-pitch-alignment': 'map',
+							'icon-rotate': EQUIPMENT_ROTATE,
+							'icon-allow-overlap': true,
+							'icon-ignore-placement': true
+						},
+						paint: { 'icon-opacity': 0 }
+					},
+					{
 						id: id('support_base'),
 						type: 'circle',
 						source,
 						'source-layer': 'power-point',
 						minzoom: 14.5,
-						filter: filter(SUPPORT_SYMBOLS_FILTER),
+						filter: filter(SUPPORT_MAST_FILTER),
 						layout: { visibility: vis(visibility.equipment) },
 						paint: {
 							'circle-color': '#3f3f46',
@@ -1251,11 +1304,22 @@ export function buildPowerLayers({
 						category: 'equipment',
 						iconImage: 'power:parallax_leg'
 					}),
+					...(['portal_node_leg_a', 'portal_node_leg_b'] as const).map((baseId) =>
+						parallaxSpanLayer({
+							baseId,
+							sourceLayer: 'power-point',
+							minzoom: 14.5,
+							baseFilter: PORTAL_NODE_OVERHEAD_FILTER,
+							category: 'equipment',
+							iconImage: 'power:parallax_leg',
+							iconOffset: [0, 0]
+						})
+					),
 					parallaxSpanLayer({
 						baseId: 'support_mast',
 						sourceLayer: 'power-point',
 						minzoom: 14.5,
-						baseFilter: SUPPORT_SYMBOLS_FILTER,
+						baseFilter: SUPPORT_MAST_FILTER,
 						category: 'equipment',
 						iconImage: [
 							'match',
@@ -1272,16 +1336,16 @@ export function buildPowerLayers({
 						baseFilter: EQUIPMENT_TX_OVERHEAD_FILTER,
 						category: 'equipment',
 						iconImage: 'power:parallax_dropper',
-						tinted: true
+						tintColor: equipmentDropperColorPaint(gridMatch, isDarkBg)
 					}),
 					parallaxSpanLayer({
 						baseId: 'line_junction_riser',
 						sourceLayer: 'power-junction',
-						minzoom: 15,
+						minzoom: 14.5,
 						baseFilter: JUNCTION_RISER_FILTER,
 						category: 'lines',
 						iconImage: 'power:parallax_dropper',
-						tinted: true
+						tintColor: junctionColor
 					})
 				] as LayerSpecification[])
 			: []),
@@ -1881,10 +1945,15 @@ export function updatePowerGridHighlight(
 			map.setPaintProperty(jId, 'circle-stroke-opacity', lineOpacity);
 		}
 	}
-	for (const rId of ['line_junction_riser', 'equipment_dropper'] as const) {
-		if (map.getLayer(rId)) {
-			map.setPaintProperty(rId, 'icon-color', junctionColor);
-		}
+	if (map.getLayer('line_junction_riser')) {
+		map.setPaintProperty('line_junction_riser', 'icon-color', junctionColor);
+	}
+	if (map.getLayer('equipment_dropper')) {
+		map.setPaintProperty(
+			'equipment_dropper',
+			'icon-color',
+			equipmentDropperColorPaint(match, isDarkBg)
+		);
 	}
 
 	for (const [layerId, propSpec, base, mode, dimmed = DIMMED_OPACITY] of HIGHLIGHT_OPACITY_RULES) {
@@ -1925,6 +1994,48 @@ export function updatePowerTimeFilter(
 
 const OVERHEAD_PARALLAX_HEIGHT_M = 8;
 const PARALLAX_LEG_BASE_PX = 36;
+const PORTAL_NODE_HALF_SPAN_PX = 6;
+const EQUIPMENT_ICON_SIZE_STOPS: ReadonlyArray<readonly [number, number]> = [
+	[13, 0.45],
+	[15, 0.68],
+	[17, 1.05],
+	[19, 1.35]
+];
+
+function evaluateLinearStops(stops: ReadonlyArray<readonly [number, number]>, x: number): number {
+	if (x <= stops[0][0]) return stops[0][1];
+	for (let i = 1; i < stops.length; i++) {
+		const [x0, y0] = stops[i - 1];
+		const [x1, y1] = stops[i];
+		if (x <= x1) {
+			return y0 + ((x - x0) / (x1 - x0)) * (y1 - y0);
+		}
+	}
+	return stops[stops.length - 1][1];
+}
+
+function portalNodeLegOffsetExpression(
+	radiusPx: number,
+	bearingDeg: number,
+	sign: -1 | 1
+): ExpressionSpecification {
+	const bearingNorm = ((bearingDeg % 180) + 180) % 180;
+	// Map `angle - bearing` into [0, 180): the two portal ends are symmetric (±r), so
+	// wrapping mod 180 swaps legs A and B invisibly while keeping 15° chord error <= 0.06 px.
+	const phiExpr: ExpressionSpecification = [
+		'%',
+		['+', ['coalesce', ['get', 'angle'], 0], 360 - bearingNorm],
+		180
+	];
+	const stops: unknown[] = [];
+	for (let deg = 0; deg <= 180; deg += 15) {
+		const rad = (deg * Math.PI) / 180;
+		const ox = Math.round(sign * radiusPx * Math.cos(rad) * 100) / 100;
+		const oy = Math.round(sign * radiusPx * Math.sin(rad) * 100) / 100;
+		stops.push(deg, ['literal', [ox, oy]]);
+	}
+	return ['interpolate', ['linear'], phiExpr, ...stops] as ExpressionSpecification;
+}
 
 interface ParallaxAppliedState {
 	sentinel: unknown;
@@ -1932,6 +2043,8 @@ interface ParallaxAppliedState {
 	shadowOpacity: number;
 	spanOpacity: number;
 	legSize: number;
+	portalLegRadius: number;
+	bearingDeg: number;
 }
 
 const parallaxStateByMap = new WeakMap<MapLibreMap, Map<string, ParallaxAppliedState>>();
@@ -1970,6 +2083,14 @@ export function updatePowerParallax(map: MapLibreMap, idPrefix = ''): void {
 
 	const liftPx = Math.abs(groundTranslateY);
 	const legSize = liftPx > 0.5 ? Math.round((liftPx / PARALLAX_LEG_BASE_PX) * 50) / 50 : 0.01;
+	const equipSize = evaluateLinearStops(EQUIPMENT_ICON_SIZE_STOPS, zoom);
+	// Track node-portal leg offset only while spans are visible so 2D rotation/zoom stays a no-op.
+	const portalLegRadius =
+		spanOpacity > 0 && legSize > 0.01
+			? Math.round(((PORTAL_NODE_HALF_SPAN_PX * equipSize) / legSize) * 100) / 100
+			: 0;
+	const bearingDeg =
+		spanOpacity > 0 ? Math.round((((map.getBearing() % 180) + 180) % 180) * 2) / 2 : 0;
 
 	let byPrefix = parallaxStateByMap.get(map);
 	if (!byPrefix) {
@@ -1982,7 +2103,9 @@ export function updatePowerParallax(map: MapLibreMap, idPrefix = ''): void {
 		groundTranslateY,
 		shadowOpacity,
 		spanOpacity,
-		legSize
+		legSize,
+		portalLegRadius,
+		bearingDeg
 	};
 
 	// All parallax layers initialize to the neutral (pitch = 0) defaults in buildPowerLayers().
@@ -1992,7 +2115,9 @@ export function updatePowerParallax(map: MapLibreMap, idPrefix = ''): void {
 		prev.groundTranslateY === groundTranslateY &&
 		prev.shadowOpacity === shadowOpacity &&
 		prev.spanOpacity === spanOpacity &&
-		prev.legSize === legSize
+		prev.legSize === legSize &&
+		prev.portalLegRadius === portalLegRadius &&
+		prev.bearingDeg === bearingDeg
 	) {
 		return;
 	}
@@ -2001,7 +2126,9 @@ export function updatePowerParallax(map: MapLibreMap, idPrefix = ''): void {
 		groundTranslateY === 0 &&
 		shadowOpacity === 0 &&
 		spanOpacity === 0 &&
-		legSize === 0.01
+		legSize === 0.01 &&
+		portalLegRadius === 0 &&
+		bearingDeg === 0
 	) {
 		byPrefix.set(idPrefix, next);
 		return;
@@ -2012,6 +2139,10 @@ export function updatePowerParallax(map: MapLibreMap, idPrefix = ''): void {
 	const spanChanged = !prevValid || prevValid.spanOpacity !== spanOpacity;
 	const legSizeChanged = !prevValid || prevValid.legSize !== legSize;
 	const shadowChanged = !prevValid || prevValid.shadowOpacity !== shadowOpacity;
+	const portalOffsetChanged =
+		!prevValid ||
+		prevValid.portalLegRadius !== portalLegRadius ||
+		prevValid.bearingDeg !== bearingDeg;
 	byPrefix.set(idPrefix, next);
 
 	if (translateChanged) {
@@ -2043,12 +2174,18 @@ export function updatePowerParallax(map: MapLibreMap, idPrefix = ''): void {
 				map.setPaintProperty(layerId, 'circle-stroke-opacity', spanOpacity * factor);
 			}
 		}
+		const portalNodeBaseId = `${idPrefix}portal_node_base`;
+		if (map.getLayer(portalNodeBaseId)) {
+			map.setPaintProperty(portalNodeBaseId, 'icon-opacity', spanOpacity);
+		}
 	}
 
 	// Vertical legs/masts/drop-leads span from ground (0) to lifted overhead plane (-liftPx).
 	if (legSizeChanged || spanChanged) {
 		for (const baseId of [
 			'portal_post_leg',
+			'portal_node_leg_a',
+			'portal_node_leg_b',
 			'support_mast',
 			'equipment_dropper',
 			'line_junction_riser'
@@ -2057,6 +2194,22 @@ export function updatePowerParallax(map: MapLibreMap, idPrefix = ''): void {
 			if (!map.getLayer(layerId)) continue;
 			if (legSizeChanged) map.setLayoutProperty(layerId, 'icon-size', legSize);
 			if (spanChanged) map.setPaintProperty(layerId, 'icon-opacity', spanOpacity);
+		}
+	}
+
+	if (portalOffsetChanged && portalLegRadius > 0) {
+		for (const [baseId, sign] of [
+			['portal_node_leg_a', -1],
+			['portal_node_leg_b', 1]
+		] as const) {
+			const layerId = `${idPrefix}${baseId}`;
+			if (map.getLayer(layerId)) {
+				map.setLayoutProperty(
+					layerId,
+					'icon-offset',
+					portalNodeLegOffsetExpression(portalLegRadius, bearingDeg, sign)
+				);
+			}
 		}
 	}
 
