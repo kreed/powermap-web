@@ -1,8 +1,13 @@
 import { VectorTile } from '@mapbox/vector-tile';
 import type { FilterSpecification, Map as MapLibreMap } from 'maplibre-gl';
 import { PbfReader } from 'pbf';
-import { type CircuitSummary, isSolvedCircuitProps, parseCircuitSummaries } from '#lib/circuits.js';
-import { isDataViewerFeature } from '#lib/data-viewer.js';
+import {
+	type CircuitSummary,
+	parseCircuitSummariesRaw,
+	parseSubstationSolver,
+	type SubstationSolverInfo
+} from '#lib/circuits.js';
+import type { SubstationRef } from '#lib/map-inspector.js';
 
 /** Minimum zoom at which live tiles emit full `circuit_rels` / `sub_solver` payloads. */
 export const CIRCUIT_HYDRATION_ZOOM = 13;
@@ -12,6 +17,15 @@ export interface HydratedCircuitProps {
 	sub_solver?: string;
 	grid_id?: string;
 	circuit_ids?: string;
+	osmType?: string;
+	osmId?: number;
+	substationName?: string;
+}
+
+export interface HydratedCircuitSummaryResult {
+	summary: CircuitSummary;
+	subSolver: SubstationSolverInfo | null;
+	substationRef?: SubstationRef;
 }
 
 type TileFeatureIndex = Map<string, HydratedCircuitProps[]>;
@@ -21,10 +35,12 @@ const MAX_CACHED_TILES = 32;
 const EDGE_FALLBACK_MARGIN = 0.18;
 
 const tileCache = new Map<string, TileFeatureIndex>();
-const inFlightTiles = new Map<string, Promise<TileFeatureIndex>>();
+const inFlightTiles = new Map<string, Promise<TileFeatureIndex | null>>();
 
 function nonEmptyString(v: unknown): string | undefined {
-	return typeof v === 'string' && v.length > 0 ? v : undefined;
+	if (typeof v !== 'string') return undefined;
+	const t = v.trim();
+	return t.length > 0 ? t : undefined;
 }
 
 export function parseHydrationMvt(buffer: ArrayBuffer): TileFeatureIndex {
@@ -49,8 +65,13 @@ export function parseHydrationMvt(buffer: ArrayBuffer): TileFeatureIndex {
 				circuit_rels: circuitRels,
 				sub_solver: subSolver,
 				grid_id: nonEmptyString(p.grid_id),
-				circuit_ids: nonEmptyString(p.circuit_ids)
+				circuit_ids: nonEmptyString(p.circuit_ids),
+				osmType,
+				osmId
 			};
+			if (p.kind === 'substation') {
+				entry.substationName = nonEmptyString(p.name) ?? nonEmptyString(p.ref);
+			}
 			const bucket = index.get(key);
 			if (bucket) bucket.push(entry);
 			else index.set(key, [entry]);
@@ -84,16 +105,7 @@ function pickBestCandidate(
 }
 
 export function needsCircuitHydration(props: Record<string, unknown>): boolean {
-	if (
-		isDataViewerFeature(props) ||
-		isSolvedCircuitProps(props) ||
-		props.kind === 'grid_seam' ||
-		props.kind === 'qa_warning' ||
-		!featureOsmKey(props)
-	) {
-		return false;
-	}
-	if (nonEmptyString(props.circuit_rels)) return false;
+	if (!featureOsmKey(props) || nonEmptyString(props.circuit_rels)) return false;
 	if (nonEmptyString(props.circuit_ids)) return true;
 	return props.kind === 'substation' && !nonEmptyString(props.sub_solver);
 }
@@ -184,21 +196,26 @@ async function fetchParsedTile(
 	z: number,
 	x: number,
 	y: number
-): Promise<TileFeatureIndex> {
+): Promise<TileFeatureIndex | null> {
 	const url = tilesUrlTemplate
 		.replace('{z}', String(z))
 		.replace('{x}', String(x))
 		.replace('{y}', String(y));
 
 	const cached = tileCache.get(url);
-	if (cached) return cached;
+	if (cached) {
+		tileCache.delete(url);
+		tileCache.set(url, cached);
+		return cached;
+	}
 
 	let pending = inFlightTiles.get(url);
 	if (!pending) {
 		pending = fetch(url)
-			.then((res) => (res.ok ? res.arrayBuffer() : null))
-			.then((buf) => {
-				const parsed = buf ? parseHydrationMvt(buf) : new Map();
+			.then(async (res) => {
+				if (!res.ok) return null;
+				const buf = await res.arrayBuffer();
+				const parsed = parseHydrationMvt(buf);
 				if (tileCache.size >= MAX_CACHED_TILES) {
 					const oldest = tileCache.keys().next().value;
 					if (oldest !== undefined) tileCache.delete(oldest);
@@ -206,6 +223,7 @@ async function fetchParsedTile(
 				tileCache.set(url, parsed);
 				return parsed;
 			})
+			.catch(() => null)
 			.finally(() => inFlightTiles.delete(url));
 		inFlightTiles.set(url, pending);
 	}
@@ -241,6 +259,7 @@ async function scanNearbyTiles<T>(
 		const wrappedX = ((tx % n) + n) % n;
 		const index = await fetchParsedTile(tilesUrlTemplate, CIRCUIT_HYDRATION_ZOOM, wrappedX, ty);
 		if (signal?.aborted) return null;
+		if (!index) continue;
 		const hit = match(index);
 		if (hit) return hit;
 	}
@@ -271,7 +290,7 @@ export async function hydrateCircuitSummaryFromTile(
 	anchorLngLat: [number, number],
 	tilesUrlTemplate: string,
 	signal?: AbortSignal
-): Promise<{ summary: CircuitSummary; parentProps: HydratedCircuitProps } | null> {
+): Promise<HydratedCircuitSummaryResult | null> {
 	const needle = `;${circuitId};`;
 	return scanNearbyTiles(
 		anchorLngLat,
@@ -281,10 +300,23 @@ export async function hydrateCircuitSummaryFromTile(
 				for (const entry of entries) {
 					if (!entry.circuit_rels) continue;
 					if (entry.circuit_ids && !entry.circuit_ids.includes(needle)) continue;
-					const match = parseCircuitSummaries(entry as unknown as Record<string, unknown>).find(
+					const summary = parseCircuitSummariesRaw(entry.circuit_rels).find(
 						(c) => c.id === circuitId
 					);
-					if (match) return { summary: match, parentProps: entry };
+					if (!summary) continue;
+					const substationRef: SubstationRef | undefined =
+						entry.osmType && entry.osmId && entry.substationName !== undefined
+							? {
+									osmType: entry.osmType,
+									osmId: entry.osmId,
+									name: entry.substationName
+								}
+							: undefined;
+					return {
+						summary,
+						subSolver: parseSubstationSolver(entry.sub_solver),
+						substationRef
+					};
 				}
 			}
 			return null;

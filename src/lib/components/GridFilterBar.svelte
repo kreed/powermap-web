@@ -10,7 +10,6 @@ import {
 	Search,
 	X
 } from '@lucide/svelte';
-import { tick } from 'svelte';
 import { slide } from 'svelte/transition';
 import {
 	activeGridEntries,
@@ -38,7 +37,7 @@ interface Props {
 	grids: ViewportGrid[];
 	onLeftGridChange: (next: GridFilter) => void;
 	onRightGridChange: (next: GridFilter) => void;
-	onJumpToSeam?: (seam: GridSeamSummary) => void;
+	onJumpToSeam?: (seam: GridSeamSummary, side: 'left' | 'right') => void;
 }
 
 let {
@@ -55,7 +54,10 @@ let openSide = $state<'left' | 'right' | null>(null);
 let searchQuery = $state('');
 let expandedOverlapGridId = $state<string | null>(null);
 let barRef: HTMLDivElement | undefined;
-let searchInputEl = $state<HTMLInputElement | undefined>(undefined);
+
+function focusOnMount(el: HTMLInputElement) {
+	el.focus();
+}
 
 const gridById = $derived(new Map(grids.map((g) => [g.id, g])));
 const overlappingViewportGrids = $derived(grids.filter((g) => g.collidingSeeds.length > 1));
@@ -75,15 +77,13 @@ const showAllOption = $derived(
 	!normalizedQuery || 'all grids'.includes(normalizedQuery) || 'unfiltered'.includes(normalizedQuery)
 );
 
-async function toggleMenu(side: 'left' | 'right') {
+function toggleMenu(side: 'left' | 'right') {
 	if (openSide === side) {
 		closeMenu();
 		return;
 	}
 	openSide = side;
 	searchQuery = '';
-	await tick();
-	searchInputEl?.focus();
 }
 
 function closeMenu() {
@@ -96,9 +96,9 @@ function toggleOverlapExpand(gridId: string) {
 	expandedOverlapGridId = expandedOverlapGridId === gridId ? null : gridId;
 }
 
-function handleJumpSeam(seam: GridSeamSummary) {
+function handleJumpSeam(seam: GridSeamSummary, side: 'left' | 'right') {
 	closeMenu();
-	onJumpToSeam?.(seam);
+	onJumpToSeam?.(seam, side);
 }
 
 $effect(() => {
@@ -139,12 +139,14 @@ function handleWindowClick(e: MouseEvent) {
 
 function handleWindowKeydown(e: KeyboardEvent) {
 	if (openSide && e.key === 'Escape') {
+		e.preventDefault();
+		e.stopPropagation();
 		closeMenu();
 	}
 }
 </script>
 
-<svelte:window onclick={handleWindowClick} onkeydown={handleWindowKeydown} />
+<svelte:window onclick={handleWindowClick} onkeydowncapture={handleWindowKeydown} />
 
 {#snippet paneIcon(side: 'left' | 'right', active: boolean)}
 	<span
@@ -204,7 +206,7 @@ function handleWindowKeydown(e: KeyboardEvent) {
 				<button
 					type="button"
 					onclick={() => toggleMenu(side)}
-					aria-haspopup="listbox"
+					aria-haspopup="dialog"
 					aria-expanded={isOpen}
 					aria-label={splitView
 						? side === 'left'
@@ -316,9 +318,8 @@ function handleWindowKeydown(e: KeyboardEvent) {
 
 			{#if isOpen}
 				<div
-					role="listbox"
-					aria-multiselectable="true"
-					aria-label="Synchronous grids in viewport"
+					role="dialog"
+					aria-label="Filter synchronous grids"
 					class="absolute right-0 bottom-full left-0 z-30 mb-1.5 overflow-hidden rounded-xl border border-neutral-200/95 bg-white/95 shadow-xl backdrop-blur-md dark:border-neutral-800 dark:bg-neutral-950/95 dark:shadow-2xl"
 				>
 					{#if grids.length > 6}
@@ -328,9 +329,10 @@ function handleWindowKeydown(e: KeyboardEvent) {
 									class="pointer-events-none absolute left-2 h-3.5 w-3.5 text-neutral-400 dark:text-neutral-500"
 								/>
 								<input
-									bind:this={searchInputEl}
+									{@attach focusOnMount}
 									bind:value={searchQuery}
 									type="text"
+									aria-label="Filter grids in view"
 									placeholder="Filter {grids.length} grids in view..."
 									class="h-7 w-full rounded-md border border-neutral-200 bg-neutral-50/90 pr-2 pl-7 text-xs text-neutral-900 placeholder:text-neutral-400 focus:border-amber-500 focus:outline-none dark:border-neutral-800 dark:bg-neutral-900 dark:text-neutral-100 dark:placeholder:text-neutral-500 dark:focus:border-amber-400"
 								/>
@@ -342,8 +344,7 @@ function handleWindowKeydown(e: KeyboardEvent) {
 						{#if showAllOption}
 							<button
 								type="button"
-								role="option"
-								aria-selected={!isActive}
+								aria-pressed={!isActive}
 								onclick={() => clearGrid(side)}
 								class="flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left transition-colors {!isActive
 									? 'bg-emerald-500/10 font-medium text-emerald-800 dark:bg-emerald-400/15 dark:text-emerald-200'
@@ -368,8 +369,7 @@ function handleWindowKeydown(e: KeyboardEvent) {
 						{#each offscreenEntries as entry (entry.id)}
 							<button
 								type="button"
-								role="option"
-								aria-selected="true"
+								aria-pressed="true"
 								title={stateHint(entry.id, entry.mode)}
 								onclick={() => handleRowClick(side, entry.id)}
 								class="mt-0.5 flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left font-medium transition-colors {entry.mode ===
@@ -410,8 +410,7 @@ function handleWindowKeydown(e: KeyboardEvent) {
 									<div class="flex items-center gap-1">
 										<button
 											type="button"
-											role="option"
-											aria-selected={state !== 'none'}
+											aria-pressed={state !== 'none'}
 											aria-label={stateHint(label, state)}
 											title={stateHint(label, state)}
 											onclick={() => handleRowClick(side, grid.id)}
@@ -478,7 +477,7 @@ function handleWindowKeydown(e: KeyboardEvent) {
 													</div>
 													<button
 														type="button"
-														onclick={() => handleJumpSeam(seam)}
+														onclick={() => handleJumpSeam(seam, side)}
 														class="inline-flex shrink-0 items-center gap-1 rounded border border-rose-500/40 bg-rose-500/10 px-1.5 py-0.5 text-[10px] font-medium text-rose-700 hover:bg-rose-500/20 dark:border-rose-400/35 dark:text-rose-300 dark:hover:bg-rose-400/20"
 													>
 														<Crosshair class="h-2.5 w-2.5" />
@@ -508,7 +507,7 @@ function handleWindowKeydown(e: KeyboardEvent) {
 			{#each singleInfo.seams.slice(0, 4) as seam}
 				<button
 					type="button"
-					onclick={() => handleJumpSeam(seam)}
+					onclick={() => handleJumpSeam(seam, side)}
 					title={`${seam.seedA} ↔ ${seam.seedB}: ${seamReasonLabel(seam.reason)}`}
 					class="inline-flex max-w-44 items-center gap-1 rounded border border-rose-500/35 bg-white/80 px-1.5 py-0.5 text-[10px] font-medium text-rose-700 transition-colors hover:bg-rose-500/15 dark:border-rose-400/30 dark:bg-neutral-950/70 dark:text-rose-300 dark:hover:bg-rose-400/20"
 				>

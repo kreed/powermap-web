@@ -105,22 +105,39 @@ $effect(() => {
 });
 </script>
 
+{#snippet dateLabel(ts: number | null)}
+	{#if ts === null}
+		<span class="inline-flex items-center gap-1">
+			<span class="h-1.5 w-1.5 rounded-full bg-emerald-500 dark:bg-emerald-400"></span>
+			Today
+		</span>
+	{:else}
+		<span>{formatMonthYear(ts)}</span>
+	{/if}
+{/snippet}
+
 {#snippet datePill(ts: number | null, side?: 'left' | 'right')}
 	{const isActive = $derived(side ? activeSide === side : false)}
+	{const toneClass = $derived(
+		ts === null
+			? isActive
+				? 'border-emerald-500/60 bg-emerald-500/15 text-emerald-700 dark:border-emerald-400/50 dark:bg-emerald-400/15 dark:text-emerald-300'
+				: side
+					? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 hover:border-emerald-500/50 dark:border-emerald-400/25 dark:bg-emerald-400/10 dark:text-emerald-300'
+					: 'border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:border-emerald-400/35 dark:bg-emerald-400/10 dark:text-emerald-300'
+			: isActive
+				? 'border-amber-500/50 bg-amber-500/10 text-neutral-900 dark:border-amber-400/40 dark:bg-amber-400/10 dark:text-neutral-100'
+				: side
+					? 'border-neutral-200/90 bg-neutral-100/80 text-neutral-800 hover:border-neutral-300 dark:border-neutral-800 dark:bg-neutral-900/80 dark:text-neutral-200 dark:hover:border-neutral-700'
+					: 'border-neutral-200/90 bg-neutral-100/80 text-neutral-900 dark:border-neutral-800 dark:bg-neutral-900/80 dark:text-neutral-100'
+	)}
 	{#if side}
 		<button
 			type="button"
 			onclick={() => (activeSide = side)}
 			title={side === 'left' ? 'Left map date' : 'Right map date'}
 			aria-label={side === 'left' ? 'Select left map timeline' : 'Select right map timeline'}
-			class="flex h-5 w-[5.5rem] shrink-0 items-center justify-between gap-1 rounded-md border px-1.5 font-mono text-[11px] font-semibold tabular-nums transition-colors {ts ===
-			null
-				? isActive
-					? 'border-emerald-500/60 bg-emerald-500/15 text-emerald-700 dark:border-emerald-400/50 dark:bg-emerald-400/15 dark:text-emerald-300'
-					: 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 hover:border-emerald-500/50 dark:border-emerald-400/25 dark:bg-emerald-400/10 dark:text-emerald-300'
-				: isActive
-					? 'border-amber-500/50 bg-amber-500/10 text-neutral-900 dark:border-amber-400/40 dark:bg-amber-400/10 dark:text-neutral-100'
-					: 'border-neutral-200/90 bg-neutral-100/80 text-neutral-800 hover:border-neutral-300 dark:border-neutral-800 dark:bg-neutral-900/80 dark:text-neutral-200 dark:hover:border-neutral-700'}"
+			class="flex h-5 w-[5.5rem] shrink-0 items-center justify-between gap-1 rounded-md border px-1.5 font-mono text-[11px] font-semibold tabular-nums transition-colors {toneClass}"
 		>
 			<PaneIcon
 				{side}
@@ -130,30 +147,13 @@ $effect(() => {
 						: 'text-amber-600 dark:text-amber-400'
 					: 'text-neutral-400 dark:text-neutral-500'}"
 			/>
-			{#if ts === null}
-				<span class="inline-flex items-center gap-1">
-					<span class="h-1.5 w-1.5 rounded-full bg-emerald-500 dark:bg-emerald-400"></span>
-					Today
-				</span>
-			{:else}
-				<span>{formatMonthYear(ts)}</span>
-			{/if}
+			{@render dateLabel(ts)}
 		</button>
 	{:else}
 		<div
-			class="flex h-5 w-[5.5rem] shrink-0 items-center justify-center rounded-md border px-1.5 font-mono text-[11px] font-semibold tabular-nums transition-colors {ts ===
-			null
-				? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:border-emerald-400/35 dark:bg-emerald-400/10 dark:text-emerald-300'
-				: 'border-neutral-200/90 bg-neutral-100/80 text-neutral-900 dark:border-neutral-800 dark:bg-neutral-900/80 dark:text-neutral-100'}"
+			class="flex h-5 w-[5.5rem] shrink-0 items-center justify-center rounded-md border px-1.5 font-mono text-[11px] font-semibold tabular-nums transition-colors {toneClass}"
 		>
-			{#if ts === null}
-				<span class="inline-flex items-center gap-1">
-					<span class="h-1.5 w-1.5 rounded-full bg-emerald-500 dark:bg-emerald-400"></span>
-					Today
-				</span>
-			{:else}
-				<span>{formatMonthYear(ts)}</span>
-			{/if}
+			{@render dateLabel(ts)}
 		</div>
 	{/if}
 {/snippet}

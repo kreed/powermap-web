@@ -1,4 +1,6 @@
 import type { Map as MapLibreMap } from 'maplibre-gl';
+import { type Bbox, isBbox, parseBbox } from '#lib/geo.js';
+import { prettyTag } from '#lib/osm.js';
 import {
 	EMPTY_GRID_FILTER,
 	type GridFilter,
@@ -50,12 +52,8 @@ export function cycleGridSelection(filter: GridFilter, id: string): GridFilter {
 	const state = getGridSelectionState(filter, id);
 	const include = filter.include.filter((g) => g !== id);
 	const exclude = filter.exclude.filter((g) => g !== id);
-	if (state === 'none') {
-		return { include: [...include, id], exclude };
-	}
-	if (state === 'include') {
-		return { include, exclude: [...exclude, id] };
-	}
+	if (state === 'none') return { include: [...include, id], exclude };
+	if (state === 'include') return { include, exclude: [...exclude, id] };
 	return { include, exclude };
 }
 
@@ -76,7 +74,7 @@ export interface GridSeamSummary {
 	reason: string;
 	lat: number;
 	lon: number;
-	bbox: [number, number, number, number];
+	bbox: Bbox;
 	circuitId?: number;
 	osmType?: string;
 	osmId?: number;
@@ -105,14 +103,6 @@ export function parseCollidingSeeds(raw: unknown): string[] {
 			.map((s) => s.trim());
 	}
 	return [];
-}
-
-function isBbox4(raw: unknown): raw is [number, number, number, number] {
-	return (
-		Array.isArray(raw) &&
-		raw.length === 4 &&
-		raw.every((n) => typeof n === 'number' && Number.isFinite(n))
-	);
 }
 
 export function parseGridSeams(raw: unknown): GridSeamSummary[] {
@@ -147,25 +137,42 @@ export function parseGridSeams(raw: unknown): GridSeamSummary[] {
 		) {
 			continue;
 		}
-		const bbox: [number, number, number, number] = isBbox4(rec.bbox)
-			? rec.bbox
-			: [lon, lat, lon, lat];
+		const bbox: Bbox = isBbox(rec.bbox) ? rec.bbox : [lon, lat, lon, lat];
 		const seam: GridSeamSummary = { seedA, seedB, elementKind, reason, lat, lon, bbox };
 		if (typeof rec.cid === 'number' && Number.isFinite(rec.cid) && rec.cid !== 0) {
 			seam.circuitId = rec.cid;
 		}
-		if (typeof rec.ot === 'string' && rec.ot.trim()) {
-			seam.osmType = rec.ot.trim();
-		}
+		if (typeof rec.ot === 'string' && rec.ot.trim()) seam.osmType = rec.ot.trim();
 		if (typeof rec.oid === 'number' && Number.isFinite(rec.oid) && rec.oid > 0) {
 			seam.osmId = rec.oid;
 		}
-		if (typeof rec.l === 'string' && rec.l.trim()) {
-			seam.label = rec.l.trim();
-		}
+		if (typeof rec.l === 'string' && rec.l.trim()) seam.label = rec.l.trim();
 		out.push(seam);
 	}
 	return out;
+}
+
+export function parseSeamFromTileProps(
+	p: Record<string, unknown>,
+	lngLat: [number, number]
+): GridSeamSummary {
+	const bbox: Bbox = parseBbox(p.bbox) ?? [lngLat[0], lngLat[1], lngLat[0], lngLat[1]];
+	const seam: GridSeamSummary = {
+		seedA: typeof p.seed_a === 'string' ? p.seed_a.trim() : '',
+		seedB: typeof p.seed_b === 'string' ? p.seed_b.trim() : '',
+		elementKind: typeof p.element_kind === 'string' ? p.element_kind.trim() : '',
+		reason: typeof p.reason === 'string' ? p.reason.trim() : '',
+		lon: lngLat[0],
+		lat: lngLat[1],
+		bbox
+	};
+	const cid = Number(p.circuit_id);
+	if (Number.isFinite(cid) && cid !== 0) seam.circuitId = cid;
+	if (typeof p.osm_type === 'string' && p.osm_type.trim()) seam.osmType = p.osm_type.trim();
+	const oid = Number(p.osm_id);
+	if (Number.isFinite(oid) && oid > 0) seam.osmId = oid;
+	if (typeof p.label === 'string' && p.label.trim()) seam.label = p.label.trim();
+	return seam;
 }
 
 export function seamKey(s: GridSeamSummary): string {
@@ -189,7 +196,7 @@ export function seamReasonLabel(reason: string): string {
 		case 'shared_node':
 			return 'Shared line node';
 		default:
-			return reason.replace(/_/g, ' ').replace(/^\w/, (c) => c.toUpperCase());
+			return prettyTag(reason);
 	}
 }
 
@@ -206,47 +213,8 @@ export function seamElementKindLabel(kind: string): string {
 		case 'way':
 			return 'Power line way';
 		default:
-			return kind.replace(/_/g, ' ').replace(/^\w/, (c) => c.toUpperCase());
+			return prettyTag(kind);
 	}
-}
-
-export function seamToFeatureProps(seam: GridSeamSummary): Record<string, unknown> {
-	const props: Record<string, unknown> = {
-		kind: 'grid_seam',
-		seed_a: seam.seedA,
-		seed_b: seam.seedB,
-		element_kind: seam.elementKind,
-		reason: seam.reason,
-		bbox: JSON.stringify(seam.bbox)
-	};
-	if (seam.circuitId !== undefined) props.circuit_id = seam.circuitId;
-	if (seam.osmType) props.osm_type = seam.osmType;
-	if (seam.osmId !== undefined) props.osm_id = seam.osmId;
-	if (seam.label) props.label = seam.label;
-	return props;
-}
-
-export function josmRemoteUrl(
-	bbox: readonly [number, number, number, number],
-	osmType?: string,
-	osmId?: number
-): string {
-	const minSpan = 0.004;
-	const midLon = (bbox[0] + bbox[2]) / 2;
-	const midLat = (bbox[1] + bbox[3]) / 2;
-	const halfW = Math.max((bbox[2] - bbox[0]) / 2 + 0.001, minSpan / 2);
-	const halfH = Math.max((bbox[3] - bbox[1]) / 2 + 0.001, minSpan / 2);
-	const params = new URLSearchParams({
-		left: (midLon - halfW).toFixed(6),
-		right: (midLon + halfW).toFixed(6),
-		bottom: (midLat - halfH).toFixed(6),
-		top: (midLat + halfH).toFixed(6)
-	});
-	if (osmId && osmId > 0) {
-		const prefix = osmType === 'N' ? 'node' : osmType === 'R' ? 'relation' : 'way';
-		params.set('select', `${prefix}${osmId}`);
-	}
-	return `http://127.0.0.1:8111/load_and_zoom?${params.toString()}`;
 }
 
 export function otherCollidingSeeds(gridId: string, collidingSeeds: readonly string[]): string[] {
@@ -316,7 +284,6 @@ export function extractViewportGrids(features: Iterable<GridFeatureLike>): Viewp
 			}
 			entry.featureCount += 1;
 
-			// grid_km, grid_name, grid_colliding_seeds, and grid_seams in MVT describe the primary grid_id.
 			if (id === primaryId) {
 				if (primaryKm !== null && (entry.approxKm === null || primaryKm > entry.approxKm)) {
 					entry.approxKm = primaryKm;
@@ -370,13 +337,8 @@ export function collectViewportGrids(map: MapLibreMap): ViewportGrid[] {
 
 export function formatGridKm(km: number | null): string | null {
 	if (km === null) return null;
-	if (km >= 100_000) {
-		return `${Math.round(km / 1000).toLocaleString('en-US')}k km`;
-	}
-	if (km >= 10_000) {
-		const rounded = (km / 1000).toFixed(1).replace(/\.0$/, '');
-		return `${rounded}k km`;
-	}
+	if (km >= 100_000) return `${Math.round(km / 1000).toLocaleString('en-US')}k km`;
+	if (km >= 10_000) return `${(km / 1000).toFixed(1).replace(/\.0$/, '')}k km`;
 	return `${Math.round(km).toLocaleString('en-US')} km`;
 }
 

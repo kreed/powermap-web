@@ -9,7 +9,7 @@ export interface MapView {
 
 const STORAGE_KEY = 'ohmsm:view';
 const BASEMAP_STORAGE_KEY = 'ohmsm:basemap';
-const COMPUTED_STORAGE_KEY = 'ohmsm:computed';
+const CONNECTIVITY_STORAGE_KEY = 'ohmsm:computed';
 const SUBSTATION_TAB_STORAGE_KEY = 'ohmsm:sub-tab';
 const VALID_BASEMAPS: ReadonlySet<string> = new Set<ImageryMode>(['streets', 'imagery', 'off']);
 
@@ -225,10 +225,10 @@ export function savePersistedBasemap(mode: ImageryMode): void {
 }
 
 /** Load the persisted "Grid connectivity" toggle state from localStorage (defaults to off). */
-export function loadPersistedShowComputed(): boolean {
+export function loadPersistedShowConnectivity(): boolean {
 	if (typeof window === 'undefined') return false;
 	try {
-		const raw = window.localStorage.getItem(COMPUTED_STORAGE_KEY)?.trim().toLowerCase();
+		const raw = window.localStorage.getItem(CONNECTIVITY_STORAGE_KEY)?.trim().toLowerCase();
 		return raw === '1' || raw === 'true';
 	} catch {
 		return false;
@@ -236,10 +236,10 @@ export function loadPersistedShowComputed(): boolean {
 }
 
 /** Persist the "Grid connectivity" toggle state to localStorage. */
-export function savePersistedShowComputed(enabled: boolean): void {
+export function savePersistedShowConnectivity(enabled: boolean): void {
 	if (typeof window === 'undefined') return;
 	try {
-		window.localStorage.setItem(COMPUTED_STORAGE_KEY, enabled ? '1' : '0');
+		window.localStorage.setItem(CONNECTIVITY_STORAGE_KEY, enabled ? '1' : '0');
 	} catch {
 		// Ignore storage quota or private-mode errors
 	}

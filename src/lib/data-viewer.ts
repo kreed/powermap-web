@@ -1,10 +1,11 @@
 import type { Feature, FeatureCollection, Geometry, Position } from 'geojson';
+import type { Bbox } from '#lib/geo.js';
 
 export type MarkerShape = 'circle' | 'diamond' | 'square';
 export type FeatureSize = 'sm' | 'md' | 'lg';
 export type PolygonMode = 'territory' | 'corridor';
 export type SwatchShape = MarkerShape | 'line';
-export type DatasetBbox = [number, number, number, number];
+export type DatasetBbox = Bbox;
 
 export interface OhmsmColorModeSpec {
 	id: string;
@@ -284,22 +285,6 @@ function geometryKinds(geom: Geometry | null | undefined): {
 			return { point, line, polygon };
 		}
 	}
-}
-
-export function unionDatasetBboxes(bboxes: readonly (DatasetBbox | null)[]): DatasetBbox | null {
-	let minLng = Infinity;
-	let minLat = Infinity;
-	let maxLng = -Infinity;
-	let maxLat = -Infinity;
-	for (const b of bboxes) {
-		if (!b) continue;
-		if (b[0] < minLng) minLng = b[0];
-		if (b[1] < minLat) minLat = b[1];
-		if (b[2] > maxLng) maxLng = b[2];
-		if (b[3] > maxLat) maxLat = b[3];
-	}
-	if (!Number.isFinite(minLng)) return null;
-	return [minLng, minLat, maxLng, maxLat];
 }
 
 function parseOsmRef(raw: unknown): { type: 'node' | 'way' | 'relation'; id: string } | undefined {

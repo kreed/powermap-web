@@ -15,6 +15,12 @@ import { page } from '$app/state';
 
 let { children } = $props();
 
+const navItems = [
+	{ href: '/', label: 'Map', icon: MapIcon, isActive: (p: string) => p === '/' || p === '/history' },
+	{ href: '/edit', label: 'Edit', icon: Pencil, isActive: (p: string) => p === '/edit' },
+	{ href: '/about', label: 'About', icon: Info, isActive: (p: string) => p === '/about' }
+] as const;
+
 const themeOptions = [
 	{ id: 'light', label: 'Light', icon: Sun },
 	{ id: 'dark', label: 'Dark', icon: Moon },
@@ -41,12 +47,18 @@ function handleWindowClick(e: MouseEvent) {
 
 function handleWindowKeydown(e: KeyboardEvent) {
 	if (themeMenuOpen && e.key === 'Escape') {
+		e.preventDefault();
+		e.stopPropagation();
 		themeMenuOpen = false;
 	}
 }
 </script>
 
-<svelte:window onclick={handleWindowClick} onkeydown={handleWindowKeydown} />
+<svelte:head>
+	<link rel="canonical" href="https://ohmsm.org{page.url.pathname}" />
+</svelte:head>
+
+<svelte:window onclick={handleWindowClick} onkeydowncapture={handleWindowKeydown} />
 
 <ModeWatcher defaultMode="system" />
 
@@ -71,36 +83,20 @@ function handleWindowKeydown(e: KeyboardEvent) {
 
 		<div class="flex items-center gap-1 sm:gap-2">
 			<nav class="flex items-center gap-0.5 text-sm sm:gap-1">
-				<a
-					href="/"
-					class="flex items-center gap-1.5 rounded-md px-2 py-1.5 transition-colors sm:px-2.5 sm:py-1 {page
-						.url.pathname === '/' || page.url.pathname === '/history'
-						? 'bg-neutral-200 text-neutral-950 dark:bg-neutral-800 dark:text-white'
-						: 'text-neutral-600 hover:bg-neutral-100 hover:text-neutral-900 dark:text-neutral-400 dark:hover:bg-neutral-900 dark:hover:text-neutral-200'}"
-				>
-					<MapIcon class="hidden h-3.5 w-3.5 sm:block" aria-hidden="true" />
-					Map
-				</a>
-				<a
-					href="/edit"
-					class="flex items-center gap-1.5 rounded-md px-2 py-1.5 transition-colors sm:px-2.5 sm:py-1 {page
-						.url.pathname === '/edit'
-						? 'bg-neutral-200 text-neutral-950 dark:bg-neutral-800 dark:text-white'
-						: 'text-neutral-600 hover:bg-neutral-100 hover:text-neutral-900 dark:text-neutral-400 dark:hover:bg-neutral-900 dark:hover:text-neutral-200'}"
-				>
-					<Pencil class="hidden h-3.5 w-3.5 sm:block" aria-hidden="true" />
-					Edit
-				</a>
-				<a
-					href="/about"
-					class="flex items-center gap-1.5 rounded-md px-2 py-1.5 transition-colors sm:px-2.5 sm:py-1 {page
-						.url.pathname === '/about'
-						? 'bg-neutral-200 text-neutral-950 dark:bg-neutral-800 dark:text-white'
-						: 'text-neutral-600 hover:bg-neutral-100 hover:text-neutral-900 dark:text-neutral-400 dark:hover:bg-neutral-900 dark:hover:text-neutral-200'}"
-				>
-					<Info class="hidden h-3.5 w-3.5 sm:block" aria-hidden="true" />
-					About
-				</a>
+				{#each navItems as item (item.href)}
+					{const Icon = $derived(item.icon)}
+					<a
+						href={item.href}
+						class="flex items-center gap-1.5 rounded-md px-2 py-1.5 transition-colors sm:px-2.5 sm:py-1 {item.isActive(
+							page.url.pathname
+						)
+							? 'bg-neutral-200 text-neutral-950 dark:bg-neutral-800 dark:text-white'
+							: 'text-neutral-600 hover:bg-neutral-100 hover:text-neutral-900 dark:text-neutral-400 dark:hover:bg-neutral-900 dark:hover:text-neutral-200'}"
+					>
+						<Icon class="hidden h-3.5 w-3.5 sm:block" aria-hidden="true" />
+						{item.label}
+					</a>
+				{/each}
 			</nav>
 
 			<div bind:this={themeMenuRef} class="relative">
