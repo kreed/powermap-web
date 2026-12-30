@@ -1,4 +1,6 @@
+import { VectorTile } from '@mapbox/vector-tile';
 import type { FilterSpecification, Map as MapLibreMap } from 'maplibre-gl';
+import { PbfReader } from 'pbf';
 import { type CircuitSummary, isSolvedCircuitProps, parseCircuitSummaries } from '#lib/circuits.js';
 import { isDataViewerFeature } from '#lib/data-viewer.js';
 
@@ -14,298 +16,91 @@ export interface HydratedCircuitProps {
 
 type TileFeatureIndex = Map<string, HydratedCircuitProps[]>;
 
-const HYDRATION_LAYERS = new Set(['power-point', 'power-line']);
+const HYDRATION_LAYERS = ['power-point', 'power-line'] as const;
 const MAX_CACHED_TILES = 32;
 const EDGE_FALLBACK_MARGIN = 0.18;
 
 const tileCache = new Map<string, TileFeatureIndex>();
 const inFlightTiles = new Map<string, Promise<TileFeatureIndex>>();
-const utf8Decoder = new TextDecoder();
 
-function readVarintBigInt(buf: Uint8Array, pos: number): [bigint, number] {
-	let result = 0n;
-	let shift = 0n;
-	let i = pos;
-	while (i < buf.length) {
-		const b = buf[i++];
-		result |= BigInt(b & 0x7f) << shift;
-		if ((b & 0x80) === 0) break;
-		shift += 7n;
-	}
-	return [result, i];
+function nonEmptyString(v: unknown): string | undefined {
+	return typeof v === 'string' && v.length > 0 ? v : undefined;
 }
 
-function readVarintNum(buf: Uint8Array, pos: number): [number, number] {
-	let result = 0;
-	let shift = 0;
-	let i = pos;
-	while (i < buf.length) {
-		const b = buf[i++];
-		if (shift < 28) {
-			result |= (b & 0x7f) << shift;
-		} else {
-			result += (b & 0x7f) * 2 ** shift;
-		}
-		if ((b & 0x80) === 0) break;
-		shift += 7;
-	}
-	return [result, i];
-}
-
-function skipField(buf: Uint8Array, pos: number, wireType: number): number {
-	if (wireType === 0) {
-		let i = pos;
-		while (i < buf.length && (buf[i++] & 0x80) !== 0) {
-			// advance past varint
-		}
-		return i;
-	}
-	if (wireType === 1) return pos + 8;
-	if (wireType === 2) {
-		const [len, next] = readVarintNum(buf, pos);
-		return next + len;
-	}
-	if (wireType === 5) return pos + 4;
-	return buf.length;
-}
-
-function decodeMvtValue(
-	buf: Uint8Array,
-	start: number,
-	end: number
-): string | number | boolean | null {
-	let i = start;
-	while (i < end) {
-		const [tag, next] = readVarintNum(buf, i);
-		i = next;
-		const field = tag >>> 3;
-		const wt = tag & 7;
-		if (field === 1 && wt === 2) {
-			const [len, s] = readVarintNum(buf, i);
-			return utf8Decoder.decode(buf.subarray(s, s + len));
-		}
-		if (field === 2 && wt === 5) {
-			return new DataView(buf.buffer, buf.byteOffset + i, 4).getFloat32(0, true);
-		}
-		if (field === 3 && wt === 1) {
-			return new DataView(buf.buffer, buf.byteOffset + i, 8).getFloat64(0, true);
-		}
-		if (field === 4 && wt === 0) {
-			const [raw] = readVarintBigInt(buf, i);
-			const signed = raw >= 1n << 63n ? raw - (1n << 64n) : raw;
-			return Number(signed);
-		}
-		if (field === 5 && wt === 0) {
-			const [raw] = readVarintBigInt(buf, i);
-			return Number(raw);
-		}
-		if (field === 6 && wt === 0) {
-			const [raw] = readVarintBigInt(buf, i);
-			const signed = (raw >> 1n) ^ -(raw & 1n);
-			return Number(signed);
-		}
-		if (field === 7 && wt === 0) {
-			const [raw] = readVarintNum(buf, i);
-			return raw !== 0;
-		}
-		i = skipField(buf, i, wt);
-	}
-	return null;
-}
-
-/**
- * Lightweight zero-dependency MVT protobuf extractor that decodes only
- * `osm_type`, `osm_id`, `grid_id`, `circuit_ids`, `circuit_rels`, and `sub_solver`
- * from `power-point` and `power-line` layers, skipping geometry completely.
- */
 export function parseHydrationMvt(buffer: ArrayBuffer): TileFeatureIndex {
-	const buf = new Uint8Array(buffer);
+	const tile = new VectorTile(new PbfReader(buffer));
 	const index: TileFeatureIndex = new Map();
-	let pos = 0;
 
-	while (pos < buf.length) {
-		const [tag, next] = readVarintNum(buf, pos);
-		pos = next;
-		const field = tag >>> 3;
-		const wt = tag & 7;
-		if (field !== 3 || wt !== 2) {
-			pos = skipField(buf, pos, wt);
-			continue;
-		}
-		const [layerLen, layerStart] = readVarintNum(buf, pos);
-		const layerEnd = layerStart + layerLen;
-		pos = layerEnd;
+	for (const layerName of HYDRATION_LAYERS) {
+		const layer = tile.layers[layerName];
+		if (!layer) continue;
+		const defaultType = layerName === 'power-line' ? 'W' : '';
 
-		let layerName = '';
-		const keys: string[] = [];
-		const values: Array<string | number | boolean | null> = [];
-		const featureRanges: Array<[number, number]> = [];
+		for (let i = 0; i < layer.length; i++) {
+			const p = layer.feature(i).properties;
+			const osmId = Number(p.osm_id);
+			const circuitRels = nonEmptyString(p.circuit_rels);
+			const subSolver = nonEmptyString(p.sub_solver);
+			if (!Number.isFinite(osmId) || osmId === 0 || (!circuitRels && !subSolver)) continue;
 
-		let li = layerStart;
-		while (li < layerEnd) {
-			const [ltag, lnext] = readVarintNum(buf, li);
-			li = lnext;
-			const lf = ltag >>> 3;
-			const lwt = ltag & 7;
-			if (lf === 1 && lwt === 2) {
-				const [len, s] = readVarintNum(buf, li);
-				layerName = utf8Decoder.decode(buf.subarray(s, s + len));
-				li = s + len;
-				if (!HYDRATION_LAYERS.has(layerName)) {
-					break;
-				}
-			} else if (lf === 2 && lwt === 2) {
-				const [len, s] = readVarintNum(buf, li);
-				featureRanges.push([s, s + len]);
-				li = s + len;
-			} else if (lf === 3 && lwt === 2) {
-				const [len, s] = readVarintNum(buf, li);
-				keys.push(utf8Decoder.decode(buf.subarray(s, s + len)));
-				li = s + len;
-			} else if (lf === 4 && lwt === 2) {
-				const [len, s] = readVarintNum(buf, li);
-				values.push(decodeMvtValue(buf, s, s + len));
-				li = s + len;
-			} else {
-				li = skipField(buf, li, lwt);
-			}
-		}
-
-		if (!HYDRATION_LAYERS.has(layerName)) continue;
-
-		const keyOsmType = keys.indexOf('osm_type');
-		const keyOsmId = keys.indexOf('osm_id');
-		const keyCircuitRels = keys.indexOf('circuit_rels');
-		const keySubSolver = keys.indexOf('sub_solver');
-		const keyGridId = keys.indexOf('grid_id');
-		const keyCircuitIds = keys.indexOf('circuit_ids');
-
-		if (keyOsmId < 0 || (keyCircuitRels < 0 && keySubSolver < 0)) continue;
-
-		const defaultOsmType = layerName === 'power-line' ? 'W' : '';
-
-		for (const [fStart, fEnd] of featureRanges) {
-			let fi = fStart;
-			let osmType = defaultOsmType;
-			let osmId: number | null = null;
-			let circuitRels: string | undefined;
-			let subSolver: string | undefined;
-			let gridId: string | undefined;
-			let circuitIds: string | undefined;
-
-			while (fi < fEnd) {
-				const [ftag, fnext] = readVarintNum(buf, fi);
-				fi = fnext;
-				const ff = ftag >>> 3;
-				const fwt = ftag & 7;
-				if (ff === 2 && fwt === 2) {
-					const [tlen, tStart] = readVarintNum(buf, fi);
-					const tEnd = tStart + tlen;
-					fi = tEnd;
-					let ti = tStart;
-					while (ti < tEnd) {
-						const [ki, ti1] = readVarintNum(buf, ti);
-						const [vi, ti2] = readVarintNum(buf, ti1);
-						ti = ti2;
-						if (ki === keyOsmId) {
-							const v = values[vi];
-							if (typeof v === 'number' && Number.isFinite(v)) osmId = v;
-						} else if (ki === keyOsmType) {
-							const v = values[vi];
-							if (typeof v === 'string') osmType = v;
-						} else if (ki === keyCircuitRels) {
-							const v = values[vi];
-							if (typeof v === 'string' && v.length > 0) circuitRels = v;
-						} else if (ki === keySubSolver) {
-							const v = values[vi];
-							if (typeof v === 'string' && v.length > 0) subSolver = v;
-						} else if (ki === keyGridId) {
-							const v = values[vi];
-							if (typeof v === 'string' && v.length > 0) gridId = v;
-						} else if (ki === keyCircuitIds) {
-							const v = values[vi];
-							if (typeof v === 'string' && v.length > 0) circuitIds = v;
-						}
-					}
-				} else {
-					fi = skipField(buf, fi, fwt);
-				}
-			}
-
-			if (osmId === null || (!circuitRels && !subSolver)) continue;
-			const mapKey = `${osmType || 'W'}:${osmId}`;
-			const entry: HydratedCircuitProps = {};
-			if (circuitRels) entry.circuit_rels = circuitRels;
-			if (subSolver) entry.sub_solver = subSolver;
-			if (gridId) entry.grid_id = gridId;
-			if (circuitIds) entry.circuit_ids = circuitIds;
-			const bucket = index.get(mapKey);
-			if (bucket) {
-				bucket.push(entry);
-			} else {
-				index.set(mapKey, [entry]);
-			}
+			const osmType = nonEmptyString(p.osm_type) ?? (defaultType || 'W');
+			const key = `${osmType}:${osmId}`;
+			const entry: HydratedCircuitProps = {
+				circuit_rels: circuitRels,
+				sub_solver: subSolver,
+				grid_id: nonEmptyString(p.grid_id),
+				circuit_ids: nonEmptyString(p.circuit_ids)
+			};
+			const bucket = index.get(key);
+			if (bucket) bucket.push(entry);
+			else index.set(key, [entry]);
 		}
 	}
-
 	return index;
 }
 
 function featureOsmKey(props: Record<string, unknown>): string | null {
 	const rawId = Number(props.osm_id);
 	if (!Number.isFinite(rawId) || rawId === 0) return null;
-	const osmType =
-		typeof props.osm_type === 'string' && props.osm_type.length > 0 ? props.osm_type : 'W';
-	return `${osmType}:${rawId}`;
+	return `${nonEmptyString(props.osm_type) ?? 'W'}:${rawId}`;
 }
 
 function pickBestCandidate(
 	candidates: readonly HydratedCircuitProps[],
 	props: Record<string, unknown>
 ): HydratedCircuitProps | null {
-	if (candidates.length === 0) return null;
-	if (candidates.length === 1) return candidates[0];
-	const targetCids = typeof props.circuit_ids === 'string' ? props.circuit_ids : undefined;
+	if (candidates.length <= 1) return candidates[0] ?? null;
+	const targetCids = nonEmptyString(props.circuit_ids);
 	if (targetCids) {
-		const exactCids = candidates.find((c) => c.circuit_ids === targetCids);
-		if (exactCids) return exactCids;
+		const hit = candidates.find((c) => c.circuit_ids === targetCids);
+		if (hit) return hit;
 	}
-	const targetGrid = typeof props.grid_id === 'string' ? props.grid_id : undefined;
+	const targetGrid = nonEmptyString(props.grid_id);
 	if (targetGrid) {
-		const exactGrid = candidates.find((c) => c.grid_id === targetGrid);
-		if (exactGrid) return exactGrid;
+		const hit = candidates.find((c) => c.grid_id === targetGrid);
+		if (hit) return hit;
 	}
 	return candidates[0];
 }
 
-/**
- * Returns true if a live map feature is missing `circuit_rels` / `sub_solver`
- * that can be hydrated from a canonical z13+ `power-point` / `power-line` tile.
- */
 export function needsCircuitHydration(props: Record<string, unknown>): boolean {
 	if (
 		isDataViewerFeature(props) ||
 		isSolvedCircuitProps(props) ||
 		props.kind === 'grid_seam' ||
-		props.kind === 'qa_warning'
+		props.kind === 'qa_warning' ||
+		!featureOsmKey(props)
 	) {
 		return false;
 	}
-	if (!featureOsmKey(props)) return false;
-	const hasCircuitIds = typeof props.circuit_ids === 'string' && props.circuit_ids.length > 0;
-	const hasCircuitRels = typeof props.circuit_rels === 'string' && props.circuit_rels.length > 0;
-	if (hasCircuitIds && !hasCircuitRels) return true;
-	if (props.kind === 'substation') {
-		const hasSubSolver = typeof props.sub_solver === 'string' && props.sub_solver.length > 0;
-		if (!hasCircuitRels && !hasSubSolver) return true;
-	}
-	return false;
+	if (nonEmptyString(props.circuit_rels)) return false;
+	if (nonEmptyString(props.circuit_ids)) return true;
+	return props.kind === 'substation' && !nonEmptyString(props.sub_solver);
 }
 
 /**
  * Synchronously looks up canonical `circuit_rels` / `sub_solver` from already-loaded
- * `power-point` or `power-line` tiles in MapLibre's viewport cache.
- * Handles `power-polygon` deduplication at z13+ with zero network latency.
+ * `power-point` or `power-line` tiles (handles `power-polygon` dedupe at z13+ with 0ms latency).
  */
 export function findLoadedCircuitMetadata(
 	map: MapLibreMap | undefined,
@@ -321,12 +116,10 @@ export function findLoadedCircuitMetadata(
 		props.kind === 'cable' ||
 		props.kind === 'minor_cable';
 	const sourceLayer = isLine ? 'power-line' : 'power-point';
-	const osmType =
-		typeof props.osm_type === 'string' && props.osm_type.length > 0 ? props.osm_type : 'W';
-
+	const osmType = nonEmptyString(props.osm_type) ?? 'W';
 	const filter = isLine
-		? (['==', ['get', 'osm_id'], rawId] as const)
-		: (['all', ['==', ['get', 'osm_type'], osmType], ['==', ['get', 'osm_id'], rawId]] as const);
+		? ['==', ['get', 'osm_id'], rawId]
+		: ['all', ['==', ['get', 'osm_type'], osmType], ['==', ['get', 'osm_id'], rawId]];
 
 	let queried: Array<{ properties?: Record<string, unknown> | null }>;
 	try {
@@ -342,26 +135,20 @@ export function findLoadedCircuitMetadata(
 	for (const f of queried) {
 		const p = f.properties;
 		if (!p) continue;
-		const circuitRels =
-			typeof p.circuit_rels === 'string' && p.circuit_rels.length > 0 ? p.circuit_rels : undefined;
-		const subSolver =
-			typeof p.sub_solver === 'string' && p.sub_solver.length > 0 ? p.sub_solver : undefined;
+		const circuitRels = nonEmptyString(p.circuit_rels);
+		const subSolver = nonEmptyString(p.sub_solver);
 		if (!circuitRels && !subSolver) continue;
 		candidates.push({
 			circuit_rels: circuitRels,
 			sub_solver: subSolver,
-			grid_id: typeof p.grid_id === 'string' ? p.grid_id : undefined,
-			circuit_ids: typeof p.circuit_ids === 'string' ? p.circuit_ids : undefined
+			grid_id: nonEmptyString(p.grid_id),
+			circuit_ids: nonEmptyString(p.circuit_ids)
 		});
 	}
 	return pickBestCandidate(candidates, props);
 }
 
-/**
- * Extracts a representative `[lng, lat]` on the feature's actual rendered geometry
- * (point coordinate for `Point`, nearest vertex to click for lines/polygons) so
- * low-zoom tile hydration resolves to the true z13 tile rather than a wide click offset.
- */
+/** Extracts a `[lng, lat]` on the feature's actual geometry (centroid for Point, nearest vertex otherwise). */
 export function extractFeatureAnchor(
 	geometry: GeoJSON.Geometry | null | undefined,
 	fallback: [number, number]
@@ -369,84 +156,34 @@ export function extractFeatureAnchor(
 	if (!geometry) return fallback;
 	if (geometry.type === 'Point') {
 		const [lng, lat] = geometry.coordinates;
-		if (Number.isFinite(lng) && Number.isFinite(lat)) return [lng, lat];
-		return fallback;
+		return Number.isFinite(lng) && Number.isFinite(lat) ? [lng, lat] : fallback;
 	}
 
 	let best: [number, number] = fallback;
 	let bestDistSq = Number.POSITIVE_INFINITY;
-	const consider = (pt: GeoJSON.Position) => {
-		const lng = pt[0];
-		const lat = pt[1];
-		if (!Number.isFinite(lng) || !Number.isFinite(lat)) return;
-		const dx = lng - fallback[0];
-		const dy = lat - fallback[1];
-		const d2 = dx * dx + dy * dy;
-		if (d2 < bestDistSq) {
-			bestDistSq = d2;
-			best = [lng, lat];
-		}
-	};
-
-	if (geometry.type === 'MultiPoint' || geometry.type === 'LineString') {
-		for (const pt of geometry.coordinates) consider(pt);
-	} else if (geometry.type === 'MultiLineString' || geometry.type === 'Polygon') {
-		for (const ring of geometry.coordinates) {
-			for (const pt of ring) consider(pt);
-		}
-	} else if (geometry.type === 'MultiPolygon') {
-		for (const poly of geometry.coordinates) {
-			for (const ring of poly) {
-				for (const pt of ring) consider(pt);
+	const walk = (coords: unknown): void => {
+		if (!Array.isArray(coords) || coords.length === 0) return;
+		if (typeof coords[0] === 'number' && typeof coords[1] === 'number') {
+			const dx = coords[0] - fallback[0];
+			const dy = coords[1] - fallback[1];
+			const d2 = dx * dx + dy * dy;
+			if (d2 < bestDistSq) {
+				bestDistSq = d2;
+				best = [coords[0], coords[1]];
 			}
+			return;
 		}
-	}
-	return best;
-}
-
-function lngLatToTileFloat(
-	lng: number,
-	lat: number,
-	z: number
-): {
-	x: number;
-	y: number;
-	fx: number;
-	fy: number;
-	n: number;
-} {
-	const n = 2 ** z;
-	const clampedLat = Math.max(-85.05112878, Math.min(85.05112878, lat));
-	const latRad = (clampedLat * Math.PI) / 180;
-	const xFloat = ((lng + 180) / 360) * n;
-	const yFloat = ((1 - Math.log(Math.tan(latRad) + 1 / Math.cos(latRad)) / Math.PI) / 2) * n;
-	const x = Math.floor(xFloat);
-	const y = Math.max(0, Math.min(n - 1, Math.floor(yFloat)));
-	return {
-		x: ((x % n) + n) % n,
-		y,
-		fx: xFloat - Math.floor(xFloat),
-		fy: yFloat - Math.floor(yFloat),
-		n
+		for (const child of coords) walk(child);
 	};
-}
-
-function cacheTile(key: string, index: TileFeatureIndex): void {
-	if (tileCache.has(key)) {
-		tileCache.delete(key);
-	} else if (tileCache.size >= MAX_CACHED_TILES) {
-		const oldest = tileCache.keys().next().value;
-		if (oldest !== undefined) tileCache.delete(oldest);
-	}
-	tileCache.set(key, index);
+	if ('coordinates' in geometry) walk(geometry.coordinates);
+	return best;
 }
 
 async function fetchParsedTile(
 	tilesUrlTemplate: string,
 	z: number,
 	x: number,
-	y: number,
-	signal?: AbortSignal
+	y: number
 ): Promise<TileFeatureIndex> {
 	const url = tilesUrlTemplate
 		.replace('{z}', String(z))
@@ -458,42 +195,58 @@ async function fetchParsedTile(
 
 	let pending = inFlightTiles.get(url);
 	if (!pending) {
-		pending = (async () => {
-			const res = await fetch(url);
-			if (!res.ok) return new Map();
-			const buf = await res.arrayBuffer();
-			const parsed = parseHydrationMvt(buf);
-			cacheTile(url, parsed);
-			return parsed;
-		})().finally(() => {
-			inFlightTiles.delete(url);
-		});
+		pending = fetch(url)
+			.then((res) => (res.ok ? res.arrayBuffer() : null))
+			.then((buf) => {
+				const parsed = buf ? parseHydrationMvt(buf) : new Map();
+				if (tileCache.size >= MAX_CACHED_TILES) {
+					const oldest = tileCache.keys().next().value;
+					if (oldest !== undefined) tileCache.delete(oldest);
+				}
+				tileCache.set(url, parsed);
+				return parsed;
+			})
+			.finally(() => inFlightTiles.delete(url));
 		inFlightTiles.set(url, pending);
 	}
-
-	if (!signal) return pending;
-	if (signal.aborted) throw new DOMException('Aborted', 'AbortError');
-	return new Promise<TileFeatureIndex>((resolve, reject) => {
-		const onAbort = () => reject(new DOMException('Aborted', 'AbortError'));
-		signal.addEventListener('abort', onAbort, { once: true });
-		pending.then(
-			(val) => {
-				signal.removeEventListener('abort', onAbort);
-				resolve(val);
-			},
-			(err) => {
-				signal.removeEventListener('abort', onAbort);
-				reject(err);
-			}
-		);
-	});
+	return pending;
 }
 
-/**
- * Fetches the canonical z13 tile at `anchorLngLat` (with nearest-edge neighbor
- * fallback for low-zoom coordinate quantization) and extracts `circuit_rels`
- * and `sub_solver` for the matching OSM feature.
- */
+async function scanNearbyTiles<T>(
+	anchorLngLat: [number, number],
+	tilesUrlTemplate: string,
+	match: (index: TileFeatureIndex) => T | null,
+	signal?: AbortSignal
+): Promise<T | null> {
+	const n = 2 ** CIRCUIT_HYDRATION_ZOOM;
+	const clampedLat = Math.max(-85.05112878, Math.min(85.05112878, anchorLngLat[1]));
+	const latRad = (clampedLat * Math.PI) / 180;
+	const xFloat = ((anchorLngLat[0] + 180) / 360) * n;
+	const yFloat = ((1 - Math.log(Math.tan(latRad) + 1 / Math.cos(latRad)) / Math.PI) / 2) * n;
+	const x = Math.floor(xFloat);
+	const y = Math.max(0, Math.min(n - 1, Math.floor(yFloat)));
+	const fx = xFloat - Math.floor(xFloat);
+	const fy = yFloat - Math.floor(yFloat);
+
+	// Check primary z13 tile first, then nearest neighbor(s) if close to a tile edge (z5-z7 quantization).
+	const dx = fx < EDGE_FALLBACK_MARGIN ? -1 : fx > 1 - EDGE_FALLBACK_MARGIN ? 1 : 0;
+	const dy = fy < EDGE_FALLBACK_MARGIN ? -1 : fy > 1 - EDGE_FALLBACK_MARGIN ? 1 : 0;
+	const coords: Array<[number, number]> = [[x, y]];
+	if (dx !== 0) coords.push([x + dx, y]);
+	if (dy !== 0) coords.push([x, y + dy]);
+	if (dx !== 0 && dy !== 0) coords.push([x + dx, y + dy]);
+
+	for (const [tx, ty] of coords) {
+		if (signal?.aborted || ty < 0 || ty >= n) return null;
+		const wrappedX = ((tx % n) + n) % n;
+		const index = await fetchParsedTile(tilesUrlTemplate, CIRCUIT_HYDRATION_ZOOM, wrappedX, ty);
+		if (signal?.aborted) return null;
+		const hit = match(index);
+		if (hit) return hit;
+	}
+	return null;
+}
+
 export async function hydrateFeatureFromTile(
 	props: Record<string, unknown>,
 	anchorLngLat: [number, number],
@@ -502,52 +255,17 @@ export async function hydrateFeatureFromTile(
 ): Promise<HydratedCircuitProps | null> {
 	const key = featureOsmKey(props);
 	if (!key) return null;
-
-	const { x, y, fx, fy, n } = lngLatToTileFloat(
-		anchorLngLat[0],
-		anchorLngLat[1],
-		CIRCUIT_HYDRATION_ZOOM
+	return scanNearbyTiles(
+		anchorLngLat,
+		tilesUrlTemplate,
+		(index) => {
+			const candidates = index.get(key);
+			return candidates ? pickBestCandidate(candidates, props) : null;
+		},
+		signal
 	);
-
-	const lookupInTile = async (tx: number, ty: number): Promise<HydratedCircuitProps | null> => {
-		const wrappedX = ((tx % n) + n) % n;
-		if (ty < 0 || ty >= n) return null;
-		const index = await fetchParsedTile(
-			tilesUrlTemplate,
-			CIRCUIT_HYDRATION_ZOOM,
-			wrappedX,
-			ty,
-			signal
-		);
-		const candidates = index.get(key);
-		return candidates ? pickBestCandidate(candidates, props) : null;
-	};
-
-	const primary = await lookupInTile(x, y);
-	if (primary) return primary;
-
-	// Low-zoom (z5-z7) quantized point coordinates can sit up to ~300 m from truth;
-	// if near a z13 tile boundary, check the closest neighboring tile(s).
-	const dx = fx < EDGE_FALLBACK_MARGIN ? -1 : fx > 1 - EDGE_FALLBACK_MARGIN ? 1 : 0;
-	const dy = fy < EDGE_FALLBACK_MARGIN ? -1 : fy > 1 - EDGE_FALLBACK_MARGIN ? 1 : 0;
-	const neighbors: Array<[number, number]> = [];
-	if (dx !== 0) neighbors.push([x + dx, y]);
-	if (dy !== 0) neighbors.push([x, y + dy]);
-	if (dx !== 0 && dy !== 0) neighbors.push([x + dx, y + dy]);
-
-	for (const [nx, ny] of neighbors) {
-		if (signal?.aborted) return null;
-		const hit = await lookupInTile(nx, ny);
-		if (hit) return hit;
-	}
-	return null;
 }
 
-/**
- * Fetches the canonical z13 tile at `anchorLngLat` and looks up a solved/mapped
- * circuit summary by `circuitId` (used when focusing a long corridor whose
- * fitted bbox stays below z13).
- */
 export async function hydrateCircuitSummaryFromTile(
 	circuitId: number,
 	anchorLngLat: [number, number],
@@ -555,57 +273,26 @@ export async function hydrateCircuitSummaryFromTile(
 	signal?: AbortSignal
 ): Promise<{ summary: CircuitSummary; parentProps: HydratedCircuitProps } | null> {
 	const needle = `;${circuitId};`;
-	const { x, y, fx, fy, n } = lngLatToTileFloat(
-		anchorLngLat[0],
-		anchorLngLat[1],
-		CIRCUIT_HYDRATION_ZOOM
-	);
-
-	const scanTile = async (
-		tx: number,
-		ty: number
-	): Promise<{ summary: CircuitSummary; parentProps: HydratedCircuitProps } | null> => {
-		const wrappedX = ((tx % n) + n) % n;
-		if (ty < 0 || ty >= n) return null;
-		const index = await fetchParsedTile(
-			tilesUrlTemplate,
-			CIRCUIT_HYDRATION_ZOOM,
-			wrappedX,
-			ty,
-			signal
-		);
-		for (const entries of index.values()) {
-			for (const entry of entries) {
-				if (!entry.circuit_rels) continue;
-				if (entry.circuit_ids && !entry.circuit_ids.includes(needle)) continue;
-				const match = parseCircuitSummaries(entry as unknown as Record<string, unknown>).find(
-					(c) => c.id === circuitId
-				);
-				if (match) return { summary: match, parentProps: entry };
+	return scanNearbyTiles(
+		anchorLngLat,
+		tilesUrlTemplate,
+		(index) => {
+			for (const entries of index.values()) {
+				for (const entry of entries) {
+					if (!entry.circuit_rels) continue;
+					if (entry.circuit_ids && !entry.circuit_ids.includes(needle)) continue;
+					const match = parseCircuitSummaries(entry as unknown as Record<string, unknown>).find(
+						(c) => c.id === circuitId
+					);
+					if (match) return { summary: match, parentProps: entry };
+				}
 			}
-		}
-		return null;
-	};
-
-	const primary = await scanTile(x, y);
-	if (primary) return primary;
-
-	const dx = fx < EDGE_FALLBACK_MARGIN ? -1 : fx > 1 - EDGE_FALLBACK_MARGIN ? 1 : 0;
-	const dy = fy < EDGE_FALLBACK_MARGIN ? -1 : fy > 1 - EDGE_FALLBACK_MARGIN ? 1 : 0;
-	const neighbors: Array<[number, number]> = [];
-	if (dx !== 0) neighbors.push([x + dx, y]);
-	if (dy !== 0) neighbors.push([x, y + dy]);
-	if (dx !== 0 && dy !== 0) neighbors.push([x + dx, y + dy]);
-
-	for (const [nx, ny] of neighbors) {
-		if (signal?.aborted) return null;
-		const hit = await scanTile(nx, ny);
-		if (hit) return hit;
-	}
-	return null;
+			return null;
+		},
+		signal
+	);
 }
 
-/** Merge hydrated `circuit_rels` / `sub_solver` onto a feature's property bag without clobbering existing fields. */
 export function mergeHydratedProps(
 	props: Record<string, unknown>,
 	hydrated: HydratedCircuitProps

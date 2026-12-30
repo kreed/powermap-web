@@ -37,8 +37,10 @@
 		"wrangler": "^4.171.0"
 	},
 	"dependencies": {
+		"@mapbox/vector-tile": "^3.0.0",
 		"maplibre-gl": "^6.18.0",
 		"mode-watcher": "^1.1.0",
+		"pbf": "^5.2.1",
 		"tag2link": "^2026.11.21"
 	}
 }
