@@ -1,19 +1,11 @@
 <script lang="ts">
+import { AlertTriangle, ExternalLink, GitCommitHorizontal, Info } from '@lucide/svelte';
 import {
-	AlertTriangle,
-	ChevronDown,
-	ChevronRight,
-	ExternalLink,
-	GitCommitHorizontal,
-	Info
-} from '@lucide/svelte';
-import {
+	boundaryBadgeInfo,
 	type CircuitEdge,
 	type CircuitSummary,
 	edgeDisplayLabel,
-	edgeLinkKindLabel,
 	formatCircuitKm,
-	isBoundaryEdge,
 	isInternalPath,
 	type SubstationExclude,
 	sortCircuitEdges
@@ -37,11 +29,8 @@ interface Props {
 let { circuit, gridContext, excludeSubstation, inspector, interactive, isDarkUi }: Props =
 	$props();
 
-let barriersOpen = $state(false);
-
 const edges = $derived(circuit.edges ?? []);
-const conductingEdges = $derived(sortCircuitEdges(edges.filter((e) => !isBoundaryEdge(e.lk))));
-const barrierEdges = $derived(sortCircuitEdges(edges.filter((e) => isBoundaryEdge(e.lk))));
+const sortedEdges = $derived(sortCircuitEdges(edges));
 const totalEdgeCount = $derived(
 	circuit.ec && circuit.ec > edges.length ? circuit.ec : edges.length
 );
@@ -76,15 +65,12 @@ const collidingOthers = $derived(
 		interactive && Boolean((edge.pts && edge.pts.length > 0) || edge.bbox)
 	)}
 	{const showGrid = $derived(Boolean(edge.g && edge.g !== circuit.g))}
-	{const notableKindText = $derived.by(() => {
-		if (edge.k === 'synthetic_bus_coarse' && !edge.it && edge.lk === 'substation_endpoint') {
-			return 'Bridged';
-		}
-		if (!edge.it && (edge.lk === 'shared_node' || edge.lk === 'substation_endpoint')) {
-			return null;
-		}
-		return edgeLinkKindLabel(edge.lk, edge.it === true);
-	})}
+	{const boundaryBadge = $derived(boundaryBadgeInfo(edge.lk, edge.it === true))}
+	{const bridgedTag = $derived(
+		edge.k === 'synthetic_bus_coarse' && !edge.it && edge.lk === 'substation_endpoint'
+			? 'Bridged'
+			: null
+	)}
 	{const pathKindTag = $derived.by(() => {
 		if (isInternalPath(edge)) return 'Internal path';
 		if (edge.k === 'synthetic_circuit' && label !== 'Path') return 'Path';
@@ -94,30 +80,35 @@ const collidingOthers = $derived(
 		[
 			edge.v ?? null,
 			edge.km !== undefined ? formatCircuitKm(edge.km) : null,
-			showGrid ? (edge.g ?? null) : null
+			showGrid ? (edge.g ?? null) : null,
+			bridgedTag,
+			edge.n && edge.n > 1 ? `${edge.n} junctions` : null,
+			pathKindTag
 		].filter((x): x is string => x !== null)
 	)}
-	{const hasMeta = $derived(
-		Boolean(parts.length > 0 || notableKindText || (edge.n && edge.n > 1) || pathKindTag)
-	)}
+	{const hasMeta = $derived(Boolean(parts.length > 0 || boundaryBadge || edge.ur))}
 	{#snippet meta()}
 		{#each parts as part, idx}
 			{#if idx > 0}<span aria-hidden="true">·</span>{/if}
 			<span class={showGrid && part === edge.g ? 'font-medium text-neutral-700 dark:text-neutral-300' : ''}>{part}</span>
 		{/each}
-		{#if notableKindText}
-			{#if parts.length > 0}<span aria-hidden="true">·</span>{/if}
-			<span class={edge.it ? 'font-medium text-indigo-600 dark:text-indigo-400' : ''}>
-				{notableKindText}
+		{#if boundaryBadge}
+			<span
+				title={boundaryBadge.title}
+				class="cursor-help rounded px-1 py-0 text-[10px] font-medium ring-1 {boundaryBadge.isIntertie
+					? 'bg-indigo-500/10 text-indigo-700 ring-indigo-500/30 dark:bg-indigo-400/15 dark:text-indigo-300 dark:ring-indigo-400/30'
+					: 'bg-neutral-100 text-neutral-600 ring-neutral-300/80 dark:bg-neutral-800 dark:text-neutral-300 dark:ring-neutral-700'}"
+			>
+				{boundaryBadge.label}
 			</span>
 		{/if}
-		{#if edge.n && edge.n > 1}
-			{#if parts.length > 0 || notableKindText}<span aria-hidden="true">·</span>{/if}
-			<span>{edge.n} junctions</span>
-		{/if}
-		{#if pathKindTag}
-			{#if parts.length > 0 || notableKindText || (edge.n && edge.n > 1)}<span aria-hidden="true">·</span>{/if}
-			<span>{pathKindTag}</span>
+		{#if edge.ur}
+			<span
+				title="Physically enters this substation, but this substation isn't listed in the OSM circuit relation"
+				class="cursor-help rounded bg-amber-500/10 px-1 py-0 text-[10px] font-medium text-amber-700 ring-1 ring-amber-500/30 dark:bg-amber-400/15 dark:text-amber-300 dark:ring-amber-400/30"
+			>
+				Not in relation
+			</span>
 		{/if}
 	{/snippet}
 	<GraphRow
@@ -197,16 +188,16 @@ const collidingOthers = $derived(
 	</div>
 {/if}
 
-{#if conductingEdges.length > 0}
+{#if sortedEdges.length > 0}
 	<div class="mt-2.5 border-t border-neutral-200/80 pt-2 dark:border-neutral-800/80">
 		<div class="mb-1.5 flex items-center justify-between gap-2">
 			<span
 				class="text-[10px] font-medium uppercase tracking-wider text-neutral-500 dark:text-neutral-400"
 			>
 				{#if totalEdgeCount > edges.length}
-					Junctions ({conductingEdges.length}+)
+					Junctions ({sortedEdges.length}+)
 				{:else}
-					{conductingEdges.length === 1 ? 'Junction' : `Junctions (${conductingEdges.length})`}
+					{sortedEdges.length === 1 ? 'Junction' : `Junctions (${sortedEdges.length})`}
 				{/if}
 			</span>
 			{#if totalEdgeCount > edges.length}
@@ -216,36 +207,9 @@ const collidingOthers = $derived(
 			{/if}
 		</div>
 		<ul class="divide-y divide-neutral-200/70 dark:divide-neutral-800/70">
-			{#each conductingEdges as edge (`${edge.id}:${edge.lk}:${edge.vid ?? 0}`)}
+			{#each sortedEdges as edge (`${edge.id}:${edge.lk}:${edge.vid ?? 0}`)}
 				{@render edgeItem(edge)}
 			{/each}
 		</ul>
-	</div>
-{/if}
-
-{#if barrierEdges.length > 0}
-	<div class="mt-2.5 border-t border-neutral-200/80 pt-2 dark:border-neutral-800/80">
-		<button
-			type="button"
-			onclick={() => (barriersOpen = !barriersOpen)}
-			aria-expanded={barriersOpen}
-			class="flex w-full items-center justify-between gap-2 text-left text-[10px] font-medium uppercase tracking-wider text-neutral-500 transition-colors hover:text-neutral-800 dark:text-neutral-400 dark:hover:text-neutral-200"
-		>
-			<span>
-				{barrierEdges.length === 1 ? 'Barrier (1)' : `Barriers (${barrierEdges.length})`}
-			</span>
-			{#if barriersOpen}
-				<ChevronDown class="h-3 w-3 shrink-0" />
-			{:else}
-				<ChevronRight class="h-3 w-3 shrink-0" />
-			{/if}
-		</button>
-		{#if barriersOpen}
-			<ul class="mt-1.5 divide-y divide-neutral-200/70 dark:divide-neutral-800/70">
-				{#each barrierEdges as edge (`${edge.id}:${edge.lk}:${edge.vid ?? 0}`)}
-					{@render edgeItem(edge)}
-				{/each}
-			</ul>
-		{/if}
 	</div>
 {/if}

@@ -26,7 +26,7 @@ let { label, color, onOpen, onLocate, onHover, onLocateHover, meta }: Props = $p
 		</div>
 		{#if meta}
 			<div
-				class="flex flex-wrap items-center gap-x-1 text-[11px] text-neutral-500 dark:text-neutral-400"
+				class="flex flex-wrap items-center gap-x-1 gap-y-0.5 text-[11px] text-neutral-500 dark:text-neutral-400"
 			>
 				{@render meta()}
 			</div>
