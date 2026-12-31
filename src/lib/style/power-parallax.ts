@@ -2,6 +2,7 @@ import type { ExpressionSpecification, Map as MapLibreMap } from 'maplibre-gl';
 import {
 	EARTH_CIRCUMFERENCE_M_PER_PX,
 	EQUIPMENT_ICON_SIZE_STOPS,
+	OVERHEAD_CASING_IDS,
 	OVERHEAD_LINE_IDS
 } from './power-layers.js';
 
@@ -256,9 +257,9 @@ export function syncPowerParallax(
 		const translate: [number, number] = [0, groundTranslateY];
 		for (const baseId of [
 			...overheadLineLayerIds,
+			...OVERHEAD_CASING_IDS,
 			'line_portal_casing',
 			'line_portal',
-			'line_overhead_casing',
 			'line_construction'
 		]) {
 			const layerId = `${idPrefix}${baseId}`;

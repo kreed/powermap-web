@@ -72,23 +72,14 @@ export function applyTimeFilter(
 	];
 }
 
-const DEFAULT_LINE_WIDTH: ExpressionSpecification = [
-	'interpolate',
-	['exponential', 1.5],
-	['zoom'],
-	2,
-	1.2,
-	8,
-	1.8,
-	14,
-	3.5
-];
-const PARALLEL_LINE_WIDTH = zoomLinear(2, 1.0, 8, 1.3, 12, 1.9, 15, 2.6);
+const OVERHEAD_LINE_WIDTH = zoomLinear(2, 1.2, 8, 1.8, 12, 2.2, 14, 2.6);
 
+// Tracks 2-4 have minzoom 8, so parallel tracks stay centered (offset 0) through z8 and fan
+// out smoothly above z8 without drifting off-center at z6-z7.
 const PARALLEL_OFFSET_STOPS: ReadonlyArray<readonly [number, number]> = [
-	[8, 0.9],
-	[11, 1.5],
-	[14, 2.2],
+	[9.5, 1.2],
+	[11.5, 1.7],
+	[14, 2.3],
 	[16, 2.8]
 ];
 
@@ -177,13 +168,12 @@ const SUBSTATION_CASING_WIDTH = zoomLinear(
 	19,
 	['case', IS_BUSBAR, 11.8, 10.6]
 );
+const PARALLEL_OVERHEAD_CASING_WIDTH = 4.4;
 const OVERHEAD_CASING_WIDTH = zoomLinear(
 	15.5,
-	['case', IS_MINOR_LINE, 3.1, 4.8],
+	['case', IS_MINOR_LINE, 3.1, PARALLEL_OVERHEAD_CASING_WIDTH],
 	17,
-	['case', IS_MINOR_LINE, 3.3, 4.6],
-	18,
-	['case', IS_MINOR_LINE, 3.3, 4.4]
+	['case', IS_MINOR_LINE, 3.3, PARALLEL_OVERHEAD_CASING_WIDTH]
 );
 
 const TRACK_COUNT: ExpressionSpecification = ['min', 4, ['max', 1, VOLTAGE_COUNT, CIRCUIT_COUNT]];
@@ -193,20 +183,25 @@ const IS_FOUR_TRACK: ExpressionSpecification = ['>=', TRACK_COUNT, 4];
 const IS_THREE_OR_MORE: ExpressionSpecification = ['>=', TRACK_COUNT, 3];
 const IS_MULTI_TRACK: ExpressionSpecification = ['>=', TRACK_COUNT, 2];
 
-function multiTrackOffset(multipliers: {
-	four: number;
-	three?: number;
-	two?: number;
-	one?: number;
-}): ExpressionSpecification {
-	const stops: unknown[] = [6, 0];
+function multiTrackOffset(
+	multipliers: {
+		four: number;
+		three?: number;
+		two?: number;
+		one?: number;
+	},
+	zeroIf?: ExpressionSpecification
+): ExpressionSpecification {
+	const stops: unknown[] = [8, 0];
 	for (const [zoom, unit] of PARALLEL_OFFSET_STOPS) {
 		const val = (m: number) => Number((unit * m).toFixed(2));
 		if (multipliers.three === undefined) {
-			stops.push(zoom, val(multipliers.four));
+			stops.push(zoom, zeroIf ? ['case', zeroIf, 0, val(multipliers.four)] : val(multipliers.four));
 			continue;
 		}
-		const expr: unknown[] = ['case', IS_FOUR_TRACK, val(multipliers.four)];
+		const expr: unknown[] = zeroIf
+			? ['case', zeroIf, 0, IS_FOUR_TRACK, val(multipliers.four)]
+			: ['case', IS_FOUR_TRACK, val(multipliers.four)];
 		if (multipliers.two !== undefined) {
 			expr.push(IS_THREE_TRACK, val(multipliers.three));
 			if (multipliers.one !== undefined) {
@@ -221,23 +216,6 @@ function multiTrackOffset(multipliers: {
 	}
 	return zoomLinear(...stops);
 }
-
-const TRACK_1_WIDTH = zoomLinear(
-	2,
-	['case', IS_MULTI_TRACK, 1.0, 1.2],
-	8,
-	['case', IS_MULTI_TRACK, 1.3, 1.8],
-	12,
-	['case', IS_MULTI_TRACK, 1.9, 2.5],
-	14,
-	['case', IS_MULTI_TRACK, 2.37, 3.5],
-	15,
-	['case', IS_MULTI_TRACK, 2.6, 3.5],
-	17,
-	['case', IS_MULTI_TRACK, 2.6, 2.8],
-	18,
-	['case', IS_MULTI_TRACK, 2.6, 2.6]
-);
 
 function voltageSortKeyFromExpr(v: ExpressionSpecification): ExpressionSpecification {
 	return ['case', ['all', IS_DC, ['>=', v, HVDC_MIN_VOLTS]], ['max', v, 500_000], v];
@@ -284,39 +262,54 @@ const OVERHEAD_TRACKS: ReadonlyArray<{
 	track: number;
 	cond?: ExpressionSpecification;
 	voltage: ExpressionSpecification;
-	width: ExpressionSpecification;
 	offset: ExpressionSpecification;
+	casingId: string;
+	casingFilter: FilterSpecification;
+	casingWidth: ExpressionSpecification | number;
+	casingOffset: ExpressionSpecification;
 	multiMinzoom: boolean;
 }> = [
 	{
 		track: 4,
 		cond: IS_FOUR_TRACK,
 		voltage: TRACK_4_VOLTAGE,
-		width: PARALLEL_LINE_WIDTH,
 		offset: multiTrackOffset({ four: 3 }),
+		casingId: 'line_overhead_casing_4',
+		casingFilter: ['all', IS_OVERHEAD_REGULAR, IS_FOUR_TRACK],
+		casingWidth: PARALLEL_OVERHEAD_CASING_WIDTH,
+		casingOffset: multiTrackOffset({ four: 3 }),
 		multiMinzoom: true
 	},
 	{
 		track: 3,
 		cond: IS_THREE_OR_MORE,
 		voltage: TRACK_3_VOLTAGE,
-		width: PARALLEL_LINE_WIDTH,
 		offset: multiTrackOffset({ four: 1, three: 2 }),
+		casingId: 'line_overhead_casing_3',
+		casingFilter: ['all', IS_OVERHEAD_REGULAR, IS_THREE_OR_MORE],
+		casingWidth: PARALLEL_OVERHEAD_CASING_WIDTH,
+		casingOffset: multiTrackOffset({ four: 1, three: 2 }),
 		multiMinzoom: true
 	},
 	{
 		track: 2,
 		cond: IS_MULTI_TRACK,
 		voltage: TRACK_2_VOLTAGE,
-		width: PARALLEL_LINE_WIDTH,
 		offset: multiTrackOffset({ four: -1, three: 0, two: 1 }),
+		casingId: 'line_overhead_casing_2',
+		casingFilter: ['all', IS_OVERHEAD_REGULAR, IS_MULTI_TRACK],
+		casingWidth: PARALLEL_OVERHEAD_CASING_WIDTH,
+		casingOffset: multiTrackOffset({ four: -1, three: 0, two: 1 }),
 		multiMinzoom: true
 	},
 	{
 		track: 1,
 		voltage: TRACK_1_VOLTAGE,
-		width: TRACK_1_WIDTH,
 		offset: multiTrackOffset({ four: -3, three: -2, two: -1, one: 0 }),
+		casingId: 'line_overhead_casing',
+		casingFilter: ['any', IS_OVERHEAD_REGULAR, IS_MINOR_OVERHEAD],
+		casingWidth: OVERHEAD_CASING_WIDTH,
+		casingOffset: multiTrackOffset({ four: -3, three: -2, two: -1, one: 0 }, IS_MINOR_OVERHEAD),
 		multiMinzoom: false
 	}
 ];
@@ -327,11 +320,7 @@ const SUBSTATION_LINE_CASING_FILTER: FilterSpecification = [
 	['in', ['get', 'line_subtype'], ['literal', ['busbar', 'bay']]]
 ];
 const OVERHEAD_SHADOW_FILTER: FilterSpecification = ['any', IS_OVERHEAD_REGULAR, IS_MINOR_OVERHEAD];
-const OVERHEAD_LINE_CASING_FILTER: FilterSpecification = [
-	'any',
-	['all', IS_OVERHEAD_REGULAR, ['!', IS_MULTI_TRACK]],
-	IS_MINOR_OVERHEAD
-];
+export const OVERHEAD_CASING_IDS = OVERHEAD_TRACKS.map((t) => t.casingId);
 
 const CABLE_LINE_LAYERS: LineLayerSpec[] = [
 	{
@@ -349,7 +338,7 @@ const CABLE_LINE_LAYERS: LineLayerSpec[] = [
 			filter: ['all', IS_CABLE_OR_UG_LINE, ['!', IS_MINOR_LINE], band.filter(MAX_VOLTAGE_EXPR)],
 			voltageProperty: 'max_voltage',
 			dasharray: [2, 2],
-			width: DEFAULT_LINE_WIDTH,
+			width: OVERHEAD_LINE_WIDTH,
 			sortKey: lineLayerSortKeyFromExpr(MAX_VOLTAGE_EXPR),
 			...(band.id === 'dist'
 				? { minzoom: 12 }
@@ -398,7 +387,7 @@ const OVERHEAD_LINE_LAYERS: LineLayerSpec[] = [
 					? ['all', IS_OVERHEAD_REGULAR, t.cond, band.filter(t.voltage)]
 					: ['all', IS_OVERHEAD_REGULAR, band.filter(t.voltage)],
 				voltageExpr: t.voltage,
-				width: t.width,
+				width: OVERHEAD_LINE_WIDTH,
 				offset: t.offset,
 				sortKey: lineLayerSortKeyFromExpr(t.voltage),
 				...(t.multiMinzoom
@@ -1420,11 +1409,8 @@ function buildPowerLayerEntries({
 					}))
 				] satisfies PowerLayerEntry[])
 			: []),
-		reg(
-			'line_overhead_casing',
-			'lines',
-			OVERHEAD_LINE_CASING_FILTER,
-			({ id: lid, filterProp, vis: lvis }) => ({
+		...OVERHEAD_TRACKS.map((t) =>
+			reg(t.casingId, 'lines', t.casingFilter, ({ id: lid, filterProp, vis: lvis }) => ({
 				id: lid,
 				type: 'line',
 				source,
@@ -1434,16 +1420,17 @@ function buildPowerLayerEntries({
 				layout: {
 					'line-join': 'round',
 					'line-cap': 'butt',
-					'line-sort-key': voltageSortKey('max_voltage'),
+					'line-sort-key': lineLayerSortKeyFromExpr(t.voltage),
 					visibility: lvis
 				},
 				paint: {
 					'line-color': theme.halo,
-					'line-width': OVERHEAD_CASING_WIDTH,
+					'line-width': t.casingWidth,
+					'line-offset': t.casingOffset,
 					'line-opacity': overheadCasingOpacityPaint(gridMatch),
 					...lineTranslate
 				}
-			})
+			}))
 		),
 		...OVERHEAD_LINE_LAYERS.map((l) => toLineEntry(l, true)),
 		reg(

@@ -12,6 +12,7 @@ import {
 	lineColorPaint,
 	lineOpacityPaint,
 	matchedOpacity,
+	OVERHEAD_CASING_IDS,
 	overheadCasingOpacityPaint,
 	PLANT_OUTLINE_BASE_OPACITY,
 	POWER_LAYER_META,
@@ -155,8 +156,11 @@ export function updatePowerGridHighlight(
 	if (map.getLayer('line_substation_casing')) {
 		map.setPaintProperty('line_substation_casing', 'line-opacity', lineOpacity);
 	}
-	if (map.getLayer('line_overhead_casing')) {
-		map.setPaintProperty('line_overhead_casing', 'line-opacity', overheadCasingOpacityPaint(match));
+	const overheadCasingOpacity = overheadCasingOpacityPaint(match);
+	for (const casingId of OVERHEAD_CASING_IDS) {
+		if (map.getLayer(casingId)) {
+			map.setPaintProperty(casingId, 'line-opacity', overheadCasingOpacity);
+		}
 	}
 	for (const layer of POWER_LINE_LAYERS) {
 		if (!map.getLayer(layer.id)) continue;
