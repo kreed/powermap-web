@@ -1,12 +1,11 @@
 <script lang="ts">
 import { ArrowRight } from '@lucide/svelte';
-import type { Snippet } from 'svelte';
 import {
+	boundaryBadgeInfo,
 	type CircuitEdge,
 	type CircuitSummary,
 	circuitDescription,
 	circuitSubtext,
-	formatCircuitKm,
 	groupSubstationPaths,
 	isInternalPath,
 	parseCircuitSummaries,
@@ -38,13 +37,13 @@ const isSubstation = $derived(props.kind === 'substation');
 const allSummaries = $derived(parseCircuitSummaries(props));
 const internalPaths = $derived(showConnectivity ? allSummaries.filter(isInternalPath) : []);
 const mappedLineCircuits = $derived(
-	sortLineCircuits(allSummaries.filter((c) => c.k === 'mapped_circuit'))
+	sortLineCircuits(allSummaries.filter((c) => c.k === 'mapped_circuit' && !c.ur))
 );
 const allLineCircuits = $derived(
 	sortLineCircuits(
 		(showConnectivity
 			? allSummaries
-			: allSummaries.filter((c) => c.k === 'mapped_circuit')
+			: allSummaries.filter((c) => c.k === 'mapped_circuit' && !c.ur)
 		).filter((c) => !isInternalPath(c))
 	)
 );
@@ -82,19 +81,42 @@ const hasInferredLine = $derived(allLineCircuits.some((c) => c.k !== 'mapped_cir
 		parentGridId?: string | null;
 		hoverLeaveId?: number | null;
 		junctionEdge?: CircuitEdge;
-		customMeta?: Snippet;
+		showConnectivityBadges?: boolean;
 	}
 )}
 	{const desc = $derived(circuitDescription(circuit, excludeSubstation))}
-	{const subtext = $derived(
-		opts?.customMeta ? undefined : circuitSubtext(circuit, showConnectivity, opts?.parentGridId)
-	)}
+	{const subtext = $derived(circuitSubtext(circuit, showConnectivity, opts?.parentGridId))}
 	{const edge = $derived(opts?.junctionEdge)}
+	{const boundaryBadge = $derived(
+		opts?.showConnectivityBadges && edge ? boundaryBadgeInfo(edge.lk, edge.it === true) : null
+	)}
+	{const unlistedInRel = $derived(
+		Boolean(opts?.showConnectivityBadges && (circuit.ur || edge?.ur))
+	)}
 	{const canLocate = $derived(
 		Boolean(interactive && edge && ((edge.pts && edge.pts.length > 0) || edge.bbox))
 	)}
-	{#snippet defaultMeta()}
+	{const hasMeta = $derived(Boolean(subtext || boundaryBadge || unlistedInRel))}
+	{#snippet rowMeta()}
 		{#if subtext}<span>{subtext}</span>{/if}
+		{#if boundaryBadge}
+			<span
+				title={boundaryBadge.title}
+				class="cursor-help rounded px-1 py-0 text-[10px] font-medium ring-1 {boundaryBadge.isIntertie
+					? 'bg-indigo-500/10 text-indigo-700 ring-indigo-500/30 dark:bg-indigo-400/15 dark:text-indigo-300 dark:ring-indigo-400/30'
+					: 'bg-neutral-100 text-neutral-600 ring-neutral-300/80 dark:bg-neutral-800 dark:text-neutral-300 dark:ring-neutral-700'}"
+			>
+				{boundaryBadge.label}
+			</span>
+		{/if}
+		{#if unlistedInRel}
+			<span
+				title="Physically enters this substation, but this substation isn't listed in the OSM circuit relation"
+				class="cursor-help rounded bg-amber-500/10 px-1 py-0 text-[10px] font-medium text-amber-700 ring-1 ring-amber-500/30 dark:bg-amber-400/15 dark:text-amber-300 dark:ring-amber-400/30"
+			>
+				Not in relation
+			</span>
+		{/if}
 	{/snippet}
 	<GraphRow
 		label={desc}
@@ -108,7 +130,7 @@ const hasInferredLine = $derived(allLineCircuits.some((c) => c.k !== 'mapped_cir
 					if (!on) inspector.hoverJunction(null);
 				}
 			: undefined}
-		meta={opts?.customMeta ?? (subtext ? defaultMeta : undefined)}
+		meta={hasMeta ? rowMeta : undefined}
 	/>
 {/snippet}
 
@@ -153,7 +175,7 @@ const hasInferredLine = $derived(allLineCircuits.some((c) => c.k !== 'mapped_cir
 			{/if}
 		{:else if connectivityGroups}
 			<ul class="space-y-2.5">
-				{#each connectivityGroups.groups as grp, idx (grp.internalPath.id)}
+				{#each connectivityGroups as grp, idx (grp.internalPath.id)}
 					{const grpGrid = $derived(grp.internalPath.g ?? null)}
 					{const strategy = $derived(substationStrategyInfo(grp.internalPath.k, subSolverInfo))}
 					{const grpTitle = $derived(
@@ -223,7 +245,8 @@ const hasInferredLine = $derived(allLineCircuits.some((c) => c.k !== 'mapped_cir
 									{@render pathRow(conn.circuit, {
 										parentGridId: grpGrid,
 										hoverLeaveId: grp.internalPath.id,
-										junctionEdge: conn.edge
+										junctionEdge: conn.edge,
+										showConnectivityBadges: true
 									})}
 								{/each}
 							</ul>
@@ -235,29 +258,6 @@ const hasInferredLine = $derived(allLineCircuits.some((c) => c.k !== 'mapped_cir
 					</li>
 				{/each}
 			</ul>
-			{#if connectivityGroups.excluded.length > 0 && interactive}
-				<div class="mt-2.5 border-t border-neutral-200/70 pt-2 dark:border-neutral-800/70">
-					<div
-						class="mb-1 text-[10px] font-medium uppercase tracking-wider text-neutral-500 dark:text-neutral-400"
-					>
-						Not connected ({connectivityGroups.excluded.length})
-					</div>
-					<ul class="divide-y divide-neutral-200/70 dark:divide-neutral-800/70">
-						{#each connectivityGroups.excluded as item (item.circuit.id)}
-							{#snippet excludedMeta()}
-								{#if item.circuit.v}<span>{item.circuit.v}</span><span aria-hidden="true">·</span>{/if}
-								{#if item.circuit.km !== undefined}<span>{formatCircuitKm(item.circuit.km)}</span><span aria-hidden="true">·</span>{/if}
-								{#if item.isIntertie}<span class="font-medium text-indigo-600 dark:text-indigo-400">Intertie</span><span aria-hidden="true">·</span>{/if}
-								<span>{item.reason}</span>
-							{/snippet}
-							{@render pathRow(item.circuit, {
-								junctionEdge: item.edge,
-								customMeta: excludedMeta
-							})}
-						{/each}
-					</ul>
-				</div>
-			{/if}
 		{:else}
 			<div>
 				{#if noPathReason}
@@ -268,7 +268,7 @@ const hasInferredLine = $derived(allLineCircuits.some((c) => c.k !== 'mapped_cir
 						class="mt-2 divide-y divide-neutral-200/70 border-t border-neutral-200/80 pt-2 dark:divide-neutral-800/70 dark:border-neutral-800/80"
 					>
 						{#each allLineCircuits as circuit (circuit.id)}
-							{@render pathRow(circuit)}
+							{@render pathRow(circuit, { showConnectivityBadges: true })}
 						{/each}
 					</ul>
 				{/if}

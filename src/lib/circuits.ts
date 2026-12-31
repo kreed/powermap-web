@@ -77,6 +77,8 @@ export interface CircuitEdge {
 	lk: CircuitLinkKind;
 	n?: number;
 	it?: boolean;
+	/** True when this junction attaches a mapped OSM circuit to a substation omitted from the relation. */
+	ur?: boolean;
 	vid?: number;
 	pts?: [number, number][];
 	bbox?: Bbox;
@@ -109,6 +111,8 @@ export interface CircuitSummary {
 	const?: boolean;
 	disused?: boolean;
 	km?: number;
+	/** True on substation summaries when the solver attached a mapped OSM circuit whose relation omits this substation. */
+	ur?: boolean;
 	subs?: string[];
 	wd?: string;
 	wp?: string;
@@ -229,6 +233,7 @@ export function parseCircuitEdges(raw: unknown): CircuitEdge[] {
 			sid: posNum(rec.sid),
 			n: posNum(rec.n, 1),
 			it: rec.it === true ? true : undefined,
+			ur: rec.ur === true ? true : undefined,
 			vid: Number.isFinite(vid) && vid > 0 ? vid : undefined,
 			pts: pts.length > 0 ? pts : undefined,
 			bbox: parseBbox(rec.bbox) ?? undefined
@@ -288,6 +293,7 @@ export function parseCircuitSummariesRaw(raw: unknown): CircuitSummary[] {
 			const: rec.const === true ? true : undefined,
 			disused: rec.disused === true ? true : undefined,
 			km: posNum(rec.km),
+			ur: rec.ur === true ? true : undefined,
 			subs: subs.length > 0 ? subs : undefined,
 			wd: trimStr(rec.wd),
 			wp: trimStr(rec.wp),
@@ -334,17 +340,66 @@ export function edgeLinkKindLabel(lk: CircuitLinkKind, isIntertie = false): stri
 		case 'substation_endpoint':
 			return 'Substation';
 		case 'dc_converter':
-			return isIntertie ? 'Intertie · Converter' : 'Converter';
+			return isIntertie ? 'DC intertie' : 'DC converter';
 		case 'async_tie':
-			return isIntertie ? 'Intertie · Async' : 'Async tie';
+			return isIntertie ? 'Async intertie' : 'Async tie';
 		case 'open_tie':
-			return isIntertie ? 'Intertie · Open' : 'Open tie';
+			return isIntertie ? 'Open intertie' : 'Open tie';
 		case 'frequency_barrier':
-			return isIntertie ? 'Intertie · 50/60 Hz' : '50/60 Hz barrier';
+			return isIntertie ? '50/60 Hz intertie' : '50/60 Hz';
 		case 'tie':
 			return isIntertie ? 'Intertie' : 'Tie';
 		default:
 			return 'Shared node';
+	}
+}
+
+export interface BoundaryBadgeInfo {
+	label: string;
+	title: string;
+	isIntertie: boolean;
+}
+
+/** Inline badge metadata for non-bridging junction types (DC converter, async tie, open tie, 50/60 Hz). */
+export function boundaryBadgeInfo(
+	lk: CircuitLinkKind,
+	isIntertie = false
+): BoundaryBadgeInfo | null {
+	if (!isBoundaryEdge(lk)) return null;
+	const label = edgeLinkKindLabel(lk, isIntertie);
+	switch (lk) {
+		case 'dc_converter':
+			return {
+				label,
+				title: 'DC converter — not bridged synchronously by grid solver',
+				isIntertie
+			};
+		case 'async_tie':
+			return {
+				label,
+				title: 'Asynchronous tie — not bridged synchronously by grid solver',
+				isIntertie
+			};
+		case 'open_tie':
+			return {
+				label,
+				title: 'Normally open or non-bridging — not bridged synchronously by grid solver',
+				isIntertie
+			};
+		case 'frequency_barrier':
+			return {
+				label,
+				title: '50/60 Hz frequency boundary — not bridged synchronously by grid solver',
+				isIntertie
+			};
+		case 'tie':
+			return {
+				label,
+				title: 'Tie — not bridged synchronously by grid solver',
+				isIntertie
+			};
+		default:
+			return null;
 	}
 }
 
@@ -544,33 +599,16 @@ export interface ConnectedSubstationPath {
 	edge?: CircuitEdge;
 }
 
-export interface ExcludedSubstationPath {
-	circuit: CircuitSummary;
-	reason: string;
-	isIntertie: boolean;
-	edge?: CircuitEdge;
-}
-
-function pathExclusionReason(c: CircuitSummary, internalPaths: readonly CircuitSummary[]): string {
-	if (c.nb) return nonBridgingReasonLabel(c.nbr);
-	if (c.dc) return c.g ? `DC path (${c.g})` : 'DC path';
-	return internalPaths.some((p) => p.k === 'synthetic_bus_fine')
-		? 'No shared node with internal wiring'
-		: 'Not connected to internal path';
-}
-
 function findConnectingEdge(
 	internalPath: CircuitSummary,
-	circuit: CircuitSummary,
-	allowBoundary = false
+	circuit: CircuitSummary
 ): CircuitEdge | undefined {
-	const ok = (e: CircuitEdge) => allowBoundary || !isBoundaryEdge(e.lk);
-	const pathMatches = (internalPath.edges ?? []).filter((e) => e.id === circuit.id && ok(e));
+	const pathMatches = (internalPath.edges ?? []).filter((e) => e.id === circuit.id);
 	const pathWithPts = pathMatches.find((e) => e.pts && e.pts.length > 0);
 	if (pathWithPts) return pathWithPts;
 
 	const circWithPts = (circuit.edges ?? []).find(
-		(e) => e.id === internalPath.id && ok(e) && e.pts && e.pts.length > 0
+		(e) => e.id === internalPath.id && e.pts && e.pts.length > 0
 	);
 	if (circWithPts) {
 		return {
@@ -585,96 +623,46 @@ function findConnectingEdge(
 			bbox: circuit.bbox ?? circWithPts.bbox
 		};
 	}
-	return pathMatches[0];
+	return pathMatches[0] ?? (circuit.edges ?? []).find((e) => e.id === internalPath.id);
 }
 
 export function groupSubstationPaths(
 	internalPaths: readonly CircuitSummary[],
 	circuits: readonly CircuitSummary[]
-): {
-	groups: Array<{ internalPath: CircuitSummary; circuits: ConnectedSubstationPath[] }>;
-	excluded: ExcludedSubstationPath[];
-} {
+): Array<{ internalPath: CircuitSummary; circuits: ConnectedSubstationPath[] }> {
 	const hasAnyEdges =
 		internalPaths.some((p) => (p.edges?.length ?? 0) > 0) ||
 		circuits.some((c) => (c.edges?.length ?? 0) > 0);
 	const circuitById = new Map(circuits.map((c) => [c.id, c]));
-	const assignedIds = new Set<number>();
-	const intertieCircuitIds = new Set<number>();
-
-	for (const p of internalPaths) {
-		for (const e of p.edges ?? []) {
-			if (e.it && circuitById.has(e.id)) intertieCircuitIds.add(e.id);
-		}
-	}
-	for (const c of circuits) {
-		if (c.edges?.some((e) => e.it)) intertieCircuitIds.add(c.id);
-	}
 
 	if (!hasAnyEdges && internalPaths.length === 1) {
-		const connected = circuits.filter((c) => !c.nb && !c.dc);
-		const excluded = circuits
-			.filter((c) => c.nb || c.dc)
-			.map((circuit) => ({
-				circuit,
-				reason: pathExclusionReason(circuit, internalPaths),
-				isIntertie: intertieCircuitIds.has(circuit.id)
-			}));
-		return {
-			groups: [
-				{
-					internalPath: internalPaths[0],
-					circuits: sortLineCircuits(connected).map((circuit) => ({ circuit }))
-				}
-			],
-			excluded
-		};
+		return [
+			{
+				internalPath: internalPaths[0],
+				circuits: sortLineCircuits(circuits).map((circuit) => ({ circuit }))
+			}
+		];
 	}
 
-	const groups = internalPaths.map((internalPath) => {
+	return internalPaths.map((internalPath) => {
 		const matchedIds = new Set<number>();
 		for (const e of internalPath.edges ?? []) {
-			if (!isBoundaryEdge(e.lk) && circuitById.has(e.id)) matchedIds.add(e.id);
+			if (circuitById.has(e.id)) matchedIds.add(e.id);
 		}
 		for (const c of circuits) {
-			if (c.edges?.some((e) => e.id === internalPath.id && !isBoundaryEdge(e.lk))) {
+			if (c.edges?.some((e) => e.id === internalPath.id)) {
 				matchedIds.add(c.id);
 			}
 		}
-		const matched = circuits.filter((c) => {
-			if (!matchedIds.has(c.id)) return false;
-			assignedIds.add(c.id);
-			return true;
-		});
+		const matched = circuits.filter((c) => matchedIds.has(c.id));
 		return {
 			internalPath,
 			circuits: sortLineCircuits(matched).map((circuit) => ({
 				circuit,
-				edge: findConnectingEdge(internalPath, circuit, false)
+				edge: findConnectingEdge(internalPath, circuit)
 			}))
 		};
 	});
-
-	const excluded: ExcludedSubstationPath[] = sortLineCircuits(
-		circuits.filter((c) => !assignedIds.has(c.id))
-	).map((c) => {
-		let edge: CircuitEdge | undefined;
-		for (const internalPath of internalPaths) {
-			const hit = findConnectingEdge(internalPath, c, true);
-			if (hit?.pts && hit.pts.length > 0) {
-				edge = hit;
-				break;
-			}
-			if (!edge && hit) edge = hit;
-		}
-		return {
-			circuit: c,
-			reason: pathExclusionReason(c, internalPaths),
-			isIntertie: intertieCircuitIds.has(c.id),
-			edge
-		};
-	});
-	return { groups, excluded };
 }
 
 function bboxSpanKm(bbox: Bbox | undefined): number {
