@@ -6,6 +6,7 @@ import {
 	type CircuitSummary,
 	circuitDescription,
 	circuitSubtext,
+	circuitVoltages,
 	groupSubstationPaths,
 	isInternalPath,
 	parseCircuitSummaries,
@@ -17,7 +18,7 @@ import {
 import type { InspectorController } from '#lib/controllers/inspector.svelte.js';
 import { substationExcludeCandidates } from '#lib/feature-format.js';
 import type { SubstationTab } from '#lib/location.js';
-import { parseVoltageTextTokens, voltageTextColor } from '#lib/style/palette.js';
+import { coloredVoltageTokens, voltageTextColor } from '#lib/style/palette.js';
 import GraphRow from './GraphRow.svelte';
 
 interface Props {
@@ -183,6 +184,7 @@ const hasInferredLine = $derived(allLineCircuits.some((c) => c.k !== 'mapped_cir
 							? 'Internal path'
 							: `Internal path ${idx + 1} of ${internalPaths.length}`
 					)}
+					{const pathVoltages = $derived(circuitVoltages(grp.internalPath))}
 					<li
 						onmouseenter={() => interactive && inspector.hoverCircuit(grp.internalPath.id)}
 						onmouseleave={() => {
@@ -213,9 +215,9 @@ const hasInferredLine = $derived(allLineCircuits.some((c) => c.k !== 'mapped_cir
 										</span>
 									</div>
 									<div class="mt-0.5 flex flex-wrap items-center gap-x-1.5 text-[11px]">
-										{#if grp.internalPath.v}
+										{#if pathVoltages.length > 0}
 											<span class="font-medium">
-												{#each parseVoltageTextTokens(grp.internalPath.v, grp.internalPath.dc === true, isDarkUi) as tok, tidx}
+												{#each coloredVoltageTokens(pathVoltages, isDarkUi, grp.internalPath.dc === true) as tok, tidx}
 													{#if tidx > 0}<span class="text-neutral-400 dark:text-neutral-500">; </span>{/if}<span
 														style:color={tok.color}>{tok.text}</span
 													>

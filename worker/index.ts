@@ -13,6 +13,8 @@ export interface Env {
 const VECTOR_TILE_PATH_RE = /^\/tiles\/(power|history)\/(\d+)\/(\d+)\/(\d+)(?:\.pbf)?$/;
 const RASTER_TILE_PATH_RE = /^\/tiles\/raster\/(\d+)\/(\d+)\/(\d+)(@2x)?\.png$/;
 const STALE_CACHE_SECONDS = 604800; // Keep tiles in edge cache for 7d for SWR / stale-if-error
+// Bump on MVT wire-schema changes so 7-day stale-while-revalidate entries roll over immediately.
+const TILE_CACHE_VERSION = 'v2';
 
 function corsHeaders(extra: Record<string, string> = {}): Headers {
 	const headers = new Headers(extra);
@@ -136,7 +138,9 @@ async function handleTileRequest(
 
 	const isHead = request.method === 'HEAD';
 	const cache = caches.default;
-	const cacheKey = new Request(`${url.origin}/tiles${upstreamPath}`, { method: 'GET' });
+	const cacheKey = new Request(`${url.origin}/tiles/${TILE_CACHE_VERSION}${upstreamPath}`, {
+		method: 'GET'
+	});
 	const refresh = allowRefresh && isRefreshRequested(request, url);
 
 	if (!refresh) {

@@ -6,7 +6,7 @@ import {
 	parseDataViewerFeature
 } from '#lib/data-viewer.js';
 import { GRAPH_OVERLAY_INTERACTIVE_LAYERS } from '#lib/graph-overlay.js';
-import { extractFeatureAnchor } from '#lib/mvt-hydrate.js';
+import { extractFeatureAnchors, findLoadedPointAnchor } from '#lib/mvt-hydrate.js';
 
 export interface GridContextMeta {
 	gridName?: string;
@@ -25,6 +25,7 @@ export type InspectedFeature =
 			props: Record<string, unknown>;
 			lngLat: [number, number];
 			anchorLngLat?: [number, number];
+			vertexAnchorLngLat?: [number, number];
 	  }
 	| {
 			kind: 'circuit';
@@ -183,12 +184,18 @@ export function attachFeatureInspector(
 			} else {
 				key = raw.osm_id
 					? `${raw.osm_type ?? 'W'}:${raw.osm_id}`
-					: `${f.layer.id}:${raw.kind ?? ''}:${raw.name ?? ''}`;
+					: `${f.layer.id}:${raw.kind ?? ''}:${raw.name ?? ''}:${raw.circuit_ids ?? ''}`;
+				const anchors = extractFeatureAnchors(f.geometry, clickLngLat);
+				const pointAnchor =
+					raw.kind === 'substation' && raw.osm_id
+						? findLoadedPointAnchor(map, String(raw.osm_type ?? 'W'), Number(raw.osm_id))
+						: null;
 				inspected = {
 					kind: 'osm',
 					props: raw,
 					lngLat: clickLngLat,
-					anchorLngLat: extractFeatureAnchor(f.geometry, clickLngLat)
+					anchorLngLat: pointAnchor ?? anchors.segmentAnchor,
+					vertexAnchorLngLat: anchors.vertexAnchor
 				};
 			}
 

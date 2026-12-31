@@ -200,70 +200,55 @@ export function writeMapHash(view: MapView, basemap: ImageryMode): void {
 	window.history.replaceState(window.history.state, '', nextUrl);
 }
 
-/** Load the last persisted basemap mode from localStorage. */
-export function loadPersistedBasemap(): ImageryMode | null {
+function readStorage(key: string): string | null {
 	if (typeof window === 'undefined') return null;
 	try {
-		const raw = window.localStorage.getItem(BASEMAP_STORAGE_KEY)?.trim().toLowerCase();
-		if (raw && VALID_BASEMAPS.has(raw)) {
-			return raw as ImageryMode;
-		}
-		return null;
+		return window.localStorage.getItem(key);
 	} catch {
 		return null;
 	}
+}
+
+function writeStorage(key: string, value: string): void {
+	if (typeof window === 'undefined') return;
+	try {
+		window.localStorage.setItem(key, value);
+	} catch {
+		// Ignore storage quota or private-mode errors
+	}
+}
+
+/** Load the last persisted basemap mode from localStorage. */
+export function loadPersistedBasemap(): ImageryMode | null {
+	const raw = readStorage(BASEMAP_STORAGE_KEY)?.trim().toLowerCase();
+	return raw && VALID_BASEMAPS.has(raw) ? (raw as ImageryMode) : null;
 }
 
 /** Persist the selected basemap mode to localStorage. */
 export function savePersistedBasemap(mode: ImageryMode): void {
-	if (typeof window === 'undefined') return;
-	try {
-		window.localStorage.setItem(BASEMAP_STORAGE_KEY, mode);
-	} catch {
-		// Ignore storage quota or private-mode errors
-	}
+	writeStorage(BASEMAP_STORAGE_KEY, mode);
 }
 
 /** Load the persisted "Grid connectivity" toggle state from localStorage (defaults to off). */
 export function loadPersistedShowConnectivity(): boolean {
-	if (typeof window === 'undefined') return false;
-	try {
-		const raw = window.localStorage.getItem(CONNECTIVITY_STORAGE_KEY)?.trim().toLowerCase();
-		return raw === '1' || raw === 'true';
-	} catch {
-		return false;
-	}
+	const raw = readStorage(CONNECTIVITY_STORAGE_KEY)?.trim().toLowerCase();
+	return raw === '1' || raw === 'true';
 }
 
 /** Persist the "Grid connectivity" toggle state to localStorage. */
 export function savePersistedShowConnectivity(enabled: boolean): void {
-	if (typeof window === 'undefined') return;
-	try {
-		window.localStorage.setItem(CONNECTIVITY_STORAGE_KEY, enabled ? '1' : '0');
-	} catch {
-		// Ignore storage quota or private-mode errors
-	}
+	writeStorage(CONNECTIVITY_STORAGE_KEY, enabled ? '1' : '0');
 }
 
 /** Load the persisted substation popup tab ('circuits' | 'connectivity') from localStorage. */
 export function loadPersistedSubstationTab(): SubstationTab {
-	if (typeof window === 'undefined') return 'circuits';
-	try {
-		const raw = window.localStorage.getItem(SUBSTATION_TAB_STORAGE_KEY)?.trim().toLowerCase();
-		return raw === 'connectivity' ? 'connectivity' : 'circuits';
-	} catch {
-		return 'circuits';
-	}
+	const raw = readStorage(SUBSTATION_TAB_STORAGE_KEY)?.trim().toLowerCase();
+	return raw === 'connectivity' ? 'connectivity' : 'circuits';
 }
 
 /** Persist the selected substation popup tab to localStorage. */
 export function savePersistedSubstationTab(tab: SubstationTab): void {
-	if (typeof window === 'undefined') return;
-	try {
-		window.localStorage.setItem(SUBSTATION_TAB_STORAGE_KEY, tab);
-	} catch {
-		// Ignore storage quota or private-mode errors
-	}
+	writeStorage(SUBSTATION_TAB_STORAGE_KEY, tab);
 }
 
 /**
@@ -279,10 +264,9 @@ export function resolveInitialBasemap(): ImageryMode {
 
 /** Load the last persisted map viewport from localStorage. */
 export function loadPersistedView(): MapView | null {
-	if (typeof window === 'undefined') return null;
+	const raw = readStorage(STORAGE_KEY);
+	if (!raw) return null;
 	try {
-		const raw = window.localStorage.getItem(STORAGE_KEY);
-		if (!raw) return null;
 		const parsed = JSON.parse(raw) as { lng?: unknown; lat?: unknown; zoom?: unknown };
 		const lng = Number(parsed.lng);
 		const lat = Number(parsed.lat);
@@ -308,19 +292,14 @@ export function loadPersistedView(): MapView | null {
 
 /** Persist the current map viewport to localStorage. */
 export function savePersistedView(view: MapView): void {
-	if (typeof window === 'undefined') return;
-	try {
-		window.localStorage.setItem(
-			STORAGE_KEY,
-			JSON.stringify({
-				lng: Math.round(view.center[0] * 1e4) / 1e4,
-				lat: Math.round(view.center[1] * 1e4) / 1e4,
-				zoom: Math.round(view.zoom * 100) / 100
-			})
-		);
-	} catch {
-		// Ignore storage quota or private-mode errors
-	}
+	writeStorage(
+		STORAGE_KEY,
+		JSON.stringify({
+			lng: Math.round(view.center[0] * 1e4) / 1e4,
+			lat: Math.round(view.center[1] * 1e4) / 1e4,
+			zoom: Math.round(view.zoom * 100) / 100
+		})
+	);
 }
 
 /**

@@ -224,7 +224,8 @@ export class InspectorController {
 						feat.props,
 						feat.anchorLngLat ?? feat.lngLat,
 						tilesUrl,
-						controller.signal
+						controller.signal,
+						feat.vertexAnchorLngLat
 					)
 				};
 			})
@@ -297,7 +298,7 @@ export class InspectorController {
 		let best: Record<string, unknown> | null = null;
 		queryPaneFeatures(
 			pane,
-			['substation_point', 'substation_fill', 'substation_outline'],
+			['substation_point', 'substation_fill'],
 			['power-point', 'power-polygon'],
 			(features) => {
 				for (const feat of features) {
