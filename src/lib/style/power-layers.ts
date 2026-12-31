@@ -65,25 +65,60 @@ const PARALLEL_OFFSET_STOPS: ReadonlyArray<readonly [number, number]> = [
 	[16, 2.8]
 ];
 
+function trackVoltageExpr(voltageProperty: string | string[]): ExpressionSpecification {
+	const props = Array.isArray(voltageProperty) ? voltageProperty : [voltageProperty];
+	return ['coalesce', ...props.map((p): ExpressionSpecification => ['get', p]), 0];
+}
+
 const CIRCUIT_COUNT: ExpressionSpecification = ['to-number', ['get', 'circuits'], 1];
 const VOLTAGE_COUNT: ExpressionSpecification = ['coalesce', ['get', 'voltage_count'], 0];
+const MAX_VOLTAGE_EXPR = trackVoltageExpr('max_voltage');
 const IS_DC: ExpressionSpecification = ['==', ['get', 'is_dc'], true];
 const IS_BUSBAR: ExpressionSpecification = ['==', ['get', 'line_subtype'], 'busbar'];
 const IS_BAY: ExpressionSpecification = ['==', ['get', 'line_subtype'], 'bay'];
 const IS_UNDERGROUND_TIER: ExpressionSpecification = ['==', ['coalesce', ['get', 'z_tier'], 1], -1];
+const OVERHEAD_KIND_FILTER: ExpressionSpecification = [
+	'in',
+	['get', 'kind'],
+	['literal', ['line', 'minor_line']]
+];
+const CABLE_KIND_FILTER: ExpressionSpecification = [
+	'in',
+	['get', 'kind'],
+	['literal', ['cable', 'minor_cable']]
+];
+// Computed minor/distribution classification independent of raw OSM line/minor_line tagging:
+// excludes substation busbars/bays, uses <40 kV when voltage is known, and falls back to raw
+// minor_line/minor_cable (for non-DC ways) when voltage is untagged.
+const IS_MINOR_LINE: ExpressionSpecification = [
+	'all',
+	['!', IS_BUSBAR],
+	['!', IS_BAY],
+	[
+		'case',
+		['>', MAX_VOLTAGE_EXPR, 0],
+		['<', MAX_VOLTAGE_EXPR, HVDC_MIN_VOLTS],
+		['all', ['!', IS_DC], ['in', ['get', 'kind'], ['literal', ['minor_line', 'minor_cable']]]]
+	]
+];
 const IS_OVERHEAD_REGULAR: ExpressionSpecification = [
 	'all',
-	['==', ['get', 'kind'], 'line'],
+	OVERHEAD_KIND_FILTER,
+	['!', IS_MINOR_LINE],
 	['!', IS_BUSBAR],
 	['!', IS_BAY],
 	['!', IS_UNDERGROUND_TIER]
 ];
 const IS_MINOR_OVERHEAD: ExpressionSpecification = [
 	'all',
-	['==', ['get', 'kind'], 'minor_line'],
-	['!', IS_BUSBAR],
-	['!', IS_BAY],
+	OVERHEAD_KIND_FILTER,
+	IS_MINOR_LINE,
 	['!', IS_UNDERGROUND_TIER]
+];
+const IS_CABLE_OR_UG_LINE: ExpressionSpecification = [
+	'any',
+	CABLE_KIND_FILTER,
+	['all', OVERHEAD_KIND_FILTER, IS_UNDERGROUND_TIER]
 ];
 
 const BUSBAR_LINE_WIDTH = zoomLinear(8, 1.5, 12, 2.6, 14, 5.0, 16, 6.8, 18, 8.2, 19, 9.0);
@@ -106,11 +141,11 @@ const SUBSTATION_CASING_WIDTH = zoomLinear(
 );
 const OVERHEAD_CASING_WIDTH = zoomLinear(
 	15.5,
-	['case', ['==', ['get', 'kind'], 'minor_line'], 3.1, 4.8],
+	['case', IS_MINOR_LINE, 3.1, 4.8],
 	17,
-	['case', ['==', ['get', 'kind'], 'minor_line'], 3.3, 4.6],
+	['case', IS_MINOR_LINE, 3.3, 4.6],
 	18,
-	['case', ['==', ['get', 'kind'], 'minor_line'], 3.3, 4.4]
+	['case', IS_MINOR_LINE, 3.3, 4.4]
 );
 
 const TRACK_COUNT: ExpressionSpecification = ['min', 4, ['max', 1, VOLTAGE_COUNT, CIRCUIT_COUNT]];
@@ -165,11 +200,6 @@ const TRACK_1_WIDTH = zoomLinear(
 	18,
 	['case', IS_MULTI_TRACK, 2.6, 2.6]
 );
-
-function trackVoltageExpr(voltageProperty: string | string[]): ExpressionSpecification {
-	const props = Array.isArray(voltageProperty) ? voltageProperty : [voltageProperty];
-	return ['coalesce', ...props.map((p): ExpressionSpecification => ['get', p]), 0];
-}
 
 function voltageSortKeyFromExpr(v: ExpressionSpecification): ExpressionSpecification {
 	// Boost HVDC (>= 40 kV) so HVDC links stay above lower-voltage AC lines.
@@ -264,12 +294,6 @@ const OVERHEAD_TRACKS: ReadonlyArray<{
 	}
 ];
 
-const OVERHEAD_KIND_FILTER: ExpressionSpecification = [
-	'in',
-	['get', 'kind'],
-	['literal', ['line', 'minor_line']]
-];
-
 const SUBSTATION_LINE_CASING_FILTER: FilterSpecification = [
 	'all',
 	OVERHEAD_KIND_FILTER,
@@ -282,16 +306,10 @@ const OVERHEAD_LINE_CASING_FILTER: FilterSpecification = [
 	IS_MINOR_OVERHEAD
 ];
 
-const MAX_VOLTAGE_EXPR = trackVoltageExpr('max_voltage');
-
 const CABLE_LINE_LAYERS: LineLayerSpec[] = [
 	{
 		id: 'line_minor_cable',
-		filter: [
-			'any',
-			['==', ['get', 'kind'], 'minor_cable'],
-			['all', ['==', ['get', 'kind'], 'minor_line'], IS_UNDERGROUND_TIER]
-		],
+		filter: ['all', IS_CABLE_OR_UG_LINE, IS_MINOR_LINE],
 		voltageProperty: 'max_voltage',
 		dasharray: [2, 2],
 		width: 1.5,
@@ -301,15 +319,7 @@ const CABLE_LINE_LAYERS: LineLayerSpec[] = [
 	...VOLTAGE_BANDS.map(
 		(band): LineLayerSpec => ({
 			id: `line_cable_${band.id}`,
-			filter: [
-				'all',
-				[
-					'any',
-					['==', ['get', 'kind'], 'cable'],
-					['all', ['==', ['get', 'kind'], 'line'], IS_UNDERGROUND_TIER]
-				],
-				band.filter(MAX_VOLTAGE_EXPR)
-			],
+			filter: ['all', IS_CABLE_OR_UG_LINE, ['!', IS_MINOR_LINE], band.filter(MAX_VOLTAGE_EXPR)],
 			voltageProperty: 'max_voltage',
 			dasharray: [2, 2],
 			width: DEFAULT_LINE_WIDTH,
