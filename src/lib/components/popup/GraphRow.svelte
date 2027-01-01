@@ -1,28 +1,32 @@
 <script lang="ts">
 import ArrowRight from '@lucide/svelte/icons/arrow-right';
-import GitCommitHorizontal from '@lucide/svelte/icons/git-commit-horizontal';
+import Minimize2 from '@lucide/svelte/icons/minimize-2';
 import type { Snippet } from 'svelte';
 
 interface Props {
 	label: string;
-	color?: string;
 	onOpen?: () => void;
 	onLocate?: () => void;
+	locateTitle?: string;
 	onHover?: (active: boolean) => void;
 	onLocateHover?: (active: boolean) => void;
 	meta?: Snippet;
 }
 
-let { label, color, onOpen, onLocate, onHover, onLocateHover, meta }: Props = $props();
+let {
+	label,
+	onOpen,
+	onLocate,
+	locateTitle = 'Zoom to junction',
+	onHover,
+	onLocateHover,
+	meta
+}: Props = $props();
 </script>
 
 {#snippet labelBlock()}
 	<div class="min-w-0">
-		<div
-			class="truncate font-medium text-neutral-900 dark:text-neutral-100"
-			style:color={color}
-			title={label}
-		>
+		<div class="truncate font-medium text-neutral-900 dark:text-neutral-100" title={label}>
 			{label}
 		</div>
 		{#if meta}
@@ -70,11 +74,11 @@ let { label, color, onOpen, onLocate, onHover, onLocateHover, meta }: Props = $p
 			onclick={onLocate}
 			onmouseenter={() => onLocateHover?.(true)}
 			onmouseleave={() => onLocateHover?.(false)}
-			title="Zoom to junction"
-			aria-label={`Zoom to junction with ${label}`}
+			title={locateTitle}
+			aria-label={`${locateTitle} (${label})`}
 			class="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-neutral-400 transition-colors hover:bg-neutral-100 hover:text-amber-600 dark:text-neutral-500 dark:hover:bg-neutral-800 dark:hover:text-amber-400"
 		>
-			<GitCommitHorizontal class="h-3.5 w-3.5" />
+			<Minimize2 class="h-3.5 w-3.5" />
 		</button>
 	{/if}
 </li>

@@ -314,6 +314,38 @@ export class InspectorController {
 		return best;
 	}
 
+	/**
+	 * Inspect loaded equipment features on the active pane for a specific barrier `vid`
+	 * so e.g. `transformer=variable_frequency` on an `async_tie` surfaces as `VFT`.
+	 */
+	resolveBarrierMechanism(
+		edge: Pick<CircuitEdge, 'lk' | 'vid'>
+	): { badge: string; title: string } | null {
+		if (!edge.vid) return null;
+		if (edge.lk === 'async_tie') {
+			const hit = queryPaneFeatures(
+				this.activePane(),
+				[],
+				['power-point', 'power-polygon'],
+				(features) => {
+					for (const feat of features) {
+						const p = feat.properties;
+						if (!p || Number(p.osm_id) !== edge.vid) continue;
+						if (String(p.transformer ?? '').toLowerCase() === 'variable_frequency') {
+							return { badge: 'VFT', title: 'Variable-frequency transformer' };
+						}
+						if (p.kind === 'converter' || String(p.substation ?? '').includes('converter')) {
+							return { badge: 'AC-AC converter', title: 'Asynchronous AC-AC converter' };
+						}
+					}
+					return null;
+				}
+			);
+			return hit;
+		}
+		return null;
+	}
+
 	selectFromMap(paneSide: 'left' | 'right', features: InspectedFeature[]): void {
 		this.selectedPane = paneSide;
 		this.setSelection(features, { clearHistory: true, hydrate: true });
