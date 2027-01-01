@@ -1,5 +1,10 @@
 <script lang="ts">
-import { Eye, EyeOff, Maximize2, Plus, Tag, X } from '@lucide/svelte';
+import Eye from '@lucide/svelte/icons/eye';
+import EyeOff from '@lucide/svelte/icons/eye-off';
+import Maximize2 from '@lucide/svelte/icons/maximize-2';
+import Plus from '@lucide/svelte/icons/plus';
+import Tag from '@lucide/svelte/icons/tag';
+import X from '@lucide/svelte/icons/x';
 import type { DataViewerController } from '#lib/controllers/data-viewer.svelte.js';
 import type { SwatchShape } from '#lib/data-viewer.js';
 

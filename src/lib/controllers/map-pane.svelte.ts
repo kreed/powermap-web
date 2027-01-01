@@ -15,13 +15,15 @@ import {
 	syncDataViewerOverlay
 } from '#lib/style/data-viewer-layers.js';
 import {
+	setPowerCircuitHoverHighlight,
+	updatePowerGridHighlight
+} from '#lib/style/power-layer-state.js';
+import {
 	HISTORY_LAYER_PREFIX,
 	HISTORY_SOURCE_ID,
-	type LayerVisibility,
-	setPowerCircuitHoverHighlight,
-	updatePowerGridHighlight,
-	updatePowerParallax
+	type LayerVisibility
 } from '#lib/style/power-layers.js';
+import { updatePowerParallax } from '#lib/style/power-parallax.js';
 
 export interface MountPaneOptions {
 	container: HTMLDivElement;

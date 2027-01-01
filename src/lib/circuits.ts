@@ -1,5 +1,6 @@
 import { type Bbox, parseBbox } from '#lib/geo.js';
 import { formatNameWithRef } from '#lib/osm.js';
+import { formatVoltages } from '#lib/style/palette.js';
 
 const SOLVED_CIRCUIT_KINDS = new Set([
 	'mapped_circuit',
@@ -47,8 +48,7 @@ const CIRCUIT_LINK_KINDS = new Set([
 	'dc_converter',
 	'async_tie',
 	'open_tie',
-	'frequency_barrier',
-	'tie'
+	'frequency_barrier'
 ] as const);
 export type CircuitLinkKind = typeof CIRCUIT_LINK_KINDS extends Set<infer T> ? T : never;
 
@@ -66,8 +66,8 @@ export interface CircuitEdge {
 	id: number;
 	k: SolvedCircuitKind;
 	l?: string;
-	v?: string;
 	mv?: number;
+	dc?: boolean;
 	km?: number;
 	g?: string;
 	bi?: number;
@@ -87,7 +87,6 @@ export interface CircuitEdge {
 export interface CircuitSummary {
 	id: number;
 	k: SolvedCircuitKind;
-	syn?: boolean;
 	g?: string;
 	bi?: number;
 	bc?: number;
@@ -100,7 +99,7 @@ export interface CircuitSummary {
 	name?: string;
 	ref?: string;
 	refs?: Record<string, string>;
-	v?: string;
+	vs?: number[];
 	mv?: number;
 	freq?: string;
 	dc?: boolean;
@@ -137,6 +136,22 @@ function trimStr(raw: unknown): string | undefined {
 
 function posNum(raw: unknown, min = 0): number | undefined {
 	return typeof raw === 'number' && Number.isFinite(raw) && raw > min ? raw : undefined;
+}
+
+function parseCircuitVoltages(raw: unknown): number[] | undefined {
+	if (!Array.isArray(raw)) return undefined;
+	const out: number[] = [];
+	for (const item of raw) {
+		const v = typeof item === 'number' ? item : Number(item);
+		if (Number.isFinite(v) && v > 0) out.push(v);
+	}
+	return out.length > 0 ? out : undefined;
+}
+
+/** Returns circuit voltages in Volts descending, preferring explicit `vs` array over `mv`. */
+export function circuitVoltages(c: Pick<CircuitSummary, 'mv' | 'vs'>): number[] {
+	if (c.vs && c.vs.length > 0) return c.vs;
+	return c.mv && c.mv > 0 ? [c.mv] : [];
 }
 
 function finNum(raw: unknown): number | undefined {
@@ -223,8 +238,8 @@ export function parseCircuitEdges(raw: unknown): CircuitEdge[] {
 			k,
 			lk,
 			l: trimStr(rec.l),
-			v: trimStr(rec.v),
 			mv: finNum(rec.mv),
+			dc: rec.dc === true ? true : undefined,
 			km: posNum(rec.km),
 			g: trimStr(rec.g),
 			bi: posNum(rec.bi),
@@ -261,15 +276,13 @@ export function parseCircuitSummariesRaw(raw: unknown): CircuitSummary[] {
 		const id = Number(rec.id);
 		if (!Number.isFinite(id) || id === 0) continue;
 		const k =
-			pickEnum(rec.k, SOLVED_CIRCUIT_KINDS) ??
-			(rec.syn === true || id < 0 ? 'synthetic_circuit' : 'mapped_circuit');
+			pickEnum(rec.k, SOLVED_CIRCUIT_KINDS) ?? (id < 0 ? 'synthetic_circuit' : 'mapped_circuit');
 		const notes = parseCircuitNotes(rec.notes ?? rec.anoms);
 		const edges = parseCircuitEdges(rec.edges);
 		const subs = parseCircuitSubstations(rec.subs);
 		out.push({
 			id,
 			k,
-			syn: rec.syn === true || k !== 'mapped_circuit' ? true : undefined,
 			g: trimStr(rec.g),
 			bi: posNum(rec.bi),
 			bc: posNum(rec.bc),
@@ -282,7 +295,7 @@ export function parseCircuitSummariesRaw(raw: unknown): CircuitSummary[] {
 			name: trimStr(rec.name),
 			ref: trimStr(rec.ref),
 			refs: parseRefsObj(rec.refs),
-			v: trimStr(rec.v),
+			vs: parseCircuitVoltages(rec.vs),
 			mv: finNum(rec.mv),
 			freq: trimStr(rec.freq),
 			dc: rec.dc === true ? true : undefined,
@@ -314,11 +327,10 @@ export function edgeToCircuitSummary(edge: CircuitEdge): CircuitSummary {
 	return {
 		id: edge.id,
 		k: edge.k,
-		syn: edge.k !== 'mapped_circuit' ? true : undefined,
 		subs: internal && edge.l ? [edge.l] : undefined,
 		name: !internal ? edge.l : undefined,
-		v: edge.v,
 		mv: edge.mv,
+		dc: edge.dc,
 		km: edge.km,
 		g: edge.g,
 		bi: edge.bi,
@@ -347,8 +359,6 @@ export function edgeLinkKindLabel(lk: CircuitLinkKind, isIntertie = false): stri
 			return isIntertie ? 'Open intertie' : 'Open tie';
 		case 'frequency_barrier':
 			return isIntertie ? '50/60 Hz intertie' : '50/60 Hz';
-		case 'tie':
-			return isIntertie ? 'Intertie' : 'Tie';
 		default:
 			return 'Shared node';
 	}
@@ -390,12 +400,6 @@ export function boundaryBadgeInfo(
 			return {
 				label,
 				title: '50/60 Hz frequency boundary — not bridged synchronously by grid solver',
-				isIntertie
-			};
-		case 'tie':
-			return {
-				label,
-				title: 'Tie — not bridged synchronously by grid solver',
 				isIntertie
 			};
 		default:
@@ -511,7 +515,8 @@ export function circuitSubtext(
 	parentGridId?: string | null
 ): string | undefined {
 	const parts: string[] = [];
-	if (c.v) parts.push(c.v);
+	const volts = circuitVoltages(c);
+	if (volts.length > 0) parts.push(formatVoltages(volts));
 	if (c.km !== undefined) parts.push(formatCircuitKm(c.km));
 	if (showConnectivity && c.g && c.g !== parentGridId) parts.push(c.g);
 	if (c.nb) parts.push(c.nbr === 'tagged_open' ? 'Normally open' : 'Non-bridging');
@@ -567,12 +572,6 @@ export function substationNoPathReason(
 			return 'Not bridged — circuits connect only via shared nodes';
 		}
 	}
-	const sub = typeof p.substation === 'string' ? p.substation.toLowerCase() : '';
-	if (sub.includes('converter') || p.is_hvdc === true) {
-		return 'Not bridged — HVDC / converter substation';
-	}
-	if (sub.includes('traction')) return 'Not bridged — railway traction substation';
-	if (sub.includes('transition')) return 'Not bridged — line/cable transition';
 	return hasCircuits ? 'Not bridged — circuits connect only via shared nodes' : null;
 }
 
@@ -616,8 +615,8 @@ function findConnectingEdge(
 			id: circuit.id,
 			k: circuit.k,
 			l: circuit.name ?? circuit.ref ?? circWithPts.l,
-			v: circuit.v ?? circWithPts.v,
 			mv: circuit.mv ?? circWithPts.mv,
+			dc: circuit.dc ?? circWithPts.dc,
 			km: circuit.km ?? circWithPts.km,
 			g: circuit.g ?? circWithPts.g,
 			bbox: circuit.bbox ?? circWithPts.bbox

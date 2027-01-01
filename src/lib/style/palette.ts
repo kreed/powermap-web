@@ -1,5 +1,7 @@
 // Single source of truth for powermap cartography (shared by web map and raster overlay).
 
+import type { ExpressionSpecification } from 'maplibre-gl';
+
 type VoltageGroup = 'transmission' | 'subtransmission' | 'distribution';
 
 interface VoltageTier {
@@ -277,43 +279,185 @@ export function voltageTextColor(
 	]);
 }
 
-interface ColoredVoltageToken {
+export interface ColoredVoltageToken {
 	text: string;
 	color?: string;
 }
 
-function parseFormattedVoltageVolts(token: string): number | undefined {
-	const kv = token.match(/^([0-9]+(?:\.[0-9]+)?)\s*kV$/i);
-	if (kv) {
-		const n = Number(kv[1]);
-		return Number.isFinite(n) ? Math.round(n * 1000) : undefined;
+/** Formats a single voltage in Volts (`230000` -> `230 kV`, `13800` -> `13.8 kV`, `400` -> `400 V`). */
+export function formatVoltage(volts: number): string {
+	if (volts >= 1000) {
+		return `${Number((volts / 1000).toFixed(1))} kV`;
 	}
-	const v = token.match(/^([0-9]+(?:\.[0-9]+)?)\s*V$/i);
-	if (v) {
-		const n = Number(v[1]);
-		return Number.isFinite(n) ? Math.round(n) : undefined;
-	}
-	return undefined;
+	return `${Math.round(volts)} V`;
 }
 
-/**
- * Splits a formatted voltage string (e.g. `230 kV; 115 kV`) into individual
- * tokens paired with their contrast-adjusted voltage text color.
- */
-export function parseVoltageTextTokens(
-	raw: string,
-	isDc = false,
-	isDarkBg = false
+/** Formats a list of numeric voltages in Volts joined with `'; '`. */
+export function formatVoltages(voltages: readonly number[]): string {
+	return voltages
+		.filter((v) => Number.isFinite(v) && v > 0)
+		.map(formatVoltage)
+		.join('; ');
+}
+
+/** Formats capacity in Watts (`200_000_000` -> `200 MW`, `1_050_000_000` -> `1.05 GW`). */
+export function formatCapacity(watts: number): string {
+	if (!Number.isFinite(watts) || watts <= 0) return '';
+	if (watts >= 1e9) return `${Number((watts / 1e9).toFixed(2))} GW`;
+	if (watts >= 1e6) return `${Number((watts / 1e6).toFixed(2))} MW`;
+	if (watts >= 1e3) return `${Number((watts / 1e3).toFixed(1))} kW`;
+	return `${Math.round(watts)} W`;
+}
+
+/** Collects positive finite integer voltages from `max_voltage` and `voltage2..4` in wire order. */
+export function extractFeatureVoltages(props: Record<string, unknown>): number[] {
+	const out: number[] = [];
+	const seen = new Set<number>();
+	for (const key of ['max_voltage', 'voltage2', 'voltage3', 'voltage4'] as const) {
+		const raw = props[key];
+		const v = typeof raw === 'number' ? raw : Number(raw);
+		if (Number.isFinite(v) && v > 0 && !seen.has(v)) {
+			seen.add(v);
+			out.push(v);
+		}
+	}
+	return out;
+}
+
+/** Pairs numeric voltages (in Volts) with contrast-adjusted text colors. */
+export function coloredVoltageTokens(
+	voltages: readonly number[],
+	isDarkBg = false,
+	isDc = false
 ): ColoredVoltageToken[] {
-	return raw
-		.split(';')
-		.map((part) => part.trim())
-		.filter(Boolean)
-		.map((text) => {
-			const volts = parseFormattedVoltageVolts(text);
-			return {
-				text,
-				color: volts !== undefined ? voltageTextColor(volts, isDc, isDarkBg) : undefined
-			};
-		});
+	return voltages
+		.filter((v) => Number.isFinite(v) && v > 0)
+		.map((v) => ({
+			text: formatVoltage(v),
+			color: voltageTextColor(v, isDc, isDarkBg)
+		}));
+}
+
+export function zoomLinear(...stops: unknown[]): ExpressionSpecification {
+	return ['interpolate', ['linear'], ['zoom'], ...stops] as ExpressionSpecification;
+}
+
+function oneDecimalUnitExpr(valExpr: unknown[], unit: 'kV' | 'kW'): ExpressionSpecification {
+	return [
+		'let',
+		'tenths',
+		['round', ['/', valExpr, 100]],
+		[
+			'let',
+			'q',
+			['floor', ['/', ['var', 'tenths'], 10]],
+			'r',
+			['%', ['var', 'tenths'], 10],
+			[
+				'case',
+				['==', ['var', 'r'], 0],
+				['concat', ['var', 'q'], ` ${unit}`],
+				['concat', ['var', 'q'], '.', ['var', 'r'], ` ${unit}`]
+			]
+		]
+	] as unknown as ExpressionSpecification;
+}
+
+function singleVoltageLabelExpr(valExpr: ExpressionSpecification): ExpressionSpecification {
+	return [
+		'let',
+		'v',
+		valExpr,
+		[
+			'case',
+			['>=', ['var', 'v'], 1000],
+			oneDecimalUnitExpr(['var', 'v'], 'kV'),
+			['concat', ['round', ['var', 'v']], ' V']
+		]
+	] as unknown as ExpressionSpecification;
+}
+
+/** MapLibre v8 integer-arithmetic voltage formatter (`max_voltage`, `voltage2..4` -> `"230 kV; 115 kV"`). */
+export function voltageLabelExpression(): ExpressionSpecification {
+	return [
+		'case',
+		['has', 'max_voltage'],
+		[
+			'concat',
+			singleVoltageLabelExpr(['get', 'max_voltage'] as ExpressionSpecification),
+			[
+				'case',
+				['has', 'voltage2'],
+				['concat', '; ', singleVoltageLabelExpr(['get', 'voltage2'] as ExpressionSpecification)],
+				''
+			],
+			[
+				'case',
+				['has', 'voltage3'],
+				['concat', '; ', singleVoltageLabelExpr(['get', 'voltage3'] as ExpressionSpecification)],
+				''
+			],
+			[
+				'case',
+				['has', 'voltage4'],
+				['concat', '; ', singleVoltageLabelExpr(['get', 'voltage4'] as ExpressionSpecification)],
+				''
+			]
+		],
+		''
+	] as ExpressionSpecification;
+}
+
+function capacityTwoDecimalUnitExpr(step: number, unit: 'GW' | 'MW'): ExpressionSpecification {
+	return [
+		'let',
+		'scaled',
+		['round', ['/', ['var', 'c'], step]],
+		[
+			'let',
+			'q',
+			['floor', ['/', ['var', 'scaled'], 100]],
+			'rem',
+			['%', ['var', 'scaled'], 100],
+			[
+				'let',
+				'd1',
+				['floor', ['/', ['var', 'rem'], 10]],
+				'd2',
+				['%', ['var', 'rem'], 10],
+				[
+					'case',
+					['==', ['var', 'rem'], 0],
+					['concat', ['var', 'q'], ' ', unit],
+					['==', ['var', 'd2'], 0],
+					['concat', ['var', 'q'], '.', ['var', 'd1'], ' ', unit],
+					['concat', ['var', 'q'], '.', ['var', 'd1'], ['var', 'd2'], ' ', unit]
+				]
+			]
+		]
+	] as unknown as ExpressionSpecification;
+}
+
+/** MapLibre v8 integer-arithmetic capacity formatter (`capacity` in Watts -> `GW`/`MW`/`kW`/`W`). */
+export function capacityLabelExpression(prop = 'capacity'): ExpressionSpecification {
+	return [
+		'case',
+		['has', prop],
+		[
+			'let',
+			'c',
+			['get', prop],
+			[
+				'case',
+				['>=', ['var', 'c'], 1_000_000_000],
+				capacityTwoDecimalUnitExpr(10_000_000, 'GW'),
+				['>=', ['var', 'c'], 1_000_000],
+				capacityTwoDecimalUnitExpr(10_000, 'MW'),
+				['>=', ['var', 'c'], 1000],
+				oneDecimalUnitExpr(['var', 'c'], 'kW'),
+				['concat', ['round', ['var', 'c']], ' W']
+			]
+		],
+		''
+	] as unknown as ExpressionSpecification;
 }

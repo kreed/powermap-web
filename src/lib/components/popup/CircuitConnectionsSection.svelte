@@ -1,5 +1,8 @@
 <script lang="ts">
-import { AlertTriangle, ExternalLink, GitCommitHorizontal, Info } from '@lucide/svelte';
+import ExternalLink from '@lucide/svelte/icons/external-link';
+import GitCommitHorizontal from '@lucide/svelte/icons/git-commit-horizontal';
+import Info from '@lucide/svelte/icons/info';
+import AlertTriangle from '@lucide/svelte/icons/triangle-alert';
 import {
 	boundaryBadgeInfo,
 	type CircuitEdge,
@@ -14,7 +17,7 @@ import type { InspectorController } from '#lib/controllers/inspector.svelte.js';
 import { otherCollidingSeeds } from '#lib/grids.js';
 import type { GridContextMeta } from '#lib/map-inspector.js';
 import { osmUrl } from '#lib/osm.js';
-import { voltageTextColor } from '#lib/style/palette.js';
+import { formatVoltage, voltageTextColor } from '#lib/style/palette.js';
 import GraphRow from './GraphRow.svelte';
 
 interface Props {
@@ -60,7 +63,7 @@ const collidingOthers = $derived(
 
 {#snippet edgeItem(edge: CircuitEdge)}
 	{const label = $derived(edgeDisplayLabel(edge, excludeSubstation))}
-	{const nameColor = $derived(voltageTextColor(edge.mv, false, isDarkUi))}
+	{const nameColor = $derived(voltageTextColor(edge.mv, edge.dc === true, isDarkUi))}
 	{const canLocate = $derived(
 		interactive && Boolean((edge.pts && edge.pts.length > 0) || edge.bbox)
 	)}
@@ -78,7 +81,7 @@ const collidingOthers = $derived(
 	})}
 	{const parts = $derived(
 		[
-			edge.v ?? null,
+			edge.mv !== undefined && edge.mv > 0 ? formatVoltage(edge.mv) : null,
 			edge.km !== undefined ? formatCircuitKm(edge.km) : null,
 			showGrid ? (edge.g ?? null) : null,
 			bridgedTag,

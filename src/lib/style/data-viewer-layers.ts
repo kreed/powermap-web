@@ -4,6 +4,7 @@ import {
 	type NormalizedColorMode,
 	resolveDatasetColorMode
 } from '#lib/data-viewer.js';
+import { zoomLinear } from './palette.js';
 
 export interface DataViewerHighlightItem {
 	datasetId: string;
@@ -184,10 +185,6 @@ function combineFilters(...parts: FilterSpecification[]): FilterSpecification {
 
 function isHighlightedExpr(selectedGroupIds: readonly string[]): ExpressionSpecification {
 	return ['in', ['get', '_dv_group'], ['literal', [...selectedGroupIds]]];
-}
-
-function zoomLinear(...stops: unknown[]): ExpressionSpecification {
-	return ['interpolate', ['linear'], ['zoom'], ...stops] as ExpressionSpecification;
 }
 
 function sizeWidthExpr(

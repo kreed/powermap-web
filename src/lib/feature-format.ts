@@ -11,6 +11,7 @@ import {
 import type { InspectedFeature, SubstationRef } from '#lib/map-inspector.js';
 import { formatNameWithRef, osmUrl, prettyTag } from '#lib/osm.js';
 import { resolveRefUrl } from '#lib/ref-links.js';
+import { formatCapacity } from '#lib/style/palette.js';
 
 export { formatNameWithRef };
 
@@ -242,7 +243,10 @@ export function featureRows(feature: InspectedFeature, showConnectivity: boolean
 	}
 	if (p.rating) list.push({ label: 'Rating', value: String(p.rating) });
 	if (p.fuel) list.push({ label: 'Fuel', value: prettyTag(p.fuel) });
-	if (p.capacity_pretty) list.push({ label: 'Capacity', value: String(p.capacity_pretty) });
+	const capWatts = Number(p.capacity);
+	if (Number.isFinite(capWatts) && capWatts > 0) {
+		list.push({ label: 'Capacity', value: formatCapacity(capWatts) });
+	}
 	if (p.circuits) list.push({ label: 'Circuits', value: String(p.circuits) });
 	pushCommonRows(list, {
 		isDc: p.is_dc === true,

@@ -1,14 +1,12 @@
 <script lang="ts">
-import {
-	AlertTriangle,
-	Check,
-	ChevronDown,
-	ChevronUp,
-	Minus,
-	Plus,
-	Search,
-	X
-} from '@lucide/svelte';
+import Check from '@lucide/svelte/icons/check';
+import ChevronDown from '@lucide/svelte/icons/chevron-down';
+import ChevronUp from '@lucide/svelte/icons/chevron-up';
+import Minus from '@lucide/svelte/icons/minus';
+import Plus from '@lucide/svelte/icons/plus';
+import Search from '@lucide/svelte/icons/search';
+import AlertTriangle from '@lucide/svelte/icons/triangle-alert';
+import X from '@lucide/svelte/icons/x';
 import { slide } from 'svelte/transition';
 import {
 	activeGridEntries,

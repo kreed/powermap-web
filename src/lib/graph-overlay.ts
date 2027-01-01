@@ -11,7 +11,7 @@ import {
 	edgeLinkKindLabel,
 	isBoundaryEdge
 } from '#lib/circuits.js';
-import { voltageTextColor } from '#lib/style/palette.js';
+import { formatVoltage, voltageTextColor } from '#lib/style/palette.js';
 import { EARTH_CIRCUMFERENCE_M_PER_PX } from '#lib/style/power-layers.js';
 
 const JUNCTION_SOURCE_ID = 'graph_junctions_src';
@@ -397,10 +397,10 @@ export function syncGraphOverlay(
 			properties: {
 				edgeId: edge.id,
 				label: edgeDisplayLabel(edge),
-				voltage: edge.v ?? '',
+				voltage: edge.mv !== undefined && edge.mv > 0 ? formatVoltage(edge.mv) : '',
 				kindLabel: edgeLinkKindLabel(edge.lk, edge.it === true),
 				isIntertie: edge.it === true,
-				color: voltageTextColor(edge.mv, false, state.isDarkBg)
+				color: voltageTextColor(edge.mv, edge.dc === true, state.isDarkBg)
 			}
 		};
 		if (isBarrier) barrierFeatures.push(feature);

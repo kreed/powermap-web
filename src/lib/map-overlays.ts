@@ -2,16 +2,15 @@ import type * as maplibregl from 'maplibre-gl';
 import { config } from '#lib/config.js';
 import type { GridFilter } from '#lib/grids.js';
 import { registerPowerSprite, toAbsoluteUrl, waitForSourceLoaded } from '#lib/map.js';
+import { updatePowerLayerVisibility, updatePowerTimeFilter } from '#lib/style/power-layer-state.js';
 import {
 	buildPowerLayers,
 	clickableLayerIds,
 	HISTORY_LAYER_PREFIX,
 	HISTORY_SOURCE_ID,
-	type LayerVisibility,
-	updatePowerLayerVisibility,
-	updatePowerParallax,
-	updatePowerTimeFilter
+	type LayerVisibility
 } from '#lib/style/power-layers.js';
+import { updatePowerParallax } from '#lib/style/power-parallax.js';
 
 export const HISTORY_CLICKABLE_LAYER_IDS = clickableLayerIds(HISTORY_LAYER_PREFIX);
 

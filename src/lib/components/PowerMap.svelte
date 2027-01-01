@@ -1,5 +1,10 @@
 <script lang="ts">
-import { Columns2, Database, Filter, History, Upload, X } from '@lucide/svelte';
+import Columns2 from '@lucide/svelte/icons/columns-2';
+import Database from '@lucide/svelte/icons/database';
+import Filter from '@lucide/svelte/icons/filter';
+import History from '@lucide/svelte/icons/history';
+import Upload from '@lucide/svelte/icons/upload';
+import X from '@lucide/svelte/icons/x';
 import * as maplibregl from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import { mode } from 'mode-watcher';

@@ -1,5 +1,6 @@
 <script lang="ts">
-import { Check, Copy } from '@lucide/svelte';
+import Check from '@lucide/svelte/icons/check';
+import Copy from '@lucide/svelte/icons/copy';
 
 const TMS_URL = 'https://ohmsm.org/tiles/raster/{z}/{x}/{y}@2x.png';
 const MAPCSS_URL = 'https://ohmsm.org/ohmsm.mapcss';

@@ -7,7 +7,7 @@ export type SplitBadge =
 </script>
 
 <script lang="ts">
-import { GripVertical } from '@lucide/svelte';
+import GripVertical from '@lucide/svelte/icons/grip-vertical';
 
 interface Props {
 	splitPercent: number;

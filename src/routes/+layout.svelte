@@ -1,15 +1,13 @@
 <script lang="ts">
 import '../app.css';
-import {
-	Check,
-	Info,
-	Map as MapIcon,
-	Monitor,
-	Moon,
-	Pencil,
-	Sun,
-	Zap
-} from '@lucide/svelte';
+import Check from '@lucide/svelte/icons/check';
+import Info from '@lucide/svelte/icons/info';
+import MapIcon from '@lucide/svelte/icons/map';
+import Monitor from '@lucide/svelte/icons/monitor';
+import Moon from '@lucide/svelte/icons/moon';
+import Pencil from '@lucide/svelte/icons/pencil';
+import Sun from '@lucide/svelte/icons/sun';
+import Zap from '@lucide/svelte/icons/zap';
 import { ModeWatcher, setMode, userPrefersMode } from 'mode-watcher';
 import { page } from '$app/state';
 

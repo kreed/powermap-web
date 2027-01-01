@@ -1,8 +1,18 @@
 <script lang="ts">
-import { ArrowLeft, ArrowRight, ExternalLink, Filter, Maximize2, X } from '@lucide/svelte';
+import ArrowLeft from '@lucide/svelte/icons/arrow-left';
+import ArrowRight from '@lucide/svelte/icons/arrow-right';
+import ExternalLink from '@lucide/svelte/icons/external-link';
+import Filter from '@lucide/svelte/icons/filter';
+import Maximize2 from '@lucide/svelte/icons/maximize-2';
+import X from '@lucide/svelte/icons/x';
 import { mode } from 'mode-watcher';
 import type { Snippet } from 'svelte';
-import { isInternalPath, substationStrategyInfo, ungriddedReasonLabel } from '#lib/circuits.js';
+import {
+	circuitVoltages,
+	isInternalPath,
+	substationStrategyInfo,
+	ungriddedReasonLabel
+} from '#lib/circuits.js';
 import type { InspectorController } from '#lib/controllers/inspector.svelte.js';
 import {
 	featureLinks,
@@ -17,7 +27,11 @@ import {
 	savePersistedSubstationTab
 } from '#lib/location.js';
 import { needsCircuitHydration } from '#lib/mvt-hydrate.js';
-import { parseVoltageTextTokens, voltageTextColor } from '#lib/style/palette.js';
+import {
+	coloredVoltageTokens,
+	extractFeatureVoltages,
+	voltageTextColor
+} from '#lib/style/palette.js';
 import CircuitConnectionsSection from './popup/CircuitConnectionsSection.svelte';
 import SubstationCircuitsSection from './popup/SubstationCircuitsSection.svelte';
 
@@ -66,8 +80,8 @@ const multiCircuitBbox = $derived(
 );
 </script>
 
-{#snippet voltageValues(raw: string, isDc: boolean)}
-	{#each parseVoltageTextTokens(raw, isDc, isDarkUi) as tok, idx}
+{#snippet voltageValues(voltages: readonly number[], isDc: boolean)}
+	{#each coloredVoltageTokens(voltages, isDarkUi, isDc) as tok, idx}
 		{#if idx > 0}<span class="text-neutral-400 dark:text-neutral-500">; </span>{/if}<span
 			style:color={tok.color}>{tok.text}</span
 		>
@@ -155,12 +169,12 @@ const multiCircuitBbox = $derived(
 			{const titleColor = $derived(
 				circuit ? voltageTextColor(circuit.mv, circuit.dc, isDarkUi) : undefined
 			)}
-			{const voltageText = $derived(
+			{const featureVoltages = $derived(
 				circuit
-					? (circuit.v ?? null)
-					: feature.kind === 'osm' && feature.props.voltage_pretty
-						? String(feature.props.voltage_pretty)
-						: null
+					? circuitVoltages(circuit)
+					: feature.kind === 'osm'
+						? extractFeatureVoltages(feature.props)
+						: []
 			)}
 			{const voltageIsDc = $derived(
 				circuit ? circuit.dc === true : feature.kind === 'osm' && feature.props.is_dc === true
@@ -201,21 +215,21 @@ const multiCircuitBbox = $derived(
 						</h3>
 						{#if feature.kind === 'data_viewer' && feature.data.subtitle}
 							<p class="text-[11px] text-amber-600 dark:text-amber-400">{feature.data.subtitle}</p>
-						{:else if voltageText || strategy || showPathSubtitle}
+						{:else if featureVoltages.length > 0 || strategy || showPathSubtitle}
 							<p class="text-[11px] font-medium">
-								{#if voltageText}
-									{@render voltageValues(voltageText, voltageIsDc)}
+								{#if featureVoltages.length > 0}
+									{@render voltageValues(featureVoltages, voltageIsDc)}
 								{/if}
 								{#if strategy}
 									<span class="font-normal text-neutral-500 dark:text-neutral-400">
-										{#if voltageText} · {/if}Internal path · <span
+										{#if featureVoltages.length > 0} · {/if}Internal path · <span
 											class="cursor-help underline decoration-dotted underline-offset-2"
 											title={strategy.detail}>{strategy.label}</span
 										>
 									</span>
 								{:else if showPathSubtitle}
 									<span class="font-normal text-neutral-500 dark:text-neutral-400">
-										{#if voltageText} · {/if}<span
+										{#if featureVoltages.length > 0} · {/if}<span
 											class="cursor-help underline decoration-dotted underline-offset-2"
 											title="Inferred transmission path from line connectivity">Path</span
 										>
