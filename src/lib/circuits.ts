@@ -1,6 +1,5 @@
 import { type Bbox, parseBbox } from '#lib/geo.js';
 import { formatNameWithRef } from '#lib/osm.js';
-import { formatVoltages } from '#lib/style/palette.js';
 
 const SOLVED_CIRCUIT_KINDS = new Set([
 	'mapped_circuit',
@@ -347,63 +346,118 @@ export function isBoundaryEdge(lk: CircuitLinkKind): boolean {
 	return lk !== 'shared_node' && lk !== 'substation_endpoint';
 }
 
-export function edgeLinkKindLabel(lk: CircuitLinkKind, isIntertie = false): string {
+export function edgeLinkKindLabel(lk: CircuitLinkKind, _isIntertie = false): string {
 	switch (lk) {
 		case 'substation_endpoint':
 			return 'Substation';
 		case 'dc_converter':
-			return isIntertie ? 'DC intertie' : 'DC converter';
+			return 'DC converter';
 		case 'async_tie':
-			return isIntertie ? 'Async intertie' : 'Async tie';
+			return 'Async converter';
 		case 'open_tie':
-			return isIntertie ? 'Open intertie' : 'Open tie';
+			return 'Normally open';
 		case 'frequency_barrier':
-			return isIntertie ? '50/60 Hz intertie' : '50/60 Hz';
+			return '50/60 Hz';
 		default:
 			return 'Shared node';
 	}
 }
 
-export interface BoundaryBadgeInfo {
+export interface CouplingBadgeInfo {
 	label: string;
 	title: string;
-	isIntertie: boolean;
 }
 
-/** Inline badge metadata for non-bridging junction types (DC converter, async tie, open tie, 50/60 Hz). */
-export function boundaryBadgeInfo(
+/** Mechanism pill metadata for non-synchronous junction types (decoupled from cross-grid intertie status). */
+export function couplingBadgeInfo(
 	lk: CircuitLinkKind,
-	isIntertie = false
-): BoundaryBadgeInfo | null {
+	overrideLabel?: string | null
+): CouplingBadgeInfo | null {
 	if (!isBoundaryEdge(lk)) return null;
-	const label = edgeLinkKindLabel(lk, isIntertie);
+	const label = overrideLabel || edgeLinkKindLabel(lk);
 	switch (lk) {
 		case 'dc_converter':
 			return {
 				label,
-				title: 'DC converter — not bridged synchronously by grid solver',
-				isIntertie
+				title: 'AC/DC converter — synchronous grid connectivity does not cross here'
 			};
 		case 'async_tie':
 			return {
 				label,
-				title: 'Asynchronous tie — not bridged synchronously by grid solver',
-				isIntertie
+				title: 'Asynchronous AC-AC tie — synchronous grid connectivity does not cross here'
 			};
 		case 'open_tie':
 			return {
 				label,
-				title: 'Normally open or non-bridging — not bridged synchronously by grid solver',
-				isIntertie
+				title: 'Open switch or tie — disconnected under normal operation'
 			};
 		case 'frequency_barrier':
 			return {
 				label,
-				title: '50/60 Hz frequency boundary — not bridged synchronously by grid solver',
-				isIntertie
+				title: '50/60 Hz frequency boundary — synchronous grid connectivity does not cross here'
 			};
 		default:
 			return null;
+	}
+}
+
+/** Target grid label when a junction crosses into a different synchronous grid (intertie). */
+export function intertieGridLabel(
+	edge: Pick<CircuitEdge, 'g' | 'it'>,
+	parentGridId?: string | null
+): string | null {
+	if (edge.g && parentGridId && edge.g !== parentGridId) return edge.g;
+	if (edge.it) return edge.g ?? 'Intertie';
+	return null;
+}
+
+export interface NonBridgingCallout {
+	title: string;
+	detail: string;
+	nodeId?: number;
+}
+
+/** Plain-language explanation bubble for paths excluded from synchronous grid connectivity. */
+export function nonBridgingCallout(
+	c: Pick<CircuitSummary, 'nb' | 'nbr' | 'nbnid'>
+): NonBridgingCallout | null {
+	if (!c.nb) return null;
+	switch (c.nbr) {
+		case 'tagged_open':
+			return {
+				title: 'Normally open — doesn’t connect grids',
+				detail:
+					'Open under normal operation, so synchronous grid connectivity doesn’t flow across this path.'
+			};
+		case 'interior_switch':
+		case 'interior_jumper_no':
+			return {
+				title: 'Open switch — doesn’t connect grids',
+				detail:
+					'An open switch or jumper along this path interrupts synchronous grid connectivity.',
+				nodeId: c.nbnid
+			};
+		case 'tagged_switchable':
+			return {
+				title: 'Switchable — excluded from grid connectivity',
+				detail: 'Can be switched between grids rather than permanently tying them together.'
+			};
+		case 'interior_converter':
+			return {
+				title: 'Converter along path — doesn’t connect grids',
+				detail: 'Contains a power converter that decouples synchronous AC grid connectivity.',
+				nodeId: c.nbnid
+			};
+		case 'frequency_conflict':
+			return {
+				title: '50/60 Hz mismatch — excluded from grid connectivity',
+				detail: 'Combines 50 Hz and 60 Hz lines without a mapped converter.'
+			};
+		default:
+			return {
+				title: 'Excluded from grid connectivity',
+				detail: 'Does not carry synchronous grid connectivity under normal operation.'
+			};
 	}
 }
 
@@ -463,8 +517,41 @@ export function formatCircuitSubstations(subs: readonly string[]): string {
 		: collapseUnnamedSubstations(subs).join(', ');
 }
 
-export function edgeDisplayLabel(edge: CircuitEdge, excludeSubstation?: SubstationExclude): string {
-	if (isInternalPath(edge)) return formatInternalPathLabel(edge.l, edge.k, edge.bi, edge.bc);
+function countRepresentedSubstations(subs: readonly string[]): number {
+	let total = 0;
+	for (const s of subs) {
+		const m = UNNAMED_SUB_COUNT_RE.exec(s.trim());
+		total += m ? Number(m[1]) : 1;
+	}
+	return total;
+}
+
+/** Bounded endpoint title for paths so multi-tap networks never overflow the popup header. */
+export function formatCircuitSubstationsTitle(subs: readonly string[]): string {
+	if (subs.length === 2 && !subs.some((s) => UNNAMED_SUB_COUNT_RE.test(s))) {
+		return subs.join(' ↔ ');
+	}
+	const collapsed = collapseUnnamedSubstations(subs);
+	const total = countRepresentedSubstations(subs);
+	if (total <= 3 && collapsed.length <= 3) {
+		return collapsed.join(', ');
+	}
+	const named = collapsed.filter((s) => !UNNAMED_SUB_COUNT_RE.test(s));
+	const shown = named.slice(0, 2);
+	if (shown.length === 0) return collapsed.join(', ');
+	const remaining = total - shown.length;
+	return remaining > 0 ? `${shown.join(', ')} + ${remaining} more` : shown.join(', ');
+}
+
+export function edgeDisplayLabel(
+	edge: CircuitEdge,
+	excludeSubstation?: SubstationExclude,
+	progressiveSubstation = false
+): string {
+	if (isInternalPath(edge)) {
+		if (progressiveSubstation) return edge.l?.trim() || 'Substation';
+		return formatInternalPathLabel(edge.l, edge.k, edge.bi, edge.bc);
+	}
 	if (edge.l) {
 		if (excludeSubstation) {
 			const parts = edge.l
@@ -472,11 +559,54 @@ export function edgeDisplayLabel(edge: CircuitEdge, excludeSubstation?: Substati
 				.map((s) => s.trim())
 				.filter(Boolean);
 			const others = excludeOneSubstation(parts, excludeSubstation);
-			if (others && others.length > 0) return `→ ${others.join(', ')}`;
+			if (others && others.length > 0) return `→ ${formatCircuitSubstationsTitle(others)}`;
 		}
 		return edge.l;
 	}
 	return edge.k === 'synthetic_circuit' ? 'Path' : `Circuit #${edge.id}`;
+}
+
+/**
+ * Collapse multiple internal-bus edges belonging to the same substation `(st, sid)`
+ * when displaying progressive substation-level endpoints on an inter-substation path.
+ */
+export function collapsePathEdgesForDisplay(
+	edges: readonly CircuitEdge[],
+	collapseSubstations: boolean
+): CircuitEdge[] {
+	if (!collapseSubstations) return [...edges];
+	const out: CircuitEdge[] = [];
+	const subIdxByKey = new Map<string, number>();
+
+	for (const e of edges) {
+		if (!isInternalPath(e) || !e.st || e.sid === undefined) {
+			out.push(e);
+			continue;
+		}
+		const key = `${e.st}:${e.sid}:${e.g ?? ''}:${e.lk}`;
+		const existingIdx = subIdxByKey.get(key);
+		if (existingIdx === undefined) {
+			subIdxByKey.set(key, out.length);
+			out.push({ ...e });
+			continue;
+		}
+		const prev = out[existingIdx];
+		const mergedPts = [...(prev.pts ?? [])];
+		for (const pt of e.pts ?? []) {
+			if (!mergedPts.some((p) => p[0] === pt[0] && p[1] === pt[1])) {
+				mergedPts.push(pt);
+			}
+		}
+		out[existingIdx] = {
+			...prev,
+			mv: Math.max(prev.mv ?? 0, e.mv ?? 0) || prev.mv || e.mv,
+			it: prev.it || e.it ? true : undefined,
+			ur: prev.ur || e.ur ? true : undefined,
+			n: (prev.n ?? 1) + (e.n ?? 1),
+			pts: mergedPts.length > 0 ? mergedPts : undefined
+		};
+	}
+	return out;
 }
 
 /**
@@ -498,56 +628,41 @@ export function circuitDescription(
 	const named = formatNameWithRef(c.name, c.ref);
 	if (named) return named;
 	if (c.subs && c.subs.length > 0) {
-		if (!excludeSubstation) return formatCircuitSubstations(c.subs);
+		if (!excludeSubstation) return formatCircuitSubstationsTitle(c.subs);
 		const others = excludeOneSubstation(c.subs, excludeSubstation);
-		if (others && others.length > 0) return `→ ${others.join(', ')}`;
+		if (others && others.length > 0) return `→ ${formatCircuitSubstationsTitle(others)}`;
 	}
 	return c.k === 'synthetic_circuit' ? 'Path' : `Circuit #${c.id}`;
 }
 
 /**
- * Compact subtext combining voltage, length, and optional grid ID & provenance.
- * Pass `parentGridId` to omit redundant grid IDs when they match the enclosing internal path.
+ * Non-voltage secondary metadata tokens for a circuit/path row (length, cross-grid ID,
+ * non-bridging status, and mapped `Circuit` provenance indicator).
+ * Voltages are rendered separately via `VoltageTokens` so voltage colors stay consistent.
  */
-export function circuitSubtext(
+export function circuitMetaParts(
 	c: CircuitSummary,
 	showConnectivity = true,
-	parentGridId?: string | null
-): string | undefined {
+	parentGridId?: string | null,
+	hasCouplingBadge = false,
+	displayLabel?: string
+): string[] {
 	const parts: string[] = [];
-	const volts = circuitVoltages(c);
-	if (volts.length > 0) parts.push(formatVoltages(volts));
 	if (c.km !== undefined) parts.push(formatCircuitKm(c.km));
 	if (showConnectivity && c.g && c.g !== parentGridId) parts.push(c.g);
-	if (c.nb) parts.push(c.nbr === 'tagged_open' ? 'Normally open' : 'Non-bridging');
-	if (showConnectivity && c.k === 'synthetic_circuit') parts.push('Path');
-	return parts.length > 0 ? parts.join(' · ') : undefined;
-}
-
-export function nonBridgingReasonLabel(reason: unknown): string {
-	switch (reason) {
-		case 'tagged_open':
-			return 'Normally open (tagged)';
-		case 'tagged_switchable':
-			return 'Non-bridging (switchable)';
-		case 'interior_switch':
-			return 'Non-bridging — interior open switch';
-		case 'interior_jumper_no':
-			return 'Non-bridging — interior jumper=no';
-		case 'interior_converter':
-			return 'Non-bridging — interior converter';
-		case 'frequency_conflict':
-			return 'Non-bridging — 50/60 Hz conflict';
-		default:
-			return 'Non-bridging';
+	if (c.nb && !hasCouplingBadge) {
+		parts.push(
+			c.nbr === 'tagged_switchable'
+				? 'Switchable'
+				: c.nbr === 'tagged_open' || c.nbr === 'interior_switch' || c.nbr === 'interior_jumper_no'
+					? 'Normally open'
+					: 'Disconnected'
+		);
 	}
-}
-
-export function ungriddedReasonLabel(c: CircuitSummary): string {
-	if (c.nb) return 'None (non-bridging)';
-	if (c.dc) return 'None (DC)';
-	if (isInternalPath(c)) return 'None (isolated)';
-	return 'None (<10 km isolated)';
+	if (showConnectivity && c.k === 'mapped_circuit' && !/^circuit\b/i.test(displayLabel ?? '')) {
+		parts.push('Circuit');
+	}
+	return parts;
 }
 
 export function substationNoPathReason(
@@ -590,6 +705,50 @@ export function substationStrategyInfo(
 				? 'Solved from mapped switches & barriers'
 				: 'Solved from mapped internal wiring';
 	return { label: `${rolePrefix}Detailed`, detail };
+}
+
+export interface InternalSubstationTie {
+	key: string;
+	edge: CircuitEdge;
+	busAIndex: number;
+	busBIndex: number;
+	gridA?: string;
+	gridB?: string;
+}
+
+/**
+ * Extract deduplicated internal-to-internal tie/barrier edges (such as a VFT, back-to-back
+ * converter, or normally open bus-tie breaker) linking distinct internal buses of the same substation.
+ */
+export function extractSubstationInternalTies(
+	internalPaths: readonly CircuitSummary[]
+): InternalSubstationTie[] {
+	if (internalPaths.length < 2) return [];
+	const idxById = new Map(internalPaths.map((p, idx) => [p.id, idx]));
+	const seen = new Set<string>();
+	const out: InternalSubstationTie[] = [];
+
+	for (let i = 0; i < internalPaths.length; i++) {
+		const busA = internalPaths[i];
+		for (const e of busA.edges ?? []) {
+			const j = idxById.get(e.id);
+			if (j === undefined || j === i) continue;
+			const lo = Math.min(i, j);
+			const hi = Math.max(i, j);
+			const key = `${internalPaths[lo].id}:${internalPaths[hi].id}:${e.lk}:${e.vid ?? 0}`;
+			if (seen.has(key)) continue;
+			seen.add(key);
+			out.push({
+				key,
+				edge: e,
+				busAIndex: lo + 1,
+				busBIndex: hi + 1,
+				gridA: internalPaths[lo].g,
+				gridB: internalPaths[hi].g
+			});
+		}
+	}
+	return out;
 }
 
 export interface ConnectedSubstationPath {

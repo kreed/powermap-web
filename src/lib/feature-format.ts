@@ -1,19 +1,35 @@
 import {
 	type CircuitSummary,
+	circuitVoltages,
+	formatCircuitKm,
 	formatCircuitLengthFull,
 	formatCircuitSubstations,
+	formatCircuitSubstationsTitle,
 	formatInternalPathLabel,
 	isInternalPath,
-	nonBridgingReasonLabel,
 	parseRefsObj,
 	type SubstationExclude
 } from '#lib/circuits.js';
 import type { InspectedFeature, SubstationRef } from '#lib/map-inspector.js';
 import { formatNameWithRef, osmUrl, prettyTag } from '#lib/osm.js';
 import { resolveRefUrl } from '#lib/ref-links.js';
-import { formatCapacity } from '#lib/style/palette.js';
+import { extractFeatureVoltages, formatCapacity } from '#lib/style/palette.js';
 
 export { formatNameWithRef };
+
+export interface FeatureSpecItem {
+	text: string;
+	title?: string;
+	href?: string;
+}
+
+export interface FeatureHeaderInfo {
+	eyebrow: string | null;
+	title: string;
+	voltages: number[];
+	isDc: boolean;
+	specs: FeatureSpecItem[];
+}
 
 export interface FeatureRow {
 	label: string;
@@ -34,6 +50,13 @@ const COMPENSATOR_LABELS: Record<string, string> = {
 	statcom: 'STATCOM',
 	sssc: 'SSSC',
 	mscdn: 'MSCDN'
+};
+
+const LINE_KIND_LABELS: Record<string, string> = {
+	line: 'Power line',
+	minor_line: 'Minor line',
+	cable: 'Power cable',
+	minor_cable: 'Minor cable'
 };
 
 const REF_FALLBACK_KINDS = new Set([
@@ -80,36 +103,51 @@ function websiteUrl(raw: string): string | null {
 	}
 }
 
-function pushCommonRows(
-	list: FeatureRow[],
+function pushElectricalSpecs(
+	specs: FeatureSpecItem[],
 	f: {
 		isDc?: boolean;
 		freq?: unknown;
 		cables?: unknown;
+		circuits?: unknown;
 		operator?: unknown;
 		operatorWikidata?: unknown;
+	}
+): void {
+	if (f.isDc) specs.push({ text: 'DC' });
+	else if (f.freq) specs.push({ text: `${f.freq} Hz` });
+
+	if (f.cables) {
+		const c = String(f.cables).trim();
+		if (c) specs.push({ text: `${c} ${c === '1' ? 'cable' : 'cables'}` });
+	}
+	if (f.circuits) {
+		const c = String(f.circuits).trim();
+		if (c && c !== '1') specs.push({ text: `${c} circuits` });
+	}
+	const operator = f.operator ? String(f.operator).trim() : '';
+	if (operator) {
+		const qid = f.operatorWikidata ? String(f.operatorWikidata).trim() : '';
+		specs.push(
+			qid && !operator.includes(';') && !qid.includes(';')
+				? { text: operator, href: wikidataUrl(qid) }
+				: { text: operator }
+		);
+	}
+}
+
+function pushRefAndDateRows(
+	list: FeatureRow[],
+	f: {
 		ref?: unknown;
+		includePlainRef?: boolean;
 		refs?: unknown;
 		startDate?: unknown;
 	}
 ): void {
-	if (f.isDc) list.push({ label: 'Frequency', value: 'DC (0 Hz)' });
-	else if (f.freq) list.push({ label: 'Frequency', value: `${f.freq} Hz` });
-	if (f.cables) list.push({ label: 'Cables', value: String(f.cables) });
-	const operator = f.operator ? String(f.operator).trim() : '';
-	if (operator) {
-		const qid = f.operatorWikidata ? String(f.operatorWikidata).trim() : '';
-		list.push(
-			qid && !operator.includes(';') && !qid.includes(';')
-				? {
-						label: 'Operator',
-						value: operator,
-						links: [{ label: operator, href: wikidataUrl(qid) }]
-					}
-				: { label: 'Operator', value: operator }
-		);
+	if (f.includePlainRef && f.ref) {
+		list.push({ label: 'Ref', value: String(f.ref) });
 	}
-	if (f.ref) list.push({ label: 'Ref', value: String(f.ref) });
 	const refs = parseRefsObj(f.refs);
 	if (refs) {
 		for (const [suffix, val] of Object.entries(refs).sort(([a], [b]) => a.localeCompare(b))) {
@@ -146,32 +184,143 @@ export function substationExcludeCandidates(name?: unknown, ref?: unknown): Subs
 	return candidates;
 }
 
+/** Descriptive category phrase for an OSM power feature (e.g. 'Transmission substation', 'Power line'). */
+function osmFeatureCategory(p: Record<string, unknown>): string {
+	const kind = typeof p.kind === 'string' ? p.kind : '';
+	if (kind === 'substation') {
+		const sub = typeof p.substation === 'string' ? p.substation.trim() : '';
+		if (sub && sub.toLowerCase() !== 'yes') {
+			const first = prettyTag(sub.split(';')[0]);
+			if (first) return `${first} substation`;
+		}
+		return 'Substation';
+	}
+	if (p.line_subtype) return prettyTag(p.line_subtype);
+	if (kind in LINE_KIND_LABELS) return LINE_KIND_LABELS[kind];
+	if (kind === 'plant') return 'Power plant';
+	if (kind === 'transformer') {
+		const tr = typeof p.transformer === 'string' ? p.transformer.trim().toLowerCase() : '';
+		if (tr === 'variable_frequency') return 'Variable-frequency transformer';
+		if (tr && tr !== 'yes' && tr !== 'main') return `${prettyTag(tr)} transformer`;
+		return 'Transformer';
+	}
+	if (kind === 'switch') {
+		const sw = typeof p.switch === 'string' ? p.switch.trim().toLowerCase() : '';
+		if (sw && sw !== 'yes') return `${prettyTag(sw)} switch`;
+		return 'Switch';
+	}
+	if (p.compensator) {
+		const comp = prettyCompensator(p.compensator);
+		if (comp) return comp;
+	}
+	return prettyTag(kind, 'power');
+}
+
 export function circuitFeatureTitle(c: CircuitSummary, subRef?: SubstationRef): string {
 	if (isInternalPath(c)) {
 		return formatInternalPathLabel(subRef?.name ?? c.subs?.[0], c.k, c.bi, c.bc);
 	}
 	const named = formatNameWithRef(c.name, c.ref);
 	if (named) return named;
-	if (c.subs && c.subs.length > 0) return formatCircuitSubstations(c.subs);
-	return c.k === 'synthetic_circuit' ? 'Path' : 'Power circuit';
+	if (c.subs && c.subs.length > 0) return formatCircuitSubstationsTitle(c.subs);
+	return c.k === 'synthetic_circuit' ? 'Path' : 'Circuit';
 }
 
-export function featureTitle(feature: InspectedFeature): string {
-	if (feature.kind === 'data_viewer') return feature.data.title;
-	if (feature.kind === 'circuit')
-		return circuitFeatureTitle(feature.circuit, feature.substationRef);
+export function featureHeader(
+	feature: InspectedFeature,
+	showConnectivity: boolean
+): FeatureHeaderInfo {
+	if (feature.kind === 'data_viewer') {
+		return {
+			eyebrow: feature.data.datasetName || null,
+			title: feature.data.title,
+			voltages: [],
+			isDc: false,
+			specs: feature.data.subtitle ? [{ text: feature.data.subtitle }] : []
+		};
+	}
+
+	if (feature.kind === 'circuit') {
+		const c = feature.circuit;
+		const specs: FeatureSpecItem[] = [];
+		pushElectricalSpecs(specs, {
+			isDc: c.dc,
+			freq: c.freq,
+			cables: c.cables,
+			operator: c.op,
+			operatorWikidata: c.op_wd
+		});
+		if (c.km !== undefined && c.km > 0) {
+			specs.push({
+				text: formatCircuitKm(c.km),
+				title: formatCircuitLengthFull(c.km)
+			});
+		}
+
+		if (isInternalPath(c)) {
+			return {
+				eyebrow: 'Internal path',
+				title: formatInternalPathLabel(feature.substationRef?.name ?? c.subs?.[0], c.k, c.bi, c.bc),
+				voltages: circuitVoltages(c),
+				isDc: c.dc === true,
+				specs
+			};
+		}
+
+		const fallbackKind = !showConnectivity && c.k === 'mapped_circuit' ? 'Circuit' : 'Path';
+		const named =
+			formatNameWithRef(c.name, c.ref) ??
+			(c.subs && c.subs.length > 0 ? formatCircuitSubstationsTitle(c.subs) : null);
+
+		return {
+			eyebrow: named ? fallbackKind : null,
+			title: named ?? fallbackKind,
+			voltages: circuitVoltages(c),
+			isDc: c.dc === true,
+			specs
+		};
+	}
 
 	const p = feature.props;
 	const kind = typeof p.kind === 'string' ? p.kind : '';
-	const labeled = REF_FALLBACK_KINDS.has(kind)
+	const category = osmFeatureCategory(p);
+	const named = REF_FALLBACK_KINDS.has(kind)
 		? formatNameWithRef(p.name, p.ref)
 		: formatNameWithRef(p.name, p.name ? p.ref : undefined);
-	if (labeled) return labeled;
-	if (p.compensator) {
-		const comp = prettyCompensator(p.compensator);
-		if (comp) return comp;
+
+	const specs: FeatureSpecItem[] = [];
+	const capWatts = Number(p.capacity);
+	if (Number.isFinite(capWatts) && capWatts > 0) {
+		specs.push({ text: formatCapacity(capWatts) });
 	}
-	return p.line_subtype ? prettyTag(p.line_subtype) : prettyTag(p.kind, 'power');
+	if (p.fuel) {
+		const fuels = String(p.fuel)
+			.split(';')
+			.map((s) => prettyTag(s))
+			.filter(Boolean)
+			.join('; ');
+		if (fuels) specs.push({ text: fuels });
+	}
+	pushElectricalSpecs(specs, {
+		isDc: p.is_dc === true,
+		freq: p.frequency,
+		cables: p.cables,
+		circuits: p.circuits,
+		operator: p.operator,
+		operatorWikidata: p.operator_wikidata
+	});
+	const ts = typeof p.transmission_system === 'string' ? p.transmission_system.trim() : '';
+	if (ts.toLowerCase() === 'switchable') {
+		specs.push({ text: 'Switchable' });
+	}
+
+	return {
+		eyebrow: named ? category : null,
+		title: named ?? category,
+		voltages: extractFeatureVoltages(p),
+		isDc: p.is_dc === true,
+		specs
+	};
 }
 
 export function featureRows(feature: InspectedFeature, showConnectivity: boolean): FeatureRow[] {
@@ -180,49 +329,33 @@ export function featureRows(feature: InspectedFeature, showConnectivity: boolean
 	if (feature.kind === 'circuit') {
 		const c = feature.circuit;
 		const list: FeatureRow[] = [];
-		// Omit redundant `Type: Path` for inferred paths (already indicated in header/subtitle)
-		if (c.k === 'mapped_circuit') list.push({ label: 'Type', value: 'Power circuit' });
-		pushCommonRows(list, {
-			isDc: c.dc,
-			freq: c.freq,
-			cables: c.cables,
-			operator: c.op,
-			operatorWikidata: c.op_wd,
-			ref: c.ref,
+		pushRefAndDateRows(list, {
 			refs: c.refs,
 			startDate: c.start
 		});
-		if (c.km !== undefined && c.km > 0) {
-			list.push({ label: 'Length', value: formatCircuitLengthFull(c.km) });
-		}
-		if (c.subs && c.subs.length > 0 && !isInternalPath(c)) {
+		if (!showConnectivity && c.subs && c.subs.length > 0 && !isInternalPath(c)) {
 			const single = c.subs.length === 1 && !/^\d+ (?:unnamed )?substations$/i.test(c.subs[0]);
 			list.push({
 				label: single ? 'Substation' : 'Substations',
 				value: formatCircuitSubstations(c.subs)
 			});
 		}
-		if (c.nb) {
-			const label = nonBridgingReasonLabel(c.nbr);
-			list.push(
-				showConnectivity && c.nbnid
-					? {
-							label: 'Grid status',
-							value: label,
-							links: [{ label: `node #${c.nbnid}`, href: osmUrl('N', c.nbnid) }],
-							appendLinks: true
-						}
-					: { label: 'Grid status', value: label }
-			);
-		}
 		pushStatusRows(list, c.const, c.disused);
 		return list;
 	}
 
 	const p = feature.props;
+	const kind = typeof p.kind === 'string' ? p.kind : '';
 	const list: FeatureRow[] = [];
-	if (p.kind) list.push({ label: 'Type', value: prettyTag(p.kind) });
-	if (p.line_subtype) list.push({ label: 'Line type', value: prettyTag(p.line_subtype) });
+
+	if (kind === 'substation' && typeof p.substation === 'string' && p.substation.includes(';')) {
+		const roles = p.substation
+			.split(';')
+			.map((s) => prettyTag(s))
+			.filter(Boolean)
+			.join('; ');
+		if (roles) list.push({ label: 'Roles', value: roles });
+	}
 	if (p.line_management) {
 		const lm = String(p.line_management).trim().toLowerCase();
 		list.push({
@@ -230,48 +363,32 @@ export function featureRows(feature: InspectedFeature, showConnectivity: boolean
 			value: lm === 'cross' ? 'Crossing (non-connecting)' : prettyTag(p.line_management)
 		});
 	}
-	if (p.substation) list.push({ label: 'Substation', value: prettyTag(p.substation) });
-	if (p.transformer && String(p.transformer).toLowerCase() !== 'yes') {
-		list.push({ label: 'Transformer', value: prettyTag(p.transformer) });
-	}
-	if (p.switch && String(p.switch).toLowerCase() !== 'yes') {
-		list.push({ label: 'Switch', value: prettyTag(p.switch) });
-	}
-	if (p.compensator) {
-		const comp = prettyCompensator(p.compensator);
-		if (comp) list.push({ label: 'Compensator', value: comp });
-	}
 	if (p.rating) list.push({ label: 'Rating', value: String(p.rating) });
-	if (p.fuel) list.push({ label: 'Fuel', value: prettyTag(p.fuel) });
-	const capWatts = Number(p.capacity);
-	if (Number.isFinite(capWatts) && capWatts > 0) {
-		list.push({ label: 'Capacity', value: formatCapacity(capWatts) });
-	}
-	if (p.circuits) list.push({ label: 'Circuits', value: String(p.circuits) });
-	pushCommonRows(list, {
-		isDc: p.is_dc === true,
-		freq: p.frequency,
-		cables: p.cables,
-		operator: p.operator,
-		operatorWikidata: p.operator_wikidata,
-		ref: p.ref,
-		refs: p.refs,
-		startDate: p.start_date
-	});
 	if (p.location) list.push({ label: 'Location', value: prettyTag(p.location) });
-	if (typeof p.transmission_system === 'string' && p.transmission_system.trim()) {
+	if (
+		typeof p.transmission_system === 'string' &&
+		p.transmission_system.trim() &&
+		p.transmission_system.trim().toLowerCase() !== 'switchable'
+	) {
 		list.push({ label: 'Transmission system', value: prettyTag(p.transmission_system) });
 	}
 	if (typeof p.jumper === 'string' && p.jumper.trim()) {
 		list.push({ label: 'Jumper', value: prettyTag(p.jumper) });
 	} else if (
 		p.normally_open === true &&
-		(p.kind === 'tower' || p.kind === 'pole' || p.kind === 'portal' || p.kind === 'insulator')
+		(kind === 'tower' || kind === 'pole' || kind === 'portal' || kind === 'insulator')
 	) {
 		list.push({ label: 'Jumper', value: 'No' });
 	} else if (p.normally_open === true) {
 		list.push({ label: 'Status', value: 'Normally open' });
 	}
+
+	pushRefAndDateRows(list, {
+		ref: p.ref,
+		includePlainRef: !REF_FALLBACK_KINDS.has(kind) && !p.name,
+		refs: p.refs,
+		startDate: p.start_date
+	});
 	pushStatusRows(list, p.construction === true, p.disused === true);
 	return list;
 }
@@ -294,7 +411,7 @@ function appendExternalLinks(
 	return links;
 }
 
-export function featureLinks(feature: InspectedFeature): FeatureLink[] {
+export function featureLinks(feature: InspectedFeature, showConnectivity = false): FeatureLink[] {
 	const links: FeatureLink[] = [];
 	if (feature.kind === 'data_viewer') {
 		const dv = feature.data;
@@ -313,7 +430,8 @@ export function featureLinks(feature: InspectedFeature): FeatureLink[] {
 	}
 	if (feature.kind === 'circuit') {
 		const c = feature.circuit;
-		if (c.k === 'mapped_circuit' && c.id > 0) {
+		// When Grid connectivity is active, mapped circuit OSM links live inside ProvenanceBlock.
+		if (!showConnectivity && c.k === 'mapped_circuit' && c.id > 0) {
 			links.push({ label: `OSM #${c.id}`, href: osmUrl('R', c.id), primary: true });
 		}
 		return appendExternalLinks(links, c.wp, c.wd, c.web);

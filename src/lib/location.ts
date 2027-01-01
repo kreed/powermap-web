@@ -10,10 +10,7 @@ export interface MapView {
 const STORAGE_KEY = 'ohmsm:view';
 const BASEMAP_STORAGE_KEY = 'ohmsm:basemap';
 const CONNECTIVITY_STORAGE_KEY = 'ohmsm:computed';
-const SUBSTATION_TAB_STORAGE_KEY = 'ohmsm:sub-tab';
 const VALID_BASEMAPS: ReadonlySet<string> = new Set<ImageryMode>(['streets', 'imagery', 'off']);
-
-export type SubstationTab = 'circuits' | 'connectivity';
 
 /** Global fallback when URL hash, localStorage, and GeoIP are all unavailable. */
 export const FALLBACK_VIEW: MapView = {
@@ -238,17 +235,6 @@ export function loadPersistedShowConnectivity(): boolean {
 /** Persist the "Grid connectivity" toggle state to localStorage. */
 export function savePersistedShowConnectivity(enabled: boolean): void {
 	writeStorage(CONNECTIVITY_STORAGE_KEY, enabled ? '1' : '0');
-}
-
-/** Load the persisted substation popup tab ('circuits' | 'connectivity') from localStorage. */
-export function loadPersistedSubstationTab(): SubstationTab {
-	const raw = readStorage(SUBSTATION_TAB_STORAGE_KEY)?.trim().toLowerCase();
-	return raw === 'connectivity' ? 'connectivity' : 'circuits';
-}
-
-/** Persist the selected substation popup tab to localStorage. */
-export function savePersistedSubstationTab(tab: SubstationTab): void {
-	writeStorage(SUBSTATION_TAB_STORAGE_KEY, tab);
 }
 
 /**

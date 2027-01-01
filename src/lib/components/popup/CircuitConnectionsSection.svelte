@@ -1,46 +1,70 @@
 <script lang="ts">
+import ArrowLeftRight from '@lucide/svelte/icons/arrow-left-right';
 import ExternalLink from '@lucide/svelte/icons/external-link';
-import GitCommitHorizontal from '@lucide/svelte/icons/git-commit-horizontal';
-import Info from '@lucide/svelte/icons/info';
 import AlertTriangle from '@lucide/svelte/icons/triangle-alert';
 import {
-	boundaryBadgeInfo,
 	type CircuitEdge,
 	type CircuitSummary,
+	collapsePathEdgesForDisplay,
+	couplingBadgeInfo,
 	edgeDisplayLabel,
 	formatCircuitKm,
+	intertieGridLabel,
 	isInternalPath,
+	nonBridgingCallout,
 	type SubstationExclude,
-	sortCircuitEdges
+	type SubstationSolverInfo,
+	sortCircuitEdges,
+	substationStrategyInfo
 } from '#lib/circuits.js';
 import type { InspectorController } from '#lib/controllers/inspector.svelte.js';
 import { otherCollidingSeeds } from '#lib/grids.js';
 import type { GridContextMeta } from '#lib/map-inspector.js';
 import { osmUrl } from '#lib/osm.js';
-import { formatVoltage, voltageTextColor } from '#lib/style/palette.js';
 import GraphRow from './GraphRow.svelte';
+import ProvenanceBlock, { type ProvenanceItem } from './ProvenanceBlock.svelte';
+import VoltageTokens from './VoltageTokens.svelte';
 
 interface Props {
 	circuit: CircuitSummary;
 	gridContext?: GridContextMeta;
+	isInternal?: boolean;
+	subSolver?: SubstationSolverInfo | null;
 	excludeSubstation?: SubstationExclude;
 	inspector: InspectorController;
 	interactive: boolean;
 	isDarkUi: boolean;
 }
 
-let { circuit, gridContext, excludeSubstation, inspector, interactive, isDarkUi }: Props =
-	$props();
+let {
+	circuit,
+	gridContext,
+	isInternal = false,
+	subSolver = null,
+	excludeSubstation,
+	inspector,
+	interactive,
+	isDarkUi
+}: Props = $props();
 
-const edges = $derived(circuit.edges ?? []);
-const sortedEdges = $derived(sortCircuitEdges(edges));
-const totalEdgeCount = $derived(
-	circuit.ec && circuit.ec > edges.length ? circuit.ec : edges.length
-);
+const rawEdges = $derived(circuit.edges ?? []);
+const sortedRawEdges = $derived(sortCircuitEdges(rawEdges));
+const displayEdges = $derived(collapsePathEdgesForDisplay(sortedRawEdges, !isInternal));
+const isTruncated = $derived(Boolean(circuit.ec && circuit.ec > rawEdges.length));
 
-const boundarySplits = $derived(
-	(circuit.notes ?? []).filter((n) => n.k === 'boundary_split')
-);
+const sectionHeading = $derived.by(() => {
+	const count = displayEdges.length;
+	const suffix = isTruncated ? `${count}+` : `${count}`;
+	if (isInternal) return count === 1 && !isTruncated ? 'Junction' : `Junctions (${suffix})`;
+	if (displayEdges.every(isInternalPath)) {
+		return count === 1 && !isTruncated ? 'Substation' : `Substations (${suffix})`;
+	}
+	return count === 1 && !isTruncated ? 'Connection' : `Connections (${suffix})`;
+});
+
+const callout = $derived(nonBridgingCallout(circuit));
+
+const boundarySplits = $derived((circuit.notes ?? []).filter((n) => n.k === 'boundary_split'));
 
 const splitWayEntries = $derived.by(() => {
 	const byWay = new Map<number, [number, number] | undefined>();
@@ -54,6 +78,105 @@ const splitWayEntries = $derived.by(() => {
 	return Array.from(byWay.entries());
 });
 
+const inferredSubEdges = $derived(displayEdges.filter((e) => e.ur === true));
+
+const provenance = $derived.by(() => {
+	const items: ProvenanceItem[] = [];
+	if (isInternal) {
+		const strat = substationStrategyInfo(circuit.k, subSolver);
+		items.push({
+			title: `${strat.label} internal bus`,
+			detail: strat.detail
+		});
+		for (const [wid, pt] of splitWayEntries) {
+			items.push({
+				title: `Boundary split on Way #${wid}`,
+				detail: 'Enters substation without a node split at the fence',
+				href: osmUrl('W', wid),
+				linkLabel: 'Way',
+				onLocate: pt && interactive ? () => inspector.zoomToPoint(pt) : undefined,
+				locateTitle: 'Zoom to split node',
+				isAddition: true
+			});
+		}
+		const badge =
+			splitWayEntries.length > 0
+				? {
+						label: `${splitWayEntries.length} ${splitWayEntries.length === 1 ? 'boundary split' : 'boundary splits'}`,
+						tone: 'neutral' as const
+					}
+				: null;
+		return {
+			summary: `${strat.label} internal bus`,
+			badge,
+			items
+		};
+	}
+
+	if (circuit.k === 'mapped_circuit' && circuit.id > 0) {
+		items.push({
+			title: `Circuit #${circuit.id}`,
+			detail: 'Mapped OSM power=circuit relation',
+			href: osmUrl('R', circuit.id),
+			linkLabel: 'OSM'
+		});
+	} else {
+		items.push({
+			title: 'Inferred path',
+			detail: 'Traced across connected power lines with no mapped OSM circuit'
+		});
+	}
+
+	for (const edge of inferredSubEdges) {
+		const canLoc = interactive && Boolean((edge.pts && edge.pts.length > 0) || edge.bbox);
+		const subName = edgeDisplayLabel(edge, undefined, true);
+		const { st, sid, bbox } = edge;
+		items.push({
+			title: subName,
+			detail: 'Line terminates in substation, omitted from OSM circuit members',
+			href: st && sid !== undefined ? osmUrl(st, sid) : undefined,
+			linkLabel: 'OSM',
+			onOpen:
+				interactive && st && sid !== undefined
+					? () => inspector.openSubstation(st, sid, bbox)
+					: undefined,
+			onLocate: canLoc ? () => inspector.locateConnection(edge) : undefined,
+			onLocateHover: canLoc ? (on) => inspector.hoverJunction(on ? edge : null) : undefined,
+			locateTitle: 'Zoom to junction',
+			isAddition: true
+		});
+	}
+
+	for (const [wid, pt] of splitWayEntries) {
+		items.push({
+			title: `Boundary split on Way #${wid}`,
+			detail: 'Enters a detailed substation without a node split at the fence',
+			href: osmUrl('W', wid),
+			linkLabel: 'Way',
+			onLocate: pt && interactive ? () => inspector.zoomToPoint(pt) : undefined,
+			locateTitle: 'Zoom to split node',
+			isAddition: true
+		});
+	}
+
+	const summary =
+		circuit.k === 'mapped_circuit' && circuit.id > 0
+			? `From Circuit #${circuit.id}`
+			: 'Inferred path';
+
+	const badge =
+		inferredSubEdges.length > 0
+			? { label: `+${inferredSubEdges.length} inferred`, tone: 'warning' as const }
+			: splitWayEntries.length > 0
+				? {
+						label: `${splitWayEntries.length} ${splitWayEntries.length === 1 ? 'boundary split' : 'boundary splits'}`,
+						tone: 'neutral' as const
+					}
+				: null;
+
+	return { summary, badge, items };
+});
+
 const collidingOthers = $derived(
 	circuit.g && gridContext?.collidingSeeds && gridContext.collidingSeeds.length > 1
 		? otherCollidingSeeds(circuit.g, gridContext.collidingSeeds)
@@ -62,62 +185,75 @@ const collidingOthers = $derived(
 </script>
 
 {#snippet edgeItem(edge: CircuitEdge)}
-	{const label = $derived(edgeDisplayLabel(edge, excludeSubstation))}
-	{const nameColor = $derived(voltageTextColor(edge.mv, edge.dc === true, isDarkUi))}
+	{const isSubEndpoint = $derived(!isInternal && isInternalPath(edge))}
+	{const label = $derived(edgeDisplayLabel(edge, excludeSubstation, isSubEndpoint))}
 	{const canLocate = $derived(
 		interactive && Boolean((edge.pts && edge.pts.length > 0) || edge.bbox)
 	)}
-	{const showGrid = $derived(Boolean(edge.g && edge.g !== circuit.g))}
-	{const boundaryBadge = $derived(boundaryBadgeInfo(edge.lk, edge.it === true))}
-	{const bridgedTag = $derived(
-		edge.k === 'synthetic_bus_coarse' && !edge.it && edge.lk === 'substation_endpoint'
-			? 'Bridged'
-			: null
+	{const resolvedMech = $derived(inspector.resolveBarrierMechanism(edge))}
+	{const coupling = $derived(
+		circuit.nb && edge.lk === 'open_tie' ? null : couplingBadgeInfo(edge.lk, resolvedMech?.badge)
 	)}
-	{const pathKindTag = $derived.by(() => {
-		if (isInternalPath(edge)) return 'Internal path';
-		if (edge.k === 'synthetic_circuit' && label !== 'Path') return 'Path';
-		return null;
-	})}
-	{const parts = $derived(
+	{const crossGrid = $derived(intertieGridLabel(edge, circuit.g))}
+	{const edgeVoltages = $derived(edge.mv !== undefined && edge.mv > 0 ? [edge.mv] : [])}
+	{const textParts = $derived(
 		[
-			edge.mv !== undefined && edge.mv > 0 ? formatVoltage(edge.mv) : null,
-			edge.km !== undefined ? formatCircuitKm(edge.km) : null,
-			showGrid ? (edge.g ?? null) : null,
-			bridgedTag,
-			edge.n && edge.n > 1 ? `${edge.n} junctions` : null,
-			pathKindTag
+			!isSubEndpoint && edge.km !== undefined ? formatCircuitKm(edge.km) : null,
+			!isSubEndpoint && edge.k === 'mapped_circuit' ? 'Circuit' : null,
+			isInternal && isInternalPath(edge) ? 'Internal path' : null,
+			isInternal && edge.n && edge.n > 1 ? `${edge.n} junctions` : null
 		].filter((x): x is string => x !== null)
 	)}
-	{const hasMeta = $derived(Boolean(parts.length > 0 || boundaryBadge || edge.ur))}
+	{const hasMeta = $derived(
+		Boolean(
+			edgeVoltages.length > 0 || textParts.length > 0 || coupling || crossGrid || edge.ur
+		)
+	)}
 	{#snippet meta()}
-		{#each parts as part, idx}
-			{#if idx > 0}<span aria-hidden="true">·</span>{/if}
-			<span class={showGrid && part === edge.g ? 'font-medium text-neutral-700 dark:text-neutral-300' : ''}>{part}</span>
+		{#if edgeVoltages.length > 0}
+			<VoltageTokens voltages={edgeVoltages} isDc={edge.dc === true} {isDarkUi} />
+		{/if}
+		{#each textParts as part, idx}
+			{#if idx > 0 || edgeVoltages.length > 0}<span aria-hidden="true">·</span>{/if}
+			<span>{part}</span>
 		{/each}
-		{#if boundaryBadge}
+		{#if coupling}
 			<span
-				title={boundaryBadge.title}
-				class="cursor-help rounded px-1 py-0 text-[10px] font-medium ring-1 {boundaryBadge.isIntertie
-					? 'bg-indigo-500/10 text-indigo-700 ring-indigo-500/30 dark:bg-indigo-400/15 dark:text-indigo-300 dark:ring-indigo-400/30'
-					: 'bg-neutral-100 text-neutral-600 ring-neutral-300/80 dark:bg-neutral-800 dark:text-neutral-300 dark:ring-neutral-700'}"
+				title={resolvedMech?.title ?? coupling.title}
+				class="cursor-help rounded bg-neutral-100 px-1 py-0 text-[10px] font-medium text-neutral-600 ring-1 ring-neutral-300/80 dark:bg-neutral-800 dark:text-neutral-300 dark:ring-neutral-700"
 			>
-				{boundaryBadge.label}
+				{coupling.label}
+			</span>
+		{/if}
+		{#if crossGrid}
+			<span
+				title={`Crosses into ${crossGrid}`}
+				class="inline-flex items-center gap-0.5 rounded bg-indigo-500/10 px-1 py-0 text-[10px] font-medium text-indigo-700 ring-1 ring-indigo-500/30 dark:bg-indigo-400/15 dark:text-indigo-300 dark:ring-indigo-400/30"
+			>
+				<ArrowLeftRight class="h-2.5 w-2.5 shrink-0" />
+				<span>{crossGrid}</span>
 			</span>
 		{/if}
 		{#if edge.ur}
 			<span
-				title="Physically enters this substation, but this substation isn't listed in the OSM circuit relation"
+				title="Inferred endpoint — line terminates in this substation, omitted from the OSM circuit relation"
 				class="cursor-help rounded bg-amber-500/10 px-1 py-0 text-[10px] font-medium text-amber-700 ring-1 ring-amber-500/30 dark:bg-amber-400/15 dark:text-amber-300 dark:ring-amber-400/30"
 			>
-				Not in relation
+				+ Inferred
 			</span>
 		{/if}
 	{/snippet}
 	<GraphRow
 		{label}
-		color={nameColor}
-		onOpen={interactive ? () => inspector.focusConnection(edge) : undefined}
+		onOpen={interactive
+			? () => {
+					if (isSubEndpoint && edge.st && edge.sid !== undefined) {
+						inspector.openSubstation(edge.st, edge.sid, edge.bbox);
+					} else {
+						inspector.focusConnection(edge);
+					}
+				}
+			: undefined}
 		onLocate={canLocate ? () => inspector.locateConnection(edge) : undefined}
 		onLocateHover={canLocate ? (on) => inspector.hoverJunction(on ? edge : null) : undefined}
 		onHover={interactive
@@ -130,55 +266,29 @@ const collidingOthers = $derived(
 	/>
 {/snippet}
 
-{#if boundarySplits.length > 0}
+{#if callout}
 	<div
-		class="mt-2.5 rounded-lg border border-neutral-200/90 bg-neutral-50/90 p-2 text-[11px] dark:border-neutral-800 dark:bg-neutral-900/70"
+		class="mt-2.5 rounded-lg border border-amber-500/30 bg-amber-500/8 p-2 text-[11px] dark:border-amber-400/25 dark:bg-amber-400/10"
 	>
-		<div class="flex items-center gap-1.5 font-medium text-neutral-700 dark:text-neutral-200">
-			<Info class="h-3.5 w-3.5 shrink-0 text-neutral-500 dark:text-neutral-400" />
-			<span>
-				{splitWayEntries.length > 1
-					? `${splitWayEntries.length} ways split at substation boundary`
-					: 'Way split at substation boundary'}
-			</span>
-		</div>
-		<p class="mt-1 leading-snug text-neutral-600 dark:text-neutral-400">
-			{splitWayEntries.length <= 1
-				? 'This OSM way enters a detailed substation without being split at the boundary, so the solver split it to separate internal wiring from outgoing paths.'
-				: 'These OSM ways enter a detailed substation without being split at the boundary, so the solver split them to separate internal wiring from outgoing paths.'}
+		<div class="font-medium text-amber-900 dark:text-amber-200">{callout.title}</div>
+		<p class="mt-0.5 leading-snug text-neutral-700 dark:text-neutral-300">
+			{callout.detail}
+			{#if callout.nodeId}
+				<a
+					href={osmUrl('N', callout.nodeId)}
+					target="_blank"
+					rel="noopener noreferrer"
+					class="ml-0.5 inline-flex items-center gap-0.5 font-medium text-amber-700 hover:underline dark:text-amber-300"
+				>
+					<span>node #{callout.nodeId}</span>
+					<ExternalLink class="h-2.5 w-2.5 shrink-0" />
+				</a>
+			{/if}
 		</p>
-		{#if splitWayEntries.length > 0}
-			<div class="mt-1.5 flex flex-wrap gap-1">
-				{#each splitWayEntries as [wid, pt] (wid)}
-					<span
-						class="inline-flex items-center rounded-md border border-neutral-200 bg-white text-[10px] font-medium text-neutral-700 dark:border-neutral-700/80 dark:bg-neutral-950 dark:text-neutral-300"
-					>
-						<a
-							href={osmUrl('W', wid)}
-							target="_blank"
-							rel="noopener noreferrer"
-							class="inline-flex items-center gap-0.5 px-1.5 py-0.5 hover:text-amber-700 dark:hover:text-amber-300"
-						>
-							<span>Way #{wid}</span>
-							<ExternalLink class="h-2.5 w-2.5 shrink-0" />
-						</a>
-						{#if pt && interactive}
-							<button
-								type="button"
-								onclick={() => inspector.zoomToPoint(pt)}
-								title="Zoom to split node"
-								aria-label={`Zoom to split node on way #${wid}`}
-								class="inline-flex items-center border-l border-neutral-200 px-1 py-0.5 text-neutral-400 hover:text-amber-600 dark:border-neutral-700/80 dark:text-neutral-500 dark:hover:text-amber-400"
-							>
-								<GitCommitHorizontal class="h-2.5 w-2.5" />
-							</button>
-						{/if}
-					</span>
-				{/each}
-			</div>
-		{/if}
 	</div>
 {/if}
+
+<ProvenanceBlock summary={provenance.summary} badge={provenance.badge} items={provenance.items} />
 
 {#if collidingOthers.length > 0}
 	<div
@@ -191,26 +301,22 @@ const collidingOthers = $derived(
 	</div>
 {/if}
 
-{#if sortedEdges.length > 0}
+{#if displayEdges.length > 0}
 	<div class="mt-2.5 border-t border-neutral-200/80 pt-2 dark:border-neutral-800/80">
 		<div class="mb-1.5 flex items-center justify-between gap-2">
 			<span
 				class="text-[10px] font-medium uppercase tracking-wider text-neutral-500 dark:text-neutral-400"
 			>
-				{#if totalEdgeCount > edges.length}
-					Junctions ({sortedEdges.length}+)
-				{:else}
-					{sortedEdges.length === 1 ? 'Junction' : `Junctions (${sortedEdges.length})`}
-				{/if}
+				{sectionHeading}
 			</span>
-			{#if totalEdgeCount > edges.length}
+			{#if isTruncated && circuit.ec}
 				<span class="text-[10px] text-neutral-400 dark:text-neutral-500">
-					Showing {edges.length} of {totalEdgeCount}
+					Showing {rawEdges.length} of {circuit.ec}
 				</span>
 			{/if}
 		</div>
 		<ul class="divide-y divide-neutral-200/70 dark:divide-neutral-800/70">
-			{#each sortedEdges as edge (`${edge.id}:${edge.lk}:${edge.vid ?? 0}`)}
+			{#each displayEdges as edge (`${edge.id}:${edge.st ?? ''}:${edge.sid ?? 0}:${edge.lk}:${edge.vid ?? 0}`)}
 				{@render edgeItem(edge)}
 			{/each}
 		</ul>

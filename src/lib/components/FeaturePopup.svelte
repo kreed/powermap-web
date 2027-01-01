@@ -7,33 +7,20 @@ import Maximize2 from '@lucide/svelte/icons/maximize-2';
 import X from '@lucide/svelte/icons/x';
 import { mode } from 'mode-watcher';
 import type { Snippet } from 'svelte';
-import {
-	circuitVoltages,
-	isInternalPath,
-	substationStrategyInfo,
-	ungriddedReasonLabel
-} from '#lib/circuits.js';
+import { isInternalPath, parseCircuitSummaries } from '#lib/circuits.js';
 import type { InspectorController } from '#lib/controllers/inspector.svelte.js';
 import {
+	featureHeader,
 	featureLinks,
 	featureRows,
-	featureTitle,
 	substationExcludeCandidates
 } from '#lib/feature-format.js';
 import { unionBboxes } from '#lib/geo.js';
-import {
-	loadPersistedSubstationTab,
-	type SubstationTab,
-	savePersistedSubstationTab
-} from '#lib/location.js';
+import type { InspectedFeature } from '#lib/map-inspector.js';
 import { needsCircuitHydration } from '#lib/mvt-hydrate.js';
-import {
-	coloredVoltageTokens,
-	extractFeatureVoltages,
-	voltageTextColor
-} from '#lib/style/palette.js';
 import CircuitConnectionsSection from './popup/CircuitConnectionsSection.svelte';
 import SubstationCircuitsSection from './popup/SubstationCircuitsSection.svelte';
+import VoltageTokens from './popup/VoltageTokens.svelte';
 
 interface Props {
 	inspector: InspectorController;
@@ -54,23 +41,13 @@ let {
 const isDarkUi = $derived(mode.current === 'dark');
 const features = $derived(inspector.selected);
 
-let subTab = $state<SubstationTab>(loadPersistedSubstationTab());
-
-function selectSubTab(next: SubstationTab) {
-	subTab = next;
-	savePersistedSubstationTab(next);
-}
-
 const allCircuits = $derived(
 	features.length > 0 && features.every((f) => f.kind === 'circuit')
 );
 
 const multiCircuitHeader = $derived.by(() => {
 	if (!allCircuits) return `${features.length} features`;
-	const hasMapped = features.some((f) => f.kind === 'circuit' && f.circuit.k === 'mapped_circuit');
-	const hasPath = features.some((f) => f.kind === 'circuit' && f.circuit.k !== 'mapped_circuit');
-	if (hasMapped && hasPath) return `${features.length} circuits & paths`;
-	return hasPath ? `${features.length} paths` : `${features.length} circuits`;
+	return showConnectivity ? `${features.length} paths` : `${features.length} circuits`;
 });
 
 const multiCircuitBbox = $derived(
@@ -78,15 +55,25 @@ const multiCircuitBbox = $derived(
 		? unionBboxes(features.map((f) => (f.kind === 'circuit' ? f.circuit.bbox : null)))
 		: null
 );
-</script>
 
-{#snippet voltageValues(voltages: readonly number[], isDc: boolean)}
-	{#each coloredVoltageTokens(voltages, isDarkUi, isDc) as tok, idx}
-		{#if idx > 0}<span class="text-neutral-400 dark:text-neutral-500">; </span>{/if}<span
-			style:color={tok.color}>{tok.text}</span
-		>
-	{/each}
-{/snippet}
+function singleSubstationGrid(feature: InspectedFeature): { id: string; label: string } | null {
+	if (!showConnectivity || feature.kind !== 'osm' || feature.props.kind !== 'substation') {
+		return null;
+	}
+	const buses = parseCircuitSummaries(feature.props).filter(isInternalPath);
+	if (buses.length === 0) return null;
+	const grids = Array.from(new Set(buses.map((b) => b.g).filter((g): g is string => Boolean(g))));
+	if (grids.length !== 1) return null;
+	const id = grids[0];
+	const name =
+		feature.props.grid_id === id &&
+		typeof feature.props.grid_name === 'string' &&
+		feature.props.grid_name.trim()
+			? feature.props.grid_name.trim()
+			: id;
+	return { id, label: name };
+}
+</script>
 
 {#snippet metadataRow(label: string, content: Snippet)}
 	<div class="flex justify-between gap-3 py-1">
@@ -95,6 +82,27 @@ const multiCircuitBbox = $derived(
 			{@render content()}
 		</dd>
 	</div>
+{/snippet}
+
+{#snippet gridToken(gridId: string, label: string)}
+	{const isIsolated = $derived(activeGridIds.includes(gridId))}
+	<span class="inline-flex items-center gap-1">
+		<span>{label}</span>
+		{#if interactive && onIsolateGrid}
+			<button
+				type="button"
+				onclick={() => onIsolateGrid(gridId)}
+				aria-label={isIsolated ? `Clear grid filter (${gridId})` : `Isolate grid (${gridId})`}
+				aria-pressed={isIsolated}
+				title={isIsolated ? `Clear grid filter (${gridId})` : `Isolate grid (${gridId})`}
+				class={isIsolated
+					? 'inline-flex items-center rounded bg-amber-500/20 p-0.5 text-amber-700 hover:bg-amber-500/30 dark:text-amber-300'
+					: 'inline-flex items-center rounded p-0.5 text-neutral-400 hover:bg-neutral-100 hover:text-amber-600 dark:text-neutral-500 dark:hover:bg-neutral-800 dark:hover:text-amber-400'}
+			>
+				<Filter class="h-2.5 w-2.5" />
+			</button>
+		{/if}
+	</span>
 {/snippet}
 
 <div
@@ -121,40 +129,38 @@ const multiCircuitBbox = $derived(
 						{multiCircuitHeader}
 					</span>
 				</div>
-				<button
-					type="button"
-					onclick={() => inspector.close()}
-					aria-label="Close inspector"
-					class="rounded-md p-1 text-neutral-500 hover:bg-neutral-100 hover:text-neutral-900 dark:text-neutral-400 dark:hover:bg-neutral-800 dark:hover:text-white"
-				>
-					<X class="h-3.5 w-3.5" />
-				</button>
+				<div class="flex items-center gap-0.5">
+					{#if multiCircuitBbox && inspector.canZoomSelectedBbox}
+						<button
+							type="button"
+							onclick={() => inspector.zoomToBbox(multiCircuitBbox)}
+							title="Zoom to fit all"
+							aria-label="Zoom to fit all"
+							class="rounded-md p-1 text-neutral-500 hover:bg-neutral-100 hover:text-amber-600 dark:text-neutral-400 dark:hover:bg-neutral-800 dark:hover:text-amber-400"
+						>
+							<Maximize2 class="h-3.5 w-3.5" />
+						</button>
+					{/if}
+					<button
+						type="button"
+						onclick={() => inspector.close()}
+						aria-label="Close inspector"
+						class="rounded-md p-1 text-neutral-500 hover:bg-neutral-100 hover:text-neutral-900 dark:text-neutral-400 dark:hover:bg-neutral-800 dark:hover:text-white"
+					>
+						<X class="h-3.5 w-3.5" />
+					</button>
+				</div>
 			</div>
-			{#if multiCircuitBbox && inspector.canZoomSelectedBbox}
-				<button
-					type="button"
-					onclick={() => inspector.zoomToBbox(multiCircuitBbox)}
-					class="mt-2 inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-amber-500/40 bg-amber-500/10 px-2.5 py-1.5 text-[11px] font-medium text-amber-800 transition-colors hover:bg-amber-500/20 dark:border-amber-400/35 dark:bg-amber-400/10 dark:text-amber-300 dark:hover:bg-amber-400/20"
-				>
-					<Maximize2 class="h-3 w-3" />
-					<span>Zoom to fit all</span>
-				</button>
-			{/if}
 		</div>
 	{/if}
 
 	<div class="divide-y divide-neutral-200 overflow-y-auto dark:divide-neutral-800">
 		{#each features as feature, i}
-			{const title = $derived(featureTitle(feature))}
+			{const hdr = $derived(featureHeader(feature, showConnectivity))}
 			{const rows = $derived(featureRows(feature, showConnectivity))}
-			{const links = $derived(featureLinks(feature))}
+			{const links = $derived(featureLinks(feature, showConnectivity))}
 			{const circuit = $derived(feature.kind === 'circuit' ? feature.circuit : null)}
 			{const isInternal = $derived(circuit ? isInternalPath(circuit) : false)}
-			{const strategy = $derived(
-				circuit && isInternal && feature.kind === 'circuit'
-					? substationStrategyInfo(circuit.k, feature.subSolver)
-					: null
-			)}
 			{const parentSubName = $derived(
 				feature.kind === 'circuit' && isInternal
 					? (feature.substationRef?.name ?? circuit?.subs?.[0] ?? null)
@@ -166,113 +172,136 @@ const multiCircuitBbox = $derived(
 			{const featureBbox = $derived(
 				feature.kind === 'circuit' ? (feature.circuit.bbox ?? null) : null
 			)}
-			{const titleColor = $derived(
-				circuit ? voltageTextColor(circuit.mv, circuit.dc, isDarkUi) : undefined
+			{const circuitGrid = $derived(
+				showConnectivity && circuit?.g
+					? {
+							id: circuit.g,
+							label:
+								(feature.kind === 'circuit' ? feature.gridContext?.gridName : undefined) ??
+								circuit.g
+						}
+					: null
 			)}
-			{const featureVoltages = $derived(
-				circuit
-					? circuitVoltages(circuit)
-					: feature.kind === 'osm'
-						? extractFeatureVoltages(feature.props)
-						: []
+			{const subGrid = $derived(singleSubstationGrid(feature))}
+			{const activeGrid = $derived(circuitGrid ?? subGrid)}
+			{const isIsolatedAcCircuit = $derived(
+				Boolean(showConnectivity && circuit && !circuit.g && !circuit.nb && !circuit.dc)
 			)}
-			{const voltageIsDc = $derived(
-				circuit ? circuit.dc === true : feature.kind === 'osm' && feature.props.is_dc === true
-			)}
-			{const showPathSubtitle = $derived(
-				circuit?.k === 'synthetic_circuit' && title !== 'Path'
-			)}
-			{const gridId = $derived(showConnectivity && circuit?.g ? circuit.g : null)}
-			{const gridName = $derived(
-				feature.kind === 'circuit' ? (feature.gridContext?.gridName ?? null) : null
+			{const hasSpecs = $derived(
+				hdr.voltages.length > 0 ||
+					hdr.specs.length > 0 ||
+					activeGrid !== null ||
+					isIsolatedAcCircuit
 			)}
 
 			<section class="p-3.5">
-				<div class="mb-2 flex items-start justify-between gap-2">
-					<div class="min-w-0">
-						{#if features.length === 1 && i === 0 && inspector.hasBack}
+				{#if features.length === 1 && i === 0 && inspector.hasBack}
+					<button
+						type="button"
+						onclick={() => inspector.back()}
+						class="mb-1 inline-flex items-center gap-1 text-[11px] font-medium text-neutral-500 transition-colors hover:text-neutral-900 dark:text-neutral-400 dark:hover:text-white"
+					>
+						<ArrowLeft class="h-3 w-3" />
+						<span>Back</span>
+					</button>
+				{/if}
+
+				<div class="flex items-start justify-between gap-2">
+					<div class="min-w-0 flex-1">
+						{#if hdr.eyebrow}
+							<div
+								class="mb-0.5 text-[10px] font-semibold uppercase tracking-wider {feature.kind ===
+								'data_viewer'
+									? 'text-amber-700 dark:text-amber-300'
+									: 'text-neutral-500 dark:text-neutral-400'}"
+							>
+								{hdr.eyebrow}
+							</div>
+						{/if}
+						<h3 class="text-sm font-semibold leading-snug text-neutral-950 dark:text-white">
+							{hdr.title}
+						</h3>
+					</div>
+
+					<div class="flex shrink-0 items-center gap-0.5">
+						{#if featureBbox && inspector.canZoomSelectedBbox}
 							<button
 								type="button"
-								onclick={() => inspector.back()}
-								class="mb-1 inline-flex items-center gap-1 text-[11px] font-medium text-neutral-500 transition-colors hover:text-neutral-900 dark:text-neutral-400 dark:hover:text-white"
+								onclick={() => inspector.zoomToBbox(featureBbox)}
+								title="Zoom to fit"
+								aria-label="Zoom to fit"
+								class="rounded-md p-1 text-neutral-500 hover:bg-neutral-100 hover:text-amber-600 dark:text-neutral-400 dark:hover:bg-neutral-800 dark:hover:text-amber-400"
 							>
-								<ArrowLeft class="h-3 w-3" />
-								<span>Back</span>
+								<Maximize2 class="h-3.5 w-3.5" />
 							</button>
 						{/if}
-						{#if feature.kind === 'data_viewer'}
-							<span
-								class="mb-1 inline-block rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-medium text-amber-800 dark:bg-amber-400/15 dark:text-amber-300"
+						{#if features.length === 1 && i === 0}
+							<button
+								type="button"
+								onclick={() => inspector.close()}
+								aria-label="Close inspector"
+								class="rounded-md p-1 text-neutral-500 hover:bg-neutral-100 hover:text-neutral-900 dark:text-neutral-400 dark:hover:bg-neutral-800 dark:hover:text-white"
 							>
-								{feature.data.datasetName}
-							</span>
-						{/if}
-						<h3
-							class="text-sm font-semibold text-neutral-950 dark:text-white"
-							style:color={titleColor}
-						>
-							{title}
-						</h3>
-						{#if feature.kind === 'data_viewer' && feature.data.subtitle}
-							<p class="text-[11px] text-amber-600 dark:text-amber-400">{feature.data.subtitle}</p>
-						{:else if featureVoltages.length > 0 || strategy || showPathSubtitle}
-							<p class="text-[11px] font-medium">
-								{#if featureVoltages.length > 0}
-									{@render voltageValues(featureVoltages, voltageIsDc)}
-								{/if}
-								{#if strategy}
-									<span class="font-normal text-neutral-500 dark:text-neutral-400">
-										{#if featureVoltages.length > 0} · {/if}Internal path · <span
-											class="cursor-help underline decoration-dotted underline-offset-2"
-											title={strategy.detail}>{strategy.label}</span
-										>
-									</span>
-								{:else if showPathSubtitle}
-									<span class="font-normal text-neutral-500 dark:text-neutral-400">
-										{#if featureVoltages.length > 0} · {/if}<span
-											class="cursor-help underline decoration-dotted underline-offset-2"
-											title="Inferred transmission path from line connectivity">Path</span
-										>
-									</span>
-								{/if}
-							</p>
+								<X class="h-3.5 w-3.5" />
+							</button>
+						{:else if features.length > 1 && feature.kind === 'data_viewer'}
+							<button
+								type="button"
+								onclick={() => inspector.focusFeature(feature)}
+								class="rounded-md border border-amber-500/40 bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-medium text-amber-700 hover:bg-amber-500/20 dark:border-amber-400/40 dark:text-amber-300"
+							>
+								Solo
+							</button>
 						{/if}
 					</div>
-					{#if features.length === 1 && i === 0}
-						<button
-							type="button"
-							onclick={() => inspector.close()}
-							aria-label="Close inspector"
-							class="shrink-0 rounded-md p-1 text-neutral-500 hover:bg-neutral-100 hover:text-neutral-900 dark:text-neutral-400 dark:hover:bg-neutral-800 dark:hover:text-white"
-						>
-							<X class="h-3.5 w-3.5" />
-						</button>
-					{:else if features.length > 1 && feature.kind === 'data_viewer'}
-						<button
-							type="button"
-							onclick={() => inspector.focusFeature(feature)}
-							class="shrink-0 rounded-md border border-amber-500/40 bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-medium text-amber-700 hover:bg-amber-500/20 dark:border-amber-400/40 dark:text-amber-300"
-						>
-							Solo
-						</button>
-					{/if}
 				</div>
 
-				{#if featureBbox && inspector.canZoomSelectedBbox}
-					<div class="mb-2.5">
-						<button
-							type="button"
-							onclick={() => inspector.zoomToBbox(featureBbox)}
-							class="inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-amber-500/40 bg-amber-500/10 px-2.5 py-1.5 text-[11px] font-medium text-amber-800 transition-colors hover:bg-amber-500/20 dark:border-amber-400/35 dark:bg-amber-400/10 dark:text-amber-300 dark:hover:bg-amber-400/20"
-						>
-							<Maximize2 class="h-3 w-3" />
-							<span>Zoom to fit</span>
-						</button>
+				{#if hasSpecs}
+					<div
+						class="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] text-neutral-600 dark:text-neutral-400"
+					>
+						{#if hdr.voltages.length > 0}
+							<VoltageTokens voltages={hdr.voltages} isDc={hdr.isDc} {isDarkUi} />
+						{/if}
+						{#each hdr.specs as spec, sidx}
+							{#if sidx > 0 || hdr.voltages.length > 0}
+								<span class="text-neutral-400 dark:text-neutral-500" aria-hidden="true">·</span>
+							{/if}
+							{#if spec.href}
+								<a
+									href={spec.href}
+									target="_blank"
+									rel="noopener noreferrer"
+									class="inline-flex items-center gap-0.5 font-medium text-amber-600 hover:underline dark:text-amber-400"
+								>
+									<span>{spec.text}</span>
+									<ExternalLink class="h-2.5 w-2.5 shrink-0" />
+								</a>
+							{:else if spec.title}
+								<span
+									class="cursor-help underline decoration-dotted underline-offset-2"
+									title={spec.title}>{spec.text}</span
+								>
+							{:else}
+								<span>{spec.text}</span>
+							{/if}
+						{/each}
+						{#if activeGrid}
+							{#if hdr.voltages.length > 0 || hdr.specs.length > 0}
+								<span class="text-neutral-400 dark:text-neutral-500" aria-hidden="true">·</span>
+							{/if}
+							{@render gridToken(activeGrid.id, activeGrid.label)}
+						{:else if isIsolatedAcCircuit}
+							{#if hdr.voltages.length > 0 || hdr.specs.length > 0}
+								<span class="text-neutral-400 dark:text-neutral-500" aria-hidden="true">·</span>
+							{/if}
+							<span>Isolated</span>
+						{/if}
 					</div>
 				{/if}
 
-				{#if rows.length > 0 || (showConnectivity && circuit) || (isInternal && (parentSubName || parentSubRef))}
-					<dl class="divide-y divide-neutral-200/80 dark:divide-neutral-800/70">
+				{#if rows.length > 0 || (isInternal && (parentSubName || parentSubRef))}
+					<dl class="mt-2 divide-y divide-neutral-200/80 border-t border-neutral-200/80 pt-1.5 dark:divide-neutral-800/70 dark:border-neutral-800/80">
 						{#if isInternal && (parentSubName || parentSubRef)}
 							{#snippet parentSubContent()}
 								{#if interactive && parentSubRef}
@@ -326,41 +355,6 @@ const multiCircuitBbox = $derived(
 							{/snippet}
 							{@render metadataRow(row.label, rowContent)}
 						{/each}
-
-						{#if gridId}
-							{const isIsolated = $derived(activeGridIds.includes(gridId))}
-							{#snippet gridContent()}
-								<span class="inline-flex items-center gap-1">
-									<span>{gridName ?? gridId}</span>
-									{#if interactive && onIsolateGrid}
-										<button
-											type="button"
-											onclick={() => onIsolateGrid(gridId)}
-											aria-label={isIsolated
-												? `Clear grid filter (${gridId})`
-												: `Isolate grid (${gridId})`}
-											aria-pressed={isIsolated}
-											title={isIsolated
-												? `Clear grid filter (${gridId})`
-												: `Isolate grid (${gridId})`}
-											class={isIsolated
-												? 'inline-flex items-center rounded bg-amber-500/20 p-0.5 text-amber-700 hover:bg-amber-500/30 dark:text-amber-300'
-												: 'inline-flex items-center rounded p-0.5 text-amber-600 hover:bg-amber-500/15 hover:text-amber-700 dark:text-amber-400 dark:hover:text-amber-300'}
-										>
-											<Filter class="h-3 w-3" />
-										</button>
-									{/if}
-								</span>
-							{/snippet}
-							{@render metadataRow('Grid', gridContent)}
-						{:else if showConnectivity && circuit}
-							{#snippet ungriddedContent()}
-								<span class="font-normal text-neutral-500 dark:text-neutral-400">
-									{ungriddedReasonLabel(circuit)}
-								</span>
-							{/snippet}
-							{@render metadataRow('Grid', ungriddedContent)}
-						{/if}
 					</dl>
 				{/if}
 
@@ -369,6 +363,8 @@ const multiCircuitBbox = $derived(
 						<CircuitConnectionsSection
 							circuit={feature.circuit}
 							gridContext={feature.gridContext}
+							{isInternal}
+							subSolver={feature.subSolver}
 							excludeSubstation={isInternal
 								? substationExcludeCandidates(parentSubName)
 								: undefined}
@@ -391,15 +387,13 @@ const multiCircuitBbox = $derived(
 							{inspector}
 							{interactive}
 							{isDarkUi}
-							{subTab}
-							onSelectSubTab={selectSubTab}
 						/>
 					{/if}
 				{/if}
 
 				{#if links.length > 0}
 					<div
-						class="mt-3 flex flex-wrap gap-2 border-t border-neutral-200/80 pt-2.5 text-[11px] dark:border-neutral-800/80"
+						class="mt-2.5 flex flex-wrap gap-2 border-t border-neutral-200/80 pt-2 text-[11px] dark:border-neutral-800/80"
 					>
 						{#each links as link}
 							<a
