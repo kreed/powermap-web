@@ -1,5 +1,6 @@
 <script lang="ts">
-import { ArrowRight, GitCommitHorizontal } from '@lucide/svelte';
+import ArrowRight from '@lucide/svelte/icons/arrow-right';
+import GitCommitHorizontal from '@lucide/svelte/icons/git-commit-horizontal';
 import type { Snippet } from 'svelte';
 
 interface Props {

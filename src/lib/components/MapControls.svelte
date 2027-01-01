@@ -1,12 +1,10 @@
 <script lang="ts">
-import {
-	ChevronDown,
-	ChevronUp,
-	Layers,
-	Map as MapIcon,
-	Palette,
-	SlidersHorizontal
-} from '@lucide/svelte';
+import ChevronDown from '@lucide/svelte/icons/chevron-down';
+import ChevronUp from '@lucide/svelte/icons/chevron-up';
+import Layers from '@lucide/svelte/icons/layers';
+import MapIcon from '@lucide/svelte/icons/map';
+import Palette from '@lucide/svelte/icons/palette';
+import SlidersHorizontal from '@lucide/svelte/icons/sliders-horizontal';
 import type { ImageryMode } from '#lib/style/basemaps.js';
 import {
 	HVDC_COLORS,

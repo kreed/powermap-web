@@ -1,5 +1,10 @@
 <script lang="ts">
-import { ArrowLeft, ArrowRight, ExternalLink, Filter, Maximize2, X } from '@lucide/svelte';
+import ArrowLeft from '@lucide/svelte/icons/arrow-left';
+import ArrowRight from '@lucide/svelte/icons/arrow-right';
+import ExternalLink from '@lucide/svelte/icons/external-link';
+import Filter from '@lucide/svelte/icons/filter';
+import Maximize2 from '@lucide/svelte/icons/maximize-2';
+import X from '@lucide/svelte/icons/x';
 import { mode } from 'mode-watcher';
 import type { Snippet } from 'svelte';
 import {

@@ -1,5 +1,8 @@
 <script lang="ts">
-import { AlertTriangle, ExternalLink, GitCommitHorizontal, Info } from '@lucide/svelte';
+import ExternalLink from '@lucide/svelte/icons/external-link';
+import GitCommitHorizontal from '@lucide/svelte/icons/git-commit-horizontal';
+import Info from '@lucide/svelte/icons/info';
+import AlertTriangle from '@lucide/svelte/icons/triangle-alert';
 import {
 	boundaryBadgeInfo,
 	type CircuitEdge,

@@ -1,5 +1,6 @@
 <script lang="ts">
-import { Pause, Play } from '@lucide/svelte';
+import Pause from '@lucide/svelte/icons/pause';
+import Play from '@lucide/svelte/icons/play';
 import { slide } from 'svelte/transition';
 import { formatMonthYear } from '#lib/map.js';
 import { HISTORY_MIN_TS } from '#lib/style/power-layers.js';
