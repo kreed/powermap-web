@@ -16,7 +16,18 @@
 	"linter": {
 		"enabled": true,
 		"rules": {
-			"preset": "recommended"
+			"preset": "recommended",
+			"style": {
+				"noRestrictedImports": {
+					"level": "error",
+					"options": {
+						"paths": {
+							"@lucide/svelte": "Import individual icons from '@lucide/svelte/icons/<icon>' instead of the '@lucide/svelte' barrel.",
+							"@lucide/svelte/icons": "Import individual icons from '@lucide/svelte/icons/<icon>' instead of the '@lucide/svelte/icons' barrel."
+						}
+					}
+				}
+			}
 		}
 	},
 	"javascript": {
